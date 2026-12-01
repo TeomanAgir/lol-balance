@@ -63,7 +63,7 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 - Testler: `conftest.session_headers()` / `install_session()` (varsayılan `client` = sistem
   yöneticisi Bearer + `X-Group: main`), `acct_helpers.py`, `test_accounts_*.py`,
   `test_group_resolution.py`. Taban 736 (2026-12-01); tam koşu Docker'da ~4 dk.
-- Kalan dilim: (C) `/profiles` (auth_contract §6).
+- `routers/profiles.py`: sistem profili (auth_contract §6) — kartlar, birleşik maç geçmişi, maç detayı, vitrin; mevcut servisleri çağırır, grup DB'lerine yazmaz. Taban 759.
 
 ## Değişmezler (worker bunları BOZAMAZ)
 1. `ingest_events` immutable; rating her an replay ile yeniden üretilebilir.

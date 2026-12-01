@@ -65,3 +65,15 @@ Heartbeat hatası HER ZAMAN yutulur, outbox'a yazılmaz. Sürüm: `__init__.__ve
 ## Test
 533 test (2026-11-10, GÖREV 36 sonrası): `backend\.venv\Scripts\python.exe -m pytest collector`. Gerçek `.env`/backend'e
 dokunmadan, fake/fixture tabanlı.
+
+## Hesapla giriş (GÖREV 39 — `docs/auth_contract.md` §3, §4, §8; hedef sürüm 0.5.0)
+- Giriş: `POST /api/v1/auth/device-login {email, password, label}` → `{token, expires_at}`. Şifre
+  SAKLANMAZ; token exe yanında, Windows DPAPI ile kullanıcıya bağlı şifrelenmiş dosyada durur.
+- İstekler `Authorization: Bearer <token>` + `X-Group: main|<ad>` ile (çerez yok → `X-Requested-With`
+  gerekmez). Gruplar `GET /api/v1/auth/me` → `groups[{name, label, player_id, display_name}]`.
+- 401 = token geçersiz/iptal → maç outbox'ta KALIR, yeniden giriş istenir (veri kaybı yok).
+  403 = bu grubun üyesi değil. 429 → `Retry-After`.
+- Eski anahtar modu (`.env` `API_KEY`, `groups.json` profilleri) ÇALIŞMAYA DEVAM EDER: hesapla
+  giriş yapılmamış kurulum bugünkü gibi davranır; backend anahtarı yalnız collector'ın altı
+  ucunda kabul eder. Otomatik yönlendirme (GÖREV 36, `MIN_KNOWN`) iki modda da aynıdır.
+- `GET /players` ve `GET /matches` yanıtlarında ek `profile_id` alanı vardır (yok sayılabilir).
