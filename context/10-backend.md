@@ -53,9 +53,17 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 - Hesap verisi grup dosyalarında DEĞİL, `DB_PATH` dizinindeki `control.db`'de; migration'ları
   `backend/migrations_control/`. Grup DB'leri hesaplara referans vermez; bağ `players.puuid`
   değeriyle okuma anında kurulur. Replay/ingest/rating kodu `control.db`'ye DOKUNMAZ.
-- İki dilim: (A) hesap çekirdeği — `control.db`, `/auth/*`, `/sys/*`, e-posta, CLI; mevcut
-  uçların kimlik doğrulaması DEĞİŞMEZ. (B) grup çözümleme — oturum + `X-Group`, `X-API-Key`'in
-  altı uca daralması, `profile_id` alanı. Harita dilimler bittikçe buraya işlenir.
+- Grup çözümünün TEK noktası artık `deps.require_group` (oturum + `X-Group` + üyelik; anahtar
+  yalnız `deps.API_KEY_ROUTES`'taki altı uçta) → `deps.get_db`. Oturum: `auth_deps.py`
+  (`optional_session` / `require_session` / `require_sysadmin` → `AuthSession`; `get_control_db`).
+- Uçlar: `routers/auth.py` (`/auth/*`), `routers/sysadmin.py` (`/sys/*`), `cli.py`
+  (`create-sysadmin`). Servisler: `accounts.py` (hesap/oturum/davet/sıfırlama, token özeti),
+  `passwords.py` (scrypt), `membership.py` (puuid ↔ grup okuma; `profile_ids` toplu çözüm),
+  `mailer.py` (SMTP; testte sahte). Hız sınırı: `deps.FailureLimiter` (admin + hesap, ayrı sayaç).
+- Testler: `conftest.session_headers()` / `install_session()` (varsayılan `client` = sistem
+  yöneticisi Bearer + `X-Group: main`), `acct_helpers.py`, `test_accounts_*.py`,
+  `test_group_resolution.py`. Taban 736 (2026-12-01); tam koşu Docker'da ~4 dk.
+- Kalan dilim: (C) `/profiles` (auth_contract §6).
 
 ## Değişmezler (worker bunları BOZAMAZ)
 1. `ingest_events` immutable; rating her an replay ile yeniden üretilebilir.

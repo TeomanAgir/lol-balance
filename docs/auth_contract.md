@@ -154,6 +154,9 @@ kabul ve şifre sıfırlama ekranlarını görür.
   `PUT /matches/{id}/positions`, `PUT /matches/{id}/items`. Diğer bütün uçlarda anahtar tek
   başına 401 alır. Web UI anahtar sormaz, saklamaz. Anahtarın tamamen kaldırılması collector
   0.5.0 yaygınlaştıktan sonra AYRI karardır.
+- **Kimlik öncelik sırası:** istekte `X-API-Key` VARSA geçerli olmalıdır (geçersiz anahtar,
+  geçerli oturum olsa bile 401). Oturum varsa grubu `X-Group` belirler, anahtar belirlemez.
+  Oturum yoksa anahtar yalnız altı uçta grubu belirler. `X-Group` eksik 400.
 - **`X-Admin-Key`:** bu aşamada aynen kalır (Kontrol Paneli şifresi), ancak artık oturumun
   ÜSTÜNE biner: önce oturum + üyelik, sonra admin anahtarı.
 - **Grup değişimi (web):** GÖREV 37 kuralı sürer — seçili grup değişince sayfa TAM yenilenir.
@@ -228,6 +231,10 @@ maç katılımcıları) eklenir:
 ```
 "profile_id": 17 | null      -- bağlı hesabın sistem profili; null = henüz kayıt olmadı
 ```
+`GET /players/{id}/stats`'ta alan yanıtın ÜST seviyesindedir (`player` bloğu değişmez).
+Yalnız oyuncu referansı (`player_id` + `display_name`) taşıyan iç nesnelere (sinerji, haftanın
+enleri, nemesis, rulet, dengeleme yuvaları) EKLENMEZ. Değer istek başına tek toplu okumayla
+çözülür; `control.db` yoksa `null` döner.
 Ek alandır; mevcut alanlar değişmez. `null` iken Web UI "Sistem profili" düğmesini gösterir
 ama açmaz: "Bu oyuncu henüz kayıt olmadı" uyarısı çıkar.
 
