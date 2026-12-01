@@ -11,6 +11,16 @@ GÖREV 13:
   GÖREV 13 öncesinden kalmış (alansız) outbox dosyaları olduğu gibi gider.
 - `send_heartbeat` ayrı bir uçtur (`/api/v1/health/heartbeat`): HER hatayı yutar ve
   başarısızlıkta outbox'a YAZMAZ — outbox yalnız maç payload'ları içindir.
+
+GÖREV 39 (hesap modu, `config.auth` dolu): istekler `Authorization: Bearer` + `X-Group`
+ile atılır (`config.backend_headers`), `X-API-Key` GÖNDERİLMEZ. Anahtar modunun
+davranışı (401/403 → rejected/) DEĞİŞMEZ; hesap modunda ise:
+- 401 → oturum "süresi doldu" işaretlenir (`AuthState`, paylaşılan), maç outbox'ta KALIR
+  (`SendOutcome.AUTH`); süresi dolmuşken ağ isteği atılmaz. Yeniden girişte token
+  değişir, bir sonraki outbox turunda bekleyenler kendiliğinden gönderilir.
+- 403 (bu grubun üyesi değil) → kayıt yine outbox'ta kalır; bu grubun göndericisi aynı
+  oturum boyunca yeniden denemez (log'u boğmaz), yeni girişte yeniden dener.
+- 429 → bugünkü gibi RETRY (outbox); kullanıcıya anlaşılır mesaj.
 """
 
 from __future__ import annotations
@@ -24,7 +34,8 @@ from typing import Any
 import httpx
 
 from . import __version__
-from .config import Config
+from .config import Config, backend_headers, is_account_mode
+from .i18n import msg
 
 log = logging.getLogger("collector.sender")
 
@@ -36,6 +47,8 @@ class SendOutcome(Enum):
     OK = "ok"
     REJECTED = "rejected"  # 4xx — tekrar denenmez
     RETRY = "retry"  # ağ hatası / 5xx / 429 — outbox'tan tekrar denenir
+    #: GÖREV 39 (yalnız hesap modu): 401/403 — kayıt outbox'ta kalır, yeniden giriş beklenir
+    AUTH = "auth"
 
 
 def _safe_filename(source_game_id: str) -> str:
@@ -45,20 +58,64 @@ def _safe_filename(source_game_id: str) -> str:
 class Sender:
     def __init__(self, config: Config, transport: httpx.BaseTransport | None = None):
         self._config = config
+        self._account = is_account_mode(config)
+        #: 403 alınan oturum kuşağı (hesap modu) — aynı kuşakta bu grup yeniden denenmez.
+        self._forbidden_generation: int | None = None
         self._client = httpx.Client(
             base_url=config.backend_url,
-            headers={"X-API-Key": config.api_key},
+            # Anahtar modu: sabit başlık (bugünkü davranış). Hesap modu: başlıklar istek
+            # başına üretilir (yeniden girişte değişen token hemen kullanılır).
+            headers={} if self._account else {"X-API-Key": config.api_key},
             timeout=15.0,
             transport=transport,
         )
 
+    # --- hesap modu (GÖREV 39) ---
+
+    def _request_headers(self) -> dict[str, str] | None:
+        return backend_headers(self._config) if self._account else None
+
+    def _auth_blocked(self) -> bool:
+        """Hesap modunda istek atılamıyorsa True (oturum düştü / bu grupta yetki yok)."""
+        if not self._account:
+            return False
+        auth = self._config.auth
+        if auth.expired:
+            auth.refresh_if_expired()
+            if auth.expired:
+                return True
+        return self._forbidden_generation == auth.generation
+
+    def _auth_failure(self, status: int, game_id: str) -> SendOutcome | None:
+        """Hesap modunda 401/403'ü işler (kayıt outbox'ta kalır); diğer durumlarda None."""
+        if not self._account:
+            return None
+        if status == 401:
+            self._config.auth.mark_expired()
+            log.warning("Not sent (%s): sign-in required, kept in outbox", game_id)
+            return SendOutcome.AUTH
+        if status == 403:
+            if self._forbidden_generation != self._config.auth.generation:
+                log.error(msg("account.forbidden_log", group=self._config.group_name or "?"))
+            self._forbidden_generation = self._config.auth.generation
+            return SendOutcome.AUTH
+        return None
+
     def send(self, payload: dict[str, Any]) -> SendOutcome:
         game_id = payload.get("source_game_id", "?")
+        if self._auth_blocked():
+            return SendOutcome.AUTH
         try:
-            response = self._client.post(INGEST_PATH, json=payload)
+            response = self._client.post(INGEST_PATH, json=payload, headers=self._request_headers())
         except httpx.HTTPError as exc:
             log.warning("Backend unreachable (%s): %s", game_id, exc)
             return SendOutcome.RETRY
+
+        auth_outcome = self._auth_failure(response.status_code, game_id)
+        if auth_outcome is not None:
+            return auth_outcome
+        if self._account and response.status_code == 429:
+            log.warning(msg("account.rate_limited_log", seconds=response.headers.get("Retry-After", "?")))
 
         if 200 <= response.status_code < 300:
             duplicate = False
@@ -92,7 +149,7 @@ class Sender:
     def send_or_outbox(self, payload: dict[str, Any]) -> SendOutcome:
         payload = self.with_client_id(payload)
         outcome = self.send(payload)
-        if outcome is SendOutcome.RETRY:
+        if outcome in (SendOutcome.RETRY, SendOutcome.AUTH):
             self._write(self._config.outbox_dir, payload)
         elif outcome is SendOutcome.REJECTED:
             self._write(self._config.outbox_dir / "rejected", payload)
@@ -104,6 +161,8 @@ class Sender:
         outbox = self._config.outbox_dir
         if not outbox.is_dir():
             return
+        if self._auth_blocked():
+            return  # hesap modu: oturum düştü/yetki yok — kayıtlar yerinde bekler
         for path in sorted(outbox.glob("*.json")):
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
@@ -118,7 +177,7 @@ class Sender:
                 rejected_dir.mkdir(parents=True, exist_ok=True)
                 path.replace(rejected_dir / path.name)
             else:
-                break  # backend erişilemez; kalan dosyaları şimdi denemenin anlamı yok
+                break  # backend erişilemez (ya da oturum düştü); kalanları şimdi denemenin anlamı yok
 
     # --- heartbeat (GÖREV 13, api_contract §6) ---
 
@@ -143,16 +202,21 @@ class Sender:
         if not client_id:
             log.debug("Heartbeat skipped: no client_id")
             return False
+        if self._auth_blocked():
+            log.debug("Heartbeat skipped: not signed in")
+            return False
         try:
             body = {
                 "client_id": client_id,
                 "version": __version__,
                 "outbox_pending": self.outbox_pending_count(),
             }
-            response = self._client.post(HEARTBEAT_PATH, json=body)
+            response = self._client.post(HEARTBEAT_PATH, json=body, headers=self._request_headers())
             if 200 <= response.status_code < 300:
                 log.debug("Heartbeat sent (%s): %s", reason or "-", body)
                 return True
+            if self._account and response.status_code == 401:
+                self._config.auth.mark_expired()
             log.warning(
                 "Heartbeat rejected (%s, HTTP %s): %s",
                 reason or "-", response.status_code, response.text[:200],

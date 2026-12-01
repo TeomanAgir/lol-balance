@@ -21,6 +21,12 @@ Saklama biçimi (bilinçli seçimler):
   YANLIŞ anahtarla asla göndermez.
 - Anahtar değeri hiçbir `repr`/log satırına girmez (`GroupProfile.api_key` repr=False,
   ekranda `mask_key`).
+
+GÖREV 39 — hesap modu (`account_settings`): profiller `GET /auth/me` gruplarından türetilir
+(`groups.json` ve anahtar YOK). Profil kimliği = grup adı (`X-Group` değeri), outbox'ı
+`outbox/account/<grup>/` (anahtar modu kayıtlarıyla karışmaz; eski exe oraya bakmaz).
+Yönlendirme kuralı (`choose_group`) ve router iki modda AYNIDIR; `seed_roster.json`
+iki modda da listedeki İLK profile eklenir.
 """
 
 from __future__ import annotations
@@ -48,6 +54,8 @@ GROUPS_FILE_NAME = "groups.json"
 GROUPS_FILE_VERSION = 1
 #: Ek profillerin outbox kök dizini (`outbox/groups/<id>/`).
 GROUP_OUTBOX_SUBDIR = "groups"
+#: GÖREV 39: hesap modundaki grupların outbox kökü (`outbox/account/<grup adı>/`).
+ACCOUNT_OUTBOX_SUBDIR = "account"
 LABEL_MAX_LEN = 40
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
@@ -79,10 +87,15 @@ class GroupProfile:
     id: str
     label: str
     api_key: str = field(repr=False)
+    #: GÖREV 39: hesap modunda grubun `X-Group` adı (anahtar modunda None).
+    group: Optional[str] = None
+    #: Hesap modunda bu gruptaki oyuncu adları (gösterim için).
+    players: list[str] = field(default_factory=list)
 
     @property
     def is_first(self) -> bool:
-        return self.id == FIRST_PROFILE_ID
+        """Anahtar modunun `.env` profili (hesap modunda hiçbir profil değildir)."""
+        return self.id == FIRST_PROFILE_ID and self.group is None
 
 
 @dataclass
@@ -93,6 +106,8 @@ class GroupSettings:
     selected_id: str = FIRST_PROFILE_ID
     #: İlk profile kullanıcı ad verdi mi? (vermediyse etiket dile göre varsayılandır)
     first_label_custom: bool = False
+    #: GÖREV 39: profiller hesaptan mı geliyor? (ekle/adlandır/sil kapalı)
+    account: bool = False
 
     # --- erişim ---
 
@@ -282,8 +297,45 @@ def profile_outbox_dir(config: Config, profile_id: str) -> Path:
     return group_outbox_root(config) / profile_id
 
 
+def account_outbox_root(config: Config) -> Path:
+    return config.outbox_dir / ACCOUNT_OUTBOX_SUBDIR
+
+
+def account_outbox_dir(config: Config, group_name: str) -> Path:
+    return account_outbox_root(config) / group_name
+
+
+def account_settings(groups: Sequence[Any], selected: Optional[str] = None) -> GroupSettings:
+    """Hesap grupları (`account.AccountGroup`: name/label/players) → profil listesi.
+
+    Profil sırası = `auth/me` sırası (ana grup önce gelir). Boş liste olabilir.
+    """
+    profiles = [
+        GroupProfile(
+            id=group.name, label=group.label or group.name, api_key="",
+            group=group.name, players=list(group.players),
+        )
+        for group in groups
+    ]
+    settings = GroupSettings(profiles=profiles, account=True)
+    if selected and settings.get(selected) is not None:
+        settings.selected_id = selected
+    elif profiles:
+        settings.selected_id = profiles[0].id
+    return settings
+
+
 def profile_config(config: Config, profile: GroupProfile) -> Config:
-    """Profilin anahtarı ve outbox'ıyla config kopyası (ilk profil = config'in kendisi)."""
+    """Profilin anahtarı ve outbox'ıyla config kopyası (ilk profil = config'in kendisi).
+
+    Hesap modunda: `group_name` (X-Group) + `outbox/account/<grup>/`; oturum (`auth`) paylaşılır.
+    """
+    if profile.group is not None:
+        return replace(
+            config,
+            group_name=profile.group,
+            outbox_dir=account_outbox_dir(config, profile.group),
+        )
     if profile.is_first:
         return config
     return replace(
@@ -300,8 +352,11 @@ def selected_profile_config(config: Config, settings: Optional[GroupSettings] = 
 
 
 def orphan_outbox_counts(config: Config, settings: GroupSettings) -> dict[str, int]:
-    """Profili SİLİNMİŞ grupların bekleyen kayıt sayıları (gönderilmez, silinmez)."""
-    root = group_outbox_root(config)
+    """Profili SİLİNMİŞ grupların bekleyen kayıt sayıları (gönderilmez, silinmez).
+
+    Hesap modunda: hesabın artık görmediği grupların `outbox/account/<grup>/` kayıtları.
+    """
+    root = account_outbox_root(config) if settings.account else group_outbox_root(config)
     counts: dict[str, int] = {}
     if not root.is_dir():
         return counts
@@ -414,7 +469,7 @@ class GroupRouter:
                 )
             roster = KnownRoster(puuids=set(fetched.puuids), riot_ids=set(fetched.riot_ids))
             seed: set[str] = set()
-            if profile.is_first:
+            if profile.id == self.settings.first.id:
                 seed = load_seed_roster(self.config.seed_roster_path)
                 roster.riot_ids |= seed
             log.info(
@@ -518,5 +573,24 @@ class GroupRouter:
 
 def needs_router(config: Config, settings: GroupSettings) -> bool:
     """Router gerekli mi? Tek profil ve sahipsiz outbox yoksa düz `Sender` yeterlidir
-    (eski tek anahtarlı kurulumda kod yolu bugünküyle birebir aynı kalır)."""
+    (eski tek anahtarlı kurulumda kod yolu bugünküyle birebir aynı kalır).
+    Hesap modunda HER ZAMAN router: her istek grubunun `X-Group`'unu taşımalıdır."""
+    if settings.account:
+        return True
     return settings.is_multi or bool(orphan_outbox_counts(config, settings))
+
+
+def legacy_outbox_count(config: Config) -> int:
+    """Hesap modunda: anahtar modundan kalan bekleyen kayıtlar (`outbox/*.json` +
+    `outbox/groups/*/`). Hesap modu bunları GÖNDERMEZ (hedef grubu bilinmez, anahtar
+    kullanılmaz); silinmez, anahtar moduna dönülünce gönderilir."""
+    total = 0
+    try:
+        if config.outbox_dir.is_dir():
+            total += sum(1 for p in config.outbox_dir.glob("*.json") if p.is_file())
+        root = group_outbox_root(config)
+        if root.is_dir():
+            total += sum(1 for p in root.glob("*/*.json") if p.is_file())
+    except OSError as exc:
+        log.debug("Could not count legacy outbox files: %s", exc)
+    return total

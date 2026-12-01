@@ -13,6 +13,10 @@ contract §1: sihirbazın İLK sorusu İngilizce dil seçimidir; config'de
 Sonuç `.env`'e yazılır ve backend'e hızlı bir doğrulama isteği atılır; anahtar/adres
 hatası ilk dakikada seçilen dilde raporlanır.
 
+GÖREV 39: `ask_api_key=False` (pencerenin ilk açılışı, hesap modu) API anahtarını SORMAZ;
+`.env`'de önceden bir anahtar varsa korunur (anahtar moduna dönüş bozulmaz). Doğrulama
+yerine hesapla giriş önerilir.
+
 Tüm G/Ç enjekte edilebilir (`input_fn`, `print_fn`, `check`), böylece sihirbaz
 mock'lanmış girdilerle test edilebilir.
 """
@@ -347,9 +351,11 @@ def render_env(values: dict[str, str]) -> str:
         "",
         msg("env.comment_backend"),
         f"BACKEND_URL={values['BACKEND_URL']}",
-        f"API_KEY={values['API_KEY']}",
-        "",
     ]
+    # GÖREV 39: hesapla girişte anahtar yoktur; satır yalnız değer verildiyse yazılır.
+    if values.get("API_KEY"):
+        lines.append(f"API_KEY={values['API_KEY']}")
+    lines.append("")
     # Kimlik alanı da dile bağlı değil ve yalnız verildiyse yazılır (LANGUAGE gibi):
     # eski çağrılar (ör. testlerdeki roundtrip) dosya yapısını değiştirmeden çalışır.
     if CLIENT_ID_KEY in values:
@@ -373,9 +379,17 @@ def run_wizard(
     input_fn: Reader = input,
     print_fn: Printer = print,
     check: Callable[[str, str], BackendCheck] = check_backend,
+    *,
+    ask_api_key: bool = True,
 ) -> Path:
-    """İnteraktif kurulum; `.env`'i yazar ve yolunu döner."""
+    """İnteraktif kurulum; `.env`'i yazar ve yolunu döner.
+
+    `ask_api_key=False` (GÖREV 39): anahtar sorulmaz, varsa mevcut anahtar korunur.
+    """
     target = env_path or (app_dir() / ".env")
+    from .config import _load_env_file  # döngüsüz: config i18n'i yalnız geç import eder
+
+    kept_api_key = "" if ask_api_key else (_load_env_file(target).get("API_KEY") or "").strip()
 
     # Contract §1: sihirbazın İLK sorusu İngilizce dil seçimidir; hedef config'de
     # LANGUAGE zaten varsa sessizce kullanılır ve soru tekrar sorulmaz.
@@ -394,7 +408,7 @@ def run_wizard(
     print_fn("")
 
     backend_url = _ask_backend_url(input_fn, print_fn)
-    api_key = _ask_api_key(input_fn, print_fn)
+    api_key = _ask_api_key(input_fn, print_fn) if ask_api_key else kept_api_key
     lol_dir = _ask_lol_dir(input_fn, print_fn)
     client_id = _ask_client_id(input_fn, print_fn)
 
@@ -413,10 +427,17 @@ def run_wizard(
     print_fn(msg("wizard.saved_file", path=target))
     print_fn(msg("wizard.saved_language", lang=get_language()))
     print_fn(msg("wizard.saved_backend", url=backend_url))
-    print_fn(msg("wizard.saved_api_key", masked=masked))
+    if api_key:
+        print_fn(msg("wizard.saved_api_key", masked=masked))
     print_fn(msg("wizard.saved_lol_dir", path=lol_dir))
     print_fn(msg("wizard.saved_client_id", client_id=client_id))
     print_fn("")
+
+    if not ask_api_key:
+        # Hesap modu: anahtarla doğrulama yapılmaz; sıradaki adım hesapla giriştir.
+        print_fn(msg("wizard.account_next"))
+        print_fn("")
+        return target
 
     result = check(backend_url, api_key)
     print_fn((msg("check.ok_prefix") if result.ok else msg("check.fail_prefix")) + result.message)

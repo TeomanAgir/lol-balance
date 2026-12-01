@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 import httpx
 
-from .config import Config
+from .config import Config, backend_headers, is_account_mode
 
 log = logging.getLogger("collector.backfill")
 
@@ -28,9 +28,18 @@ MATCH_LIST_LIMIT = 200
 
 
 def open_client(config: Config, transport: httpx.BaseTransport | None) -> httpx.Client:
+    hooks: dict = {}
+    if is_account_mode(config):
+        def on_response(response: httpx.Response) -> None:
+            if response.status_code == 401:  # oturum düştü → pencere yeniden giriş ister
+                config.auth.mark_expired()
+
+        hooks = {"response": [on_response]}
     return httpx.Client(
+        event_hooks=hooks,
         base_url=config.backend_url,
-        headers={"X-API-Key": config.api_key},
+        # Anahtar modunda X-API-Key; hesap modunda (GÖREV 39) Bearer + X-Group.
+        headers=backend_headers(config),
         timeout=30.0,
         transport=transport,
     )

@@ -17,7 +17,7 @@ from typing import Iterable, Optional
 
 import httpx
 
-from .config import Config
+from .config import Config, backend_headers, is_account_mode
 
 log = logging.getLogger("collector.roster")
 
@@ -56,14 +56,22 @@ def load_seed_roster(path: Path) -> set[str]:
 
 
 def fetch_players(config: Config, transport: httpx.BaseTransport | None = None) -> list:
-    """`GET /players` (config'in anahtarıyla). Hata YUKARI fırlatılır (httpx.HTTPError/ValueError)."""
+    """`GET /players` (config'in anahtarıyla — hesap modunda Bearer + X-Group).
+
+    Hata YUKARI fırlatılır (httpx.HTTPError/ValueError). Hesap modunda 401 oturumu
+    "süresi doldu" işaretler (bkz. account.AuthState); süresi dolmuşsa istek atılmaz.
+    """
+    if is_account_mode(config) and config.auth.expired and not config.auth.refresh_if_expired():
+        raise httpx.HTTPError("not signed in (session expired)")
     with httpx.Client(
         base_url=config.backend_url,
-        headers={"X-API-Key": config.api_key},
+        headers=backend_headers(config),
         timeout=15.0,
         transport=transport,
     ) as client:
         response = client.get(PLAYERS_PATH)
+        if is_account_mode(config) and response.status_code == 401:
+            config.auth.mark_expired()
         response.raise_for_status()
         return response.json() or []
 

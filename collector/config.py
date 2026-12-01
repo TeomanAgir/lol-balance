@@ -16,11 +16,14 @@ import socket
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Optional
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
 #: Zorunlu ayarlar: hiçbiri yoksa (ne `.env` ne ortam değişkeni) sihirbaz çalışır.
 REQUIRED_ENV_KEYS = ("LOL_DIR", "BACKEND_URL", "API_KEY")
+#: Hesapla girişte (GÖREV 39) anahtar gerekmez.
+ACCOUNT_REQUIRED_ENV_KEYS = ("LOL_DIR", "BACKEND_URL")
 
 #: Cihaz kimliği üst sınırı (docs/api_contract.md §6, docs/ingest_contract.md "client_id").
 CLIENT_ID_MAX_LEN = 64
@@ -113,10 +116,37 @@ class Config:
     seed_roster_path: Path = field(default_factory=lambda: app_dir() / "seed_roster.json")
     #: GÖREV 36: ek grup profilleri + etiketler + seçili grup (bkz. groups.py).
     groups_path: Path = field(default_factory=lambda: app_dir() / "groups.json")
+    #: GÖREV 39: hesapla giriş. `auth` doluysa (hesap modu) TÜM backend istekleri
+    #: `Authorization: Bearer` + `X-Group: <group_name>` ile atılır, `X-API-Key` HİÇ
+    #: gönderilmez. `auth` paylaşılan, değişebilir bir oturum nesnesidir (account.AuthState):
+    #: `dataclasses.replace` kopyaları aynı nesneyi taşır, yeniden giriş hepsine yansır.
+    auth: Optional[Any] = field(default=None, repr=False, compare=False)
+    group_name: Optional[str] = None
 
 
-def load_config(env_file: Path | None = None) -> Config:
-    """`<app_dir>/.env` → `./.env` sırasıyla ilk bulunan dosyayı okur; os.environ her zaman ezer."""
+def is_account_mode(config: Config) -> bool:
+    return getattr(config, "auth", None) is not None
+
+
+def backend_headers(config: Config) -> dict[str, str]:
+    """Backend'e giden kimlik başlıkları — iki modun TEK tanımı.
+
+    - Anahtar modu (eski kurulum): `{"X-API-Key": ...}` (bugünkü davranış).
+    - Hesap modu: `Authorization: Bearer <token>` + `X-Group` (grup varsa); anahtar YOK.
+    """
+    if not is_account_mode(config):
+        return {"X-API-Key": config.api_key}
+    headers = {"Authorization": f"Bearer {config.auth.token}"}
+    if config.group_name:
+        headers["X-Group"] = config.group_name
+    return headers
+
+
+def load_config(env_file: Path | None = None, *, require_api_key: bool = True) -> Config:
+    """`<app_dir>/.env` → `./.env` sırasıyla ilk bulunan dosyayı okur; os.environ her zaman ezer.
+
+    `require_api_key=False` (GÖREV 39, hesap modu): `API_KEY` zorunlu değildir; yoksa boş kalır.
+    """
     file_env: dict[str, str] = {}
     candidates = [env_file] if env_file else env_candidates()
     for candidate in candidates:
@@ -125,7 +155,8 @@ def load_config(env_file: Path | None = None) -> Config:
             break
     merged = {**file_env, **os.environ}
 
-    missing = [k for k in REQUIRED_ENV_KEYS if not merged.get(k)]
+    required = REQUIRED_ENV_KEYS if require_api_key else ACCOUNT_REQUIRED_ENV_KEYS
+    missing = [k for k in required if not merged.get(k)]
     if missing:
         # Geç import: i18n bu modülden find_env_file/_load_env_file alır (döngü kırılır).
         from .i18n import msg
@@ -137,7 +168,7 @@ def load_config(env_file: Path | None = None) -> Config:
     return Config(
         lol_dir=Path(merged["LOL_DIR"]),
         backend_url=merged["BACKEND_URL"].rstrip("/"),
-        api_key=merged["API_KEY"],
+        api_key=merged.get("API_KEY") or "",
         min_known=int(merged.get("MIN_KNOWN", "6")),
         poll_interval_s=float(merged.get("POLL_INTERVAL_S", "2.5")),
         catchup_days=int(merged.get("CATCHUP_DAYS", "14")),

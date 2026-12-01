@@ -11,3 +11,7 @@ collector-error.log
 groups.json
 groups.json.bad
 groups.json.tmp
+
+# GÖREV 39 — şifreli cihaz token'ı (DPAPI; asla commit'lenmez)
+account.dat
+account.dat.tmp
