@@ -634,3 +634,56 @@ class MetaHistoryOut(BaseModel):
 class MetaActivateOut(BaseModel):
     active_id: int
     patch: str
+
+
+# ── GÖREV 39: hesap uçları (auth_contract §5.1/§5.2) ─────────────────────
+# Şifre kuralı 8–128 karakter (§3). Giriş/silme/değiştirmede MEVCUT şifre
+# uzunlukla sınanmaz (yanlış şifre tek tip yanıt alsın); üst sınır yalnız
+# aşırı gövdeleri keser.
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=1024)
+    password: str = Field(max_length=1024)
+
+
+class DeviceLoginIn(LoginIn):
+    label: str = Field(min_length=1, max_length=64)
+
+
+class DeviceLoginOut(BaseModel):
+    token: str
+    expires_at: str
+
+
+class InviteAcceptIn(BaseModel):
+    email: Optional[str] = Field(default=None, max_length=1024)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ResetRequestIn(BaseModel):
+    email: str = Field(max_length=1024)
+
+
+class ResetIn(BaseModel):
+    token: str = Field(max_length=1024)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class AccountDeleteIn(BaseModel):
+    password: str = Field(max_length=1024)
+
+
+class InviteCreateIn(BaseModel):
+    group: str = Field(max_length=64)
+    player_id: int
+    email: Optional[str] = Field(default=None, max_length=1024)
+
+
+class BulkInviteIn(BaseModel):
+    group: str = Field(max_length=64)

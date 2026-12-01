@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/app/ ./app/
 COPY backend/migrations/ ./migrations/
+# GÖREV 39: control.db (hesaplar) kendi migration dizinini kullanır.
+COPY backend/migrations_control/ ./migrations_control/
 COPY webui/ ./webui/
 
 # GÖREV 14: Data Dragon varlıkları imaj kurulumunda indirilir (build-time

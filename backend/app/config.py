@@ -23,6 +23,22 @@ _GROUP_API_RE = re.compile(r"^GROUP_(.+)_API_KEY$")
 _GROUP_ADMIN_RE = re.compile(r"^GROUP_(.+)_ADMIN_KEY$")
 _GROUP_NAME_RE = re.compile(r"^[A-Z0-9]{1,32}$")
 
+# GÖREV 39 (auth_contract §2/§4): X-Group'ta ana grubun adı `main`; `control`
+# adı hesap DB'sine (control.db) ayrılmıştır ve hiçbir grup onu alamaz.
+MAIN_GROUP_NAME = "main"
+RESERVED_GROUP_NAME = "control"
+CONTROL_DB_FILENAME = "control.db"
+
+
+@dataclass(frozen=True)
+class MailConfig:
+    """SMTP ayarları (auth_contract §9). Değerler YALNIZ ortamdan gelir."""
+    host: str
+    port: int
+    user: Optional[str]
+    password: Optional[str] = field(repr=False)
+    mail_from: str
+
 
 @dataclass(frozen=True)
 class Group:
@@ -36,10 +52,22 @@ class Group:
     admin_key: Optional[str]
     db_path: str
     admin_env: str = "ADMIN_KEY"
+    # GÖREV 39 (auth_contract §4 "Grup etiketi"): GROUP_<AD>_LABEL /
+    # MAIN_GROUP_LABEL; tanımsızsa gösterimde grubun adı kullanılır.
+    label: Optional[str] = None
 
     @property
     def is_main(self) -> bool:
         return self.name is None
+
+    @property
+    def public_name(self) -> str:
+        """Hesap uçlarında/X-Group'ta kullanılan ad: ana grup `main`."""
+        return MAIN_GROUP_NAME if self.name is None else self.name
+
+    @property
+    def display_label(self) -> str:
+        return self.label or self.public_name
 
 
 @dataclass(frozen=True)
@@ -63,14 +91,35 @@ class Settings:
     # Ek gruplar (GÖREV 35). Ana grup bu demette YOKTUR; `groups` özelliği
     # ana grubu (api_key/admin_key/db_path alanlarından) başa ekler.
     extra_groups: tuple[Group, ...] = field(default=())
+    # GÖREV 39 (auth_contract §4/§5.2/§9): ana grubun gösterim etiketi,
+    # davet/sıfırlama bağlantılarının kökü ve SMTP (None = e-posta kapalı).
+    main_label: Optional[str] = None
+    public_url: Optional[str] = None
+    mail: Optional[MailConfig] = None
 
     @property
     def main_group(self) -> Group:
-        return Group(None, self.api_key, self.admin_key, self.db_path)
+        return Group(None, self.api_key, self.admin_key, self.db_path,
+                     label=self.main_label)
 
     @property
     def groups(self) -> tuple[Group, ...]:
         return (self.main_group, *self.extra_groups)
+
+    @property
+    def control_db_path(self) -> str:
+        """auth_contract §2: DB_PATH ile AYNI dizinde sabit adlı control.db
+        (yol env'den alınmaz)."""
+        return str(Path(self.db_path).parent / CONTROL_DB_FILENAME)
+
+    def group_by_name(self, name: Optional[str]) -> Optional[Group]:
+        """Hesap uçlarındaki grup adı (`main` | küçük harfli ek grup) → grup."""
+        if not name:
+            return None
+        for group in self.groups:
+            if group.public_name == name:
+                return group
+        return None
 
     def resolve_group(self, api_key: Optional[str]) -> Optional[Group]:
         """X-API-Key → grup; eşleşme yoksa None.
@@ -124,6 +173,7 @@ def _parse_extra_groups(env: Mapping[str, str], main_db_path: str) -> tuple[Grou
             admin_key=env.get(admin_env, "").strip() or None,
             db_path=str(db_dir / f"group_{name}.db"),
             admin_env=admin_env,
+            label=env.get(f"GROUP_{ad}_LABEL", "").strip() or None,
         ))
         defined.add(ad)
     for key in sorted(env):
@@ -139,8 +189,18 @@ def _parse_extra_groups(env: Mapping[str, str], main_db_path: str) -> tuple[Grou
 def _validate_groups(settings: Settings) -> None:
     """Belirsiz yönlendirmeye yol açan yapılandırmada uygulama BAŞLAMAZ."""
     seen_keys: dict[str, str] = {}
-    seen_paths: dict[str, str] = {}
+    # control.db hiçbir grubun dosyası olamaz (ör. DB_PATH=/data/control.db):
+    # hesap verisi ile grup verisi aynı dosyaya düşerdi.
+    seen_paths: dict[str, str] = {
+        os.path.normcase(os.path.abspath(settings.control_db_path)): "control.db (hesaplar)"
+    }
     for group in settings.groups:
+        if group.name == RESERVED_GROUP_NAME:
+            # auth_contract §2: `control` adı hesap DB'sine ayrılmıştır.
+            raise RuntimeError(
+                "GROUP_CONTROL_API_KEY tanımlı: 'control' grup adı hesap veritabanına "
+                "(control.db) ayrılmıştır; bu grubu başka bir adla tanımlayın."
+            )
         label = "ana grup (API_KEY)" if group.is_main else f"GROUP_{group.name.upper()}"
         other = seen_keys.get(group.api_key)
         if other is not None:
@@ -189,9 +249,36 @@ def get_settings() -> Settings:
             os.environ.get("FORWARDED_ALLOW_IPS", "*")
         ),
         extra_groups=_parse_extra_groups(os.environ, db_path),
+        main_label=os.environ.get("MAIN_GROUP_LABEL", "").strip() or None,
+        public_url=(os.environ.get("PUBLIC_URL", "").strip().rstrip("/") or None),
+        mail=_parse_mail_config(os.environ),
     )
     _validate_groups(settings)
     return settings
+
+
+def _parse_mail_config(env: Mapping[str, str]) -> Optional[MailConfig]:
+    """SMTP_* + MAIL_FROM → MailConfig; eksikse None (auth_contract §9: uygulama
+    ÇALIŞIR, e-posta gönderilmez). Log'a değer yazılmaz."""
+    host = env.get("SMTP_HOST", "").strip()
+    mail_from = env.get("MAIL_FROM", "").strip()
+    if not host or not mail_from:
+        return None
+    raw_port = env.get("SMTP_PORT", "").strip() or "587"
+    try:
+        port = int(raw_port)
+        if not 0 < port < 65536:
+            raise ValueError
+    except ValueError:
+        logger.warning("SMTP_PORT is not a valid port; e-mail sending disabled")
+        return None
+    return MailConfig(
+        host=host,
+        port=port,
+        user=env.get("SMTP_USER", "").strip() or None,
+        password=env.get("SMTP_PASSWORD", "") or None,
+        mail_from=mail_from,
+    )
 
 
 def _parse_forwarded_allow_ips(raw: str) -> tuple[str, ...]:

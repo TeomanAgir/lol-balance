@@ -1,0 +1,190 @@
+"""Hesap oturumu dependency'leri (auth_contract §3, GÖREV 39).
+
+Oturum iki yoldan gelir:
+  - web: `lb_session` çerezi (HttpOnly; Secure; SameSite=Lax; Path=/), 30 gün
+  - cihaz (collector): `Authorization: Bearer <token>`, 180 gün
+İkisi de kullanıldıkça uzar. Çerez yalnız `web`, Bearer yalnız `device`
+oturumunu kabul eder. Authorization: Bearer varsa çereze BAKILMAZ.
+
+Çerezle doğrulanan ve GET olmayan her istek `X-Requested-With: lol-balance`
+taşımalıdır; yoksa 403 (istek sahteciliği koruması).
+
+Sonraki dilim (grup çözümleme, §4) oturum için `require_session` /
+`optional_session` dependency'lerini kullanır; `AuthSession` hesabı taşır.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from typing import Iterator, Optional
+
+from fastapi import Depends, HTTPException, Request, Response
+
+from . import deps
+from .config import Settings, get_settings
+from .db import CONTROL_MIGRATIONS_DIR, connect, run_migrations
+from .services import accounts
+from .services.mailer import Mailer, SmtpMailer
+
+COOKIE_NAME = "lb_session"
+XRW_HEADER = "X-Requested-With"
+XRW_VALUE = "lol-balance"
+
+
+@dataclass(frozen=True)
+class AuthSession:
+    session_id: int
+    account_id: int
+    kind: str           # 'web' | 'device'
+    is_sysadmin: bool
+    via_cookie: bool
+
+
+_control_ready: set[str] = set()
+_control_lock = threading.Lock()
+
+
+def ensure_control_db(path: str) -> None:
+    """control.db migration'larını (yoksa dosyayı oluşturarak) süreç başına BİR
+    kez uygular. Açılışta dosya VARSA main.py çağırır; yoksa dosya ilk hesap
+    isteğinde (ya da create-sysadmin ile) oluşur — hesap özelliği hiç
+    kullanılmayan kurulumda veri dizininde fazladan dosya belirmez (GÖREV 35
+    testlerinin "dizinde yalnız grup dosyaları" beklentisi; rapor edildi)."""
+    # Dosya süreç çalışırken silinirse (yalnız hesaplar kaybolur, §0) bir
+    # sonraki istekte şema yeniden kurulur.
+    if path in _control_ready and os.path.exists(path):
+        return
+    with _control_lock:
+        if path not in _control_ready or not os.path.exists(path):
+            run_migrations(path, CONTROL_MIGRATIONS_DIR)
+            _control_ready.add(path)
+
+
+def get_control_db(settings: Settings = Depends(get_settings)) -> Iterator[sqlite3.Connection]:
+    """control.db bağlantısı (auth_contract §2). Grup DB'leri buradan AÇILMAZ."""
+    ensure_control_db(settings.control_db_path)
+    conn = connect(settings.control_db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_mailer(settings: Settings = Depends(get_settings)) -> Optional[Mailer]:
+    """SMTP yapılandırılmamışsa None (auth_contract §9). Testler bu dependency'yi
+    `app.dependency_overrides` ile sahte göndericiyle değiştirir."""
+    if settings.mail is None:
+        return None
+    return SmtpMailer(settings.mail)
+
+
+# ── Çerez yardımcıları ─────────────────────────────────────────────────────
+
+def set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        COOKIE_NAME, token,
+        max_age=int(accounts.WEB_SESSION_TTL.total_seconds()),
+        httponly=True, secure=True, samesite="lax", path="/",
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    """Önceden eklenmiş Set-Cookie'leri (ör. kayan süre yenilemesi) atar ve
+    çerezi siler — aynı yanıtta çelişen iki Set-Cookie kalmasın."""
+    if "set-cookie" in response.headers:
+        del response.headers["set-cookie"]
+    response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True,
+                           samesite="lax")
+
+
+def _bearer_token(request: Request) -> Optional[str]:
+    header = request.headers.get("authorization")
+    if not header:
+        return None
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    value = value.strip()
+    return value or None
+
+
+# ── Oturum çözümü ──────────────────────────────────────────────────────────
+
+def optional_session(
+    request: Request,
+    response: Response,
+    conn: sqlite3.Connection = Depends(get_control_db),
+) -> Optional[AuthSession]:
+    """Geçerli oturum varsa AuthSession, yoksa None.
+
+    Geçersiz/süresi dolmuş/iptal edilmiş token = oturum yok. Çerezle doğrulanan
+    GET dışı istekte X-Requested-With yoksa 403. Geçerli oturumun süresi uzatılır
+    (web: çerez de yeniden yazılır).
+    """
+    bearer = _bearer_token(request)
+    if bearer is not None:
+        token, kind, via_cookie = bearer, "device", False
+    else:
+        cookie = request.cookies.get(COOKIE_NAME)
+        if not cookie:
+            return None
+        token, kind, via_cookie = cookie, "web", True
+    row = accounts.find_session(conn, token, kind)
+    if row is None:
+        return None
+    if via_cookie and request.method != "GET" and request.headers.get(XRW_HEADER) != XRW_VALUE:
+        raise HTTPException(
+            status_code=403,
+            detail="İstek doğrulanamadı: X-Requested-With başlığı eksik veya hatalı.",
+        )
+    accounts.touch_session(conn, row["session_id"], kind)
+    if via_cookie:
+        set_session_cookie(response, token)
+    return AuthSession(
+        session_id=row["session_id"],
+        account_id=row["account_id"],
+        kind=kind,
+        is_sysadmin=bool(row["is_sysadmin"]),
+        via_cookie=via_cookie,
+    )
+
+
+def require_session(
+    session: Optional[AuthSession] = Depends(optional_session),
+) -> AuthSession:
+    """Oturum zorunlu uçlar: yoksa 401."""
+    if session is None:
+        raise HTTPException(status_code=401, detail="Oturum gerekli; lütfen giriş yapın.")
+    return session
+
+
+def require_sysadmin(session: AuthSession = Depends(require_session)) -> AuthSession:
+    """`/sys/*` (auth_contract §5.2): yalnız is_sysadmin, aksi 403."""
+    if not session.is_sysadmin:
+        raise HTTPException(status_code=403, detail="Bu işlem sistem yöneticisine özeldir.")
+    return session
+
+
+# ── Hız sınırı (auth_contract §3) ──────────────────────────────────────────
+
+def auth_rate_guard(request: Request) -> str:
+    """Pencere doluysa 429 + Retry-After (kimlik bilgisi HİÇ sınanmaz);
+    değilse istemci IP'sini döner. Admin sayacından AYRI sayaç."""
+    ip = deps._client_ip(request)
+    retry_after = deps.auth_limiter.retry_after(ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Çok fazla başarısız deneme; {retry_after} saniye sonra tekrar deneyin.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return ip
+
+
+def auth_failure(ip: str) -> None:
+    """Başarısız deneme: sayaca yaz + sabit gecikme (~250 ms)."""
+    deps.auth_limiter.record_failure(ip)
+    time.sleep(deps.AUTH_FAIL_DELAY_S)

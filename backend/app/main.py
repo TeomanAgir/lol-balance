@@ -1,6 +1,8 @@
 """FastAPI uygulaması: /api/v1 API + webui/ statik servis (api_contract §7)."""
 from __future__ import annotations
 
+import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,10 +16,12 @@ from starlette.types import Scope
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from .config import get_settings
+from .auth_deps import ensure_control_db
 from .db import run_migrations
 from .deps import require_api_key
 from .routers import (
     admin,
+    auth,
     badges,
     balance,
     health,
@@ -28,7 +32,33 @@ from .routers import (
     nemesis,
     players,
     roulette,
+    sysadmin,
 )
+
+# GÖREV 39 (auth_contract §3: token LOG'A YAZILMAZ): `GET /auth/invite/{token}`
+# ve `.../accept` token'ı yol parçasında taşır; uvicorn erişim log'una düşmesin
+# diye yol maskelenir. (Ingress/nginx log'u bu sürecin dışındadır.)
+_TOKEN_PATH_RE = re.compile(r"(/auth/invite/)[^/?#\s]+")
+
+
+class _RedactTokenPaths(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and args:
+            record.args = tuple(
+                _TOKEN_PATH_RE.sub(r"\1***", a) if isinstance(a, str) else a
+                for a in args
+            )
+        elif isinstance(record.msg, str):
+            record.msg = _TOKEN_PATH_RE.sub(r"\1***", record.msg)
+        return True
+
+
+def install_access_log_redaction() -> None:
+    """uvicorn.access logger'ına maskeleme filtresini BİR kez takar."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _RedactTokenPaths) for f in access.filters):
+        access.addFilter(_RedactTokenPaths())
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -108,6 +138,11 @@ def create_app() -> FastAPI:
         # GÖREV 35: her grubun dosyasına (yoksa oluşturularak) migration koşar.
         for group in settings.groups:
             run_migrations(group.db_path)
+        # GÖREV 39 (auth_contract §2): hesap DB'si kendi migration dizinini alır.
+        # Dosya varsa açılışta uygulanır; yoksa ilk hesap isteğinde oluşur
+        # (auth_deps.ensure_control_db).
+        if Path(settings.control_db_path).exists():
+            ensure_control_db(settings.control_db_path)
         yield
 
     app = FastAPI(title="lol-balance backend", lifespan=lifespan)
@@ -141,6 +176,12 @@ def create_app() -> FastAPI:
                    nemesis.router, health.router, roulette.router,
                    badges.router, meta.router):
         app.include_router(router, prefix="/api/v1", dependencies=api_deps)
+
+    # GÖREV 39 (auth_contract §5.1/§5.2): hesap uçları X-API-Key İSTEMEZ;
+    # kimlik oturumdan gelir (auth_deps). Mevcut uçların doğrulaması değişmez.
+    app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(sysadmin.router, prefix="/api/v1")
+    install_access_log_redaction()
 
     webui = Path(settings.webui_dir)
     if webui.is_dir():

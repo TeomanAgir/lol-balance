@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections import deque
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
 
@@ -26,15 +26,76 @@ ADMIN_FAIL_DELAY_S = 0.25
 ADMIN_FAIL_WINDOW_S = 60.0
 ADMIN_FAIL_LIMIT = 10
 
-# istemci IP'si → başarısız deneme zaman damgaları (time.monotonic).
-_admin_failures: dict[str, deque[float]] = {}
-_admin_failures_lock = threading.Lock()
+# Hesap uçlarının hız sınırı (auth_contract §3, GÖREV 39): giriş, cihaz girişi,
+# davet kabulü, sıfırlama isteği ve sıfırlama. Admin sayacıyla AYNI mekanizma
+# (FailureLimiter), AYRI sayaç. Modül sabitleri yine çağrı anında okunur.
+AUTH_FAIL_DELAY_S = 0.25
+AUTH_FAIL_WINDOW_S = 60.0
+AUTH_FAIL_LIMIT = 10
+
+
+class FailureLimiter:
+    """IP başına kayan pencerede başarısız deneme sayacı (süreç belleğinde).
+
+    Pencere/limit çağrı anında okunan callable'lardır: modül sabitleri
+    testlerde monkeypatch ile değiştirilebilsin diye.
+    """
+
+    def __init__(self, window_s: Callable[[], float], limit: Callable[[], int]) -> None:
+        self._window_s = window_s
+        self._limit = limit
+        # istemci IP'si → başarısız deneme zaman damgaları (time.monotonic).
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+    def _prune(self, hits: deque[float], now: float) -> None:
+        """Kayan pencerenin dışına düşen denemeleri atar."""
+        window = self._window_s()
+        while hits and now - hits[0] >= window:
+            hits.popleft()
+
+    def retry_after(self, ip: str) -> Optional[int]:
+        """Pencere dolduysa `Retry-After` (saniye, ≥1); dolmadıysa None."""
+        now = time.monotonic()
+        with self._lock:
+            hits = self._hits.get(ip)
+            if hits is None:
+                return None
+            self._prune(hits, now)
+            if len(hits) < self._limit():
+                return None
+            # En eski deneme pencereden düştüğünde yeni deneme hakkı doğar.
+            wait = self._window_s() - (now - hits[0])
+        return max(1, math.ceil(wait))
+
+    def record_failure(self, ip: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            hits = self._hits.setdefault(ip, deque())
+            self._prune(hits, now)
+            hits.append(now)
+
+    def clear(self, ip: str) -> None:
+        with self._lock:
+            self._hits.pop(ip, None)
+
+
+_admin_limiter = FailureLimiter(lambda: ADMIN_FAIL_WINDOW_S, lambda: ADMIN_FAIL_LIMIT)
+auth_limiter = FailureLimiter(lambda: AUTH_FAIL_WINDOW_S, lambda: AUTH_FAIL_LIMIT)
 
 
 def reset_admin_rate_limit() -> None:
     """Tüm hız sınırı sayaçlarını sıfırlar (testler; süreç içi bakım)."""
-    with _admin_failures_lock:
-        _admin_failures.clear()
+    _admin_limiter.reset()
+
+
+def reset_auth_rate_limit() -> None:
+    """Hesap uçlarının hız sınırı sayaçlarını sıfırlar (testler)."""
+    auth_limiter.reset()
 
 
 def _client_ip(request: Optional[Request]) -> str:
@@ -48,40 +109,6 @@ def _client_ip(request: Optional[Request]) -> str:
     if request is None or request.client is None:
         return "unknown"
     return request.client.host
-
-
-def _prune(hits: deque[float], now: float) -> None:
-    """Kayan pencerenin dışına düşen denemeleri atar."""
-    while hits and now - hits[0] >= ADMIN_FAIL_WINDOW_S:
-        hits.popleft()
-
-
-def _rate_limited_retry_after(ip: str) -> Optional[int]:
-    """Pencere dolduysa `Retry-After` (saniye, ≥1); dolmadıysa None."""
-    now = time.monotonic()
-    with _admin_failures_lock:
-        hits = _admin_failures.get(ip)
-        if hits is None:
-            return None
-        _prune(hits, now)
-        if len(hits) < ADMIN_FAIL_LIMIT:
-            return None
-        # En eski deneme pencereden düştüğünde yeni deneme hakkı doğar.
-        wait = ADMIN_FAIL_WINDOW_S - (now - hits[0])
-    return max(1, math.ceil(wait))
-
-
-def _record_admin_failure(ip: str) -> None:
-    now = time.monotonic()
-    with _admin_failures_lock:
-        hits = _admin_failures.setdefault(ip, deque())
-        _prune(hits, now)
-        hits.append(now)
-
-
-def _clear_admin_failures(ip: str) -> None:
-    with _admin_failures_lock:
-        _admin_failures.pop(ip, None)
 
 
 def require_api_key(
@@ -172,7 +199,7 @@ def require_admin_key(
         )
 
     ip = _client_ip(request)
-    retry_after = _rate_limited_retry_after(ip)
+    retry_after = _admin_limiter.retry_after(ip)
     if retry_after is not None:
         # 429, anahtarı HİÇ karşılaştırmaz (oracle değildir) ve sayaca yeni
         # deneme eklemez — pencere doğal olarak boşalır. Gecikme uygulanmaz:
@@ -194,7 +221,7 @@ def require_admin_key(
     if x_admin_key is None or not secrets.compare_digest(
         x_admin_key.encode("utf-8"), admin_key.encode("utf-8")
     ):
-        _record_admin_failure(ip)
+        _admin_limiter.record_failure(ip)
         # Sabit gecikme: sync dependency threadpool'da koştuğu için event
         # loop'u bloklamaz.
         time.sleep(ADMIN_FAIL_DELAY_S)
@@ -203,4 +230,4 @@ def require_admin_key(
         )
     # Başarılı doğrulama sayacı SIFIRLAR (api_contract): panel şifresini
     # yanlış yazıp sonra doğru giren kullanıcı kilitli kalmaz.
-    _clear_admin_failures(ip)
+    _admin_limiter.clear(ip)
