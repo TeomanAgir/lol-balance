@@ -32,7 +32,12 @@ def test_control_db_created_next_to_db_path_with_own_migrations(monkeypatch, tmp
     with account_app(monkeypatch, tmp_path, extra={"GROUP_G2_API_KEY": G2_KEY}) as c:
         # Hesap özelliği hiç kullanılmadıysa dosya yok (GÖREV 35 dizin beklentisi).
         assert not (data_dir(tmp_path) / "control.db").exists()
-        assert c.get("/api/v1/auth/me").status_code == 401  # ilk hesap isteği
+        # Kimlik bilgisi taşımayan istek dosyayı OLUŞTURMAZ...
+        assert c.get("/api/v1/auth/me").status_code == 401
+        assert not (data_dir(tmp_path) / "control.db").exists()
+        # ...ilk hesap isteği (ör. giriş denemesi) oluşturur.
+        r = c.post("/api/v1/auth/login", json={"email": "a@example.test", "password": "x"})
+        assert r.status_code == 401
     d = data_dir(tmp_path)
     control = _tables(d / "control.db")
     assert CONTROL_TABLES <= control
@@ -77,6 +82,7 @@ def test_control_db_recreated_if_deleted_while_running(monkeypatch, tmp_path):
                 p.unlink()
         assert c.get("/api/v1/auth/me").status_code == 401
         assert c.get("/api/v1/players", headers={"X-API-Key": API_KEY}).status_code == 200
+        c.post("/api/v1/auth/login", json={"email": "admin@example.test", "password": PW})
         assert CONTROL_TABLES <= _tables(data_dir(tmp_path) / "control.db")
 
 
@@ -283,8 +289,7 @@ def test_logs_never_contain_tokens_passwords_or_emails(monkeypatch, tmp_path, ca
         inv = make_invite(c, 2, email="oyuncu2@example.test")
         assert inv["email_sent"] is False
         c2 = second_client(c)
-        r = c2.post(f"/api/v1/auth/invite/{invite_token(inv)}/accept",
-                    json={"password": "oyuncu-sifre-1"})
+        r = accept(c2, invite_token(inv), password="oyuncu-sifre-1")
         assert r.status_code == 201
         c2.post("/api/v1/auth/login", json={"email": "yok@example.test", "password": "yanlis-1"})
         c.post("/api/v1/auth/password/reset-request", json={"email": "admin@example.test"})
@@ -299,30 +304,6 @@ def test_logs_never_contain_tokens_passwords_or_emails(monkeypatch, tmp_path, ca
     assert "E-mail send failed" in logged  # filtre gerçekten uygulama log'unu görüyor
     for s in secrets_seen:
         assert s and s not in logged
-
-
-def test_access_log_masks_invite_token_paths():
-    from app.main import _RedactTokenPaths
-
-    rec = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1,
-                            '%s - "%s %s HTTP/%s" %d',
-                            ("1.2.3.4:5", "GET", "/api/v1/auth/invite/SECRETTOKEN123/accept",
-                             "1.1", 204), None)
-    _RedactTokenPaths().filter(rec)
-    msg = rec.getMessage()
-    assert "SECRETTOKEN123" not in msg
-    assert "/api/v1/auth/invite/***/accept" in msg
-
-
-def test_access_log_filter_installed_once(monkeypatch, tmp_path):
-    from app.main import _RedactTokenPaths
-
-    with account_app(monkeypatch, tmp_path):
-        pass
-    with account_app(monkeypatch, tmp_path):
-        pass
-    access = logging.getLogger("uvicorn.access")
-    assert sum(isinstance(f, _RedactTokenPaths) for f in access.filters) == 1
 
 
 # ── §9 e-posta ─────────────────────────────────────────────────────────────
@@ -407,14 +388,19 @@ def test_mail_templates_bilingual():
     assert "https://x/#sifirla=T" in body and "Merhaba" in body and "Hello" in body
 
 
-# ── Mevcut uçların kimlik doğrulaması bu dilimde DEĞİŞMEZ ─────────────────
+# ── Grup uçları: oturum + X-Group (auth_contract §4) ──────────────────────
 
-def test_existing_endpoints_still_require_api_key_not_session(monkeypatch, tmp_path):
+def test_group_endpoints_with_cookie_session_and_x_group(monkeypatch, tmp_path):
     with account_app(monkeypatch, tmp_path) as c:
         seed_main(c, tmp_path)
         bootstrap_sysadmin(c)
-        assert c.get("/api/v1/players").status_code == 401  # oturum tek başına yetmez
-        assert c.get("/api/v1/players", headers={"X-API-Key": API_KEY}).status_code == 200
+        assert c.get("/api/v1/players").status_code == 400  # X-Group eksik
+        assert c.get("/api/v1/players", headers={"X-Group": "main"}).status_code == 200
+        assert c.get("/api/v1/leaderboard", headers={"X-Group": "main"}).status_code == 200
+        # Anahtar tek başına (oturumsuz) yalnız collector uçlarında.
+        c2 = second_client(c)
+        assert c2.get("/api/v1/players", headers={"X-API-Key": API_KEY}).status_code == 200
+        assert c2.get("/api/v1/leaderboard", headers={"X-API-Key": API_KEY}).status_code == 401
 
 
 def test_auth_endpoints_do_not_require_api_key(monkeypatch, tmp_path):

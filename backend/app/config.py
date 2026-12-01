@@ -27,6 +27,8 @@ _GROUP_NAME_RE = re.compile(r"^[A-Z0-9]{1,32}$")
 # adı hesap DB'sine (control.db) ayrılmıştır ve hiçbir grup onu alamaz.
 MAIN_GROUP_NAME = "main"
 RESERVED_GROUP_NAME = "control"
+# auth_contract §2: ek grup `control` ya da `main` adını ALAMAZ.
+RESERVED_GROUP_NAMES = (RESERVED_GROUP_NAME, MAIN_GROUP_NAME)
 CONTROL_DB_FILENAME = "control.db"
 
 
@@ -195,11 +197,13 @@ def _validate_groups(settings: Settings) -> None:
         os.path.normcase(os.path.abspath(settings.control_db_path)): "control.db (hesaplar)"
     }
     for group in settings.groups:
-        if group.name == RESERVED_GROUP_NAME:
-            # auth_contract §2: `control` adı hesap DB'sine ayrılmıştır.
+        if group.name in RESERVED_GROUP_NAMES:
+            # auth_contract §2: `control` hesap DB'sine, `main` ana grubun
+            # X-Group adına ayrılmıştır.
             raise RuntimeError(
-                "GROUP_CONTROL_API_KEY tanımlı: 'control' grup adı hesap veritabanına "
-                "(control.db) ayrılmıştır; bu grubu başka bir adla tanımlayın."
+                f"GROUP_{group.name.upper()}_API_KEY tanımlı: '{group.name}' grup adı "
+                "ayrılmıştır ('control' hesap veritabanı control.db, 'main' ana grubun "
+                "X-Group adı); bu grubu başka bir adla tanımlayın."
             )
         label = "ana grup (API_KEY)" if group.is_main else f"GROUP_{group.name.upper()}"
         other = seen_keys.get(group.api_key)

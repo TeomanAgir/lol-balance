@@ -20,6 +20,7 @@ from ..schemas import (
     RoleRatingOut,
 )
 from ..services.badges import player_badges
+from ..services.membership import profile_ids
 from ..services.player_stats import player_stats
 from ..services.rank_delta import leaderboard_order, rank_deltas
 from ..services.rating_history import rating_history
@@ -68,7 +69,7 @@ def _role_ratings_out(
 
 
 def _player_list(
-    conn: sqlite3.Connection, engine_version: str
+    conn: sqlite3.Connection, engine_version: str, profiles: dict[int, int]
 ) -> list[PlayerOut]:
     engine = Engine(version=engine_version)
     default = engine.default_rating()
@@ -115,6 +116,7 @@ def _player_list(
                     role_p_avgs,
                     role_counts,
                 ),
+                profile_id=profiles.get(row["id"]),
             )
         )
     return out
@@ -125,7 +127,7 @@ def list_players(
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> list[PlayerOut]:
-    return _player_list(conn, settings.engine_version)
+    return _player_list(conn, settings.engine_version, profile_ids(conn, settings))
 
 
 @router.get("/leaderboard")
@@ -137,7 +139,7 @@ def leaderboard(
     # score = ordinal olduğundan eski davranışla aynıdır). Sıralama kuralı
     # `leaderboard_order`da tek noktada durur — "önceki an" sıralaması da
     # (rank_delta) aynı fonksiyonu kullanır.
-    players = _player_list(conn, settings.engine_version)
+    players = _player_list(conn, settings.engine_version, profile_ids(conn, settings))
     scores = {p.id: p.rating.score for p in players}
     deltas = rank_deltas(conn, settings.engine_version, scores)
     by_id = {p.id: p for p in players}
@@ -162,7 +164,8 @@ def player_profile_stats(
     stats = player_stats(conn, player_id, settings.engine_version)
     if stats is None:
         raise HTTPException(404, detail=f"Oyuncu bulunamadı: {player_id}.")
-    return stats
+    # auth_contract §5.3: üst seviyede; `player` bloğunun şekli değişmez.
+    return {**stats, "profile_id": profile_ids(conn, settings).get(player_id)}
 
 
 @router.get("/players/{player_id}/rating-history")

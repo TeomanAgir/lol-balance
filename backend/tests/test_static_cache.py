@@ -8,7 +8,7 @@ değil — ETag/304 revalidasyonu çalışmaya devam eder). API yanıtları etki
 from __future__ import annotations
 
 import pytest
-from conftest import API_KEY
+from conftest import API_KEY, session_headers
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def webui_client(db_path, tmp_path, monkeypatch):
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as c:
-        c.headers.update({"X-API-Key": API_KEY})
+        c.headers.update(session_headers())
         yield c
     get_settings.cache_clear()
 

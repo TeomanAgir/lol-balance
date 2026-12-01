@@ -23,7 +23,6 @@ from typing import Iterator, Optional
 
 from fastapi import Depends, HTTPException, Request, Response
 
-from . import deps
 from .config import Settings, get_settings
 from .db import CONTROL_MIGRATIONS_DIR, connect, run_migrations
 from .services import accounts
@@ -41,6 +40,8 @@ class AuthSession:
     kind: str           # 'web' | 'device'
     is_sysadmin: bool
     via_cookie: bool
+    # Hesabın bağlı puuid'leri (üyelik denetimi, auth_contract §1/§4).
+    puuids: tuple[str, ...] = ()
 
 
 _control_ready: set[str] = set()
@@ -116,13 +117,14 @@ def _bearer_token(request: Request) -> Optional[str]:
 def optional_session(
     request: Request,
     response: Response,
-    conn: sqlite3.Connection = Depends(get_control_db),
+    settings: Settings = Depends(get_settings),
 ) -> Optional[AuthSession]:
     """Geçerli oturum varsa AuthSession, yoksa None.
 
     Geçersiz/süresi dolmuş/iptal edilmiş token = oturum yok. Çerezle doğrulanan
     GET dışı istekte X-Requested-With yoksa 403. Geçerli oturumun süresi uzatılır
-    (web: çerez de yeniden yazılır).
+    (web: çerez de yeniden yazılır). Kimlik bilgisi taşımayan istek control.db'yi
+    HİÇ açmaz (collector'ın X-API-Key istekleri dosya oluşturmaz).
     """
     bearer = _bearer_token(request)
     if bearer is not None:
@@ -132,15 +134,25 @@ def optional_session(
         if not cookie:
             return None
         token, kind, via_cookie = cookie, "web", True
-    row = accounts.find_session(conn, token, kind)
-    if row is None:
-        return None
-    if via_cookie and request.method != "GET" and request.headers.get(XRW_HEADER) != XRW_VALUE:
-        raise HTTPException(
-            status_code=403,
-            detail="İstek doğrulanamadı: X-Requested-With başlığı eksik veya hatalı.",
-        )
-    accounts.touch_session(conn, row["session_id"], kind)
+    path = settings.control_db_path
+    if not os.path.exists(path):
+        return None  # hesap DB'si yok → hiçbir token geçerli olamaz
+    ensure_control_db(path)
+    conn = connect(path)
+    try:
+        row = accounts.find_session(conn, token, kind)
+        if row is None:
+            return None
+        if (via_cookie and request.method != "GET"
+                and request.headers.get(XRW_HEADER) != XRW_VALUE):
+            raise HTTPException(
+                status_code=403,
+                detail="İstek doğrulanamadı: X-Requested-With başlığı eksik veya hatalı.",
+            )
+        accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"])
+        puuids = tuple(accounts.linked_puuids(conn, row["account_id"]))
+    finally:
+        conn.close()
     if via_cookie:
         set_session_cookie(response, token)
     return AuthSession(
@@ -149,6 +161,7 @@ def optional_session(
         kind=kind,
         is_sysadmin=bool(row["is_sysadmin"]),
         via_cookie=via_cookie,
+        puuids=puuids,
     )
 
 
@@ -173,6 +186,8 @@ def require_sysadmin(session: AuthSession = Depends(require_session)) -> AuthSes
 def auth_rate_guard(request: Request) -> str:
     """Pencere doluysa 429 + Retry-After (kimlik bilgisi HİÇ sınanmaz);
     değilse istemci IP'sini döner. Admin sayacından AYRI sayaç."""
+    from . import deps  # döngüsel içe aktarmayı önlemek için yerel (deps → auth_deps)
+
     ip = deps._client_ip(request)
     retry_after = deps.auth_limiter.retry_after(ip)
     if retry_after is not None:
@@ -186,5 +201,7 @@ def auth_rate_guard(request: Request) -> str:
 
 def auth_failure(ip: str) -> None:
     """Başarısız deneme: sayaca yaz + sabit gecikme (~250 ms)."""
+    from . import deps
+
     deps.auth_limiter.record_failure(ip)
     time.sleep(deps.AUTH_FAIL_DELAY_S)

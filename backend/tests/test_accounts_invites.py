@@ -22,7 +22,7 @@ def env(monkeypatch, tmp_path):
 
 
 def _accept(client, token, **body):
-    return client.post(f"/api/v1/auth/invite/{token}/accept", json=body or None)
+    return accept(client, token, **body)
 
 
 # ── Davet bilgisi + kabul ──────────────────────────────────────────────────
@@ -39,15 +39,15 @@ def test_invite_ttl_14_days(env, monkeypatch):
     inv = make_invite(env, 2)
     clock = Clock(monkeypatch)
     clock.advance(days=13, hours=23)
-    assert env.get(f"/api/v1/auth/invite/{invite_token(inv)}").status_code == 200
+    assert preview(env, invite_token(inv)).status_code == 200
     clock.advance(hours=2)
-    assert env.get(f"/api/v1/auth/invite/{invite_token(inv)}").status_code == 404
+    assert preview(env, invite_token(inv)).status_code == 404
 
 
 def test_invite_info(env):
     inv = make_invite(env, 2, email="p1@example.test")
     c2 = second_client(env)
-    r = c2.get(f"/api/v1/auth/invite/{invite_token(inv)}")
+    r = preview(c2, invite_token(inv))
     assert r.status_code == 200
     assert r.json() == {"display_name": "Player1", "riot_id": "Player1#TR1",
                         "group_label": "main", "email": "p1@example.test"}
@@ -83,7 +83,7 @@ def test_invalid_expired_used_revoked_invites_indistinguishable(env, monkeypatch
     tokens = ["tamamen-uydurma", invite_token(used), invite_token(revoked),
               invite_token(replaced), invite_token(expired)]
     c3 = second_client(env)
-    gets = [c3.get(f"/api/v1/auth/invite/{t}") for t in tokens]
+    gets = [preview(c3, t) for t in tokens]
     posts = [_accept(c3, t, email="x@example.test", password="oyuncu-sifre-1") for t in tokens]
     for r in gets + posts:
         assert r.status_code == 404
@@ -106,9 +106,9 @@ def test_accept_without_email_on_unlocked_invite_is_422(env):
     assert _accept(c2, invite_token(inv), password="oyuncu-sifre-1").status_code == 422
     assert _accept(c2, invite_token(inv), email="gecersiz", password="oyuncu-sifre-1") \
         .status_code == 422
-    assert c2.post(f"/api/v1/auth/invite/{invite_token(inv)}/accept").status_code == 422
+    assert accept(c2, invite_token(inv)).status_code == 422
     # Davet hâlâ geçerli (422 onu tüketmez).
-    assert c2.get(f"/api/v1/auth/invite/{invite_token(inv)}").status_code == 200
+    assert preview(c2, invite_token(inv)).status_code == 200
 
 
 def test_email_conflict_is_409_and_nothing_changes(env, tmp_path):
@@ -164,9 +164,9 @@ def test_accept_with_session_adds_second_puuid(env, tmp_path):
                    password="oyuncu-sifre-1").status_code == 201
     inv2 = make_invite(env, 3)
     # Çerezli POST: X-Requested-With zorunlu.
-    r = c2.post(f"/api/v1/auth/invite/{invite_token(inv2)}/accept")
+    r = accept(c2, invite_token(inv2))
     assert r.status_code == 403
-    r = c2.post(f"/api/v1/auth/invite/{invite_token(inv2)}/accept", headers=XRW)
+    r = accept(c2, invite_token(inv2), headers=XRW)
     assert r.status_code == 204 and r.content == b""
     me = c2.get("/api/v1/auth/me").json()
     assert [l["puuid"] for l in me["links"]] == ["puuid-01", "puuid-02"]
@@ -181,10 +181,10 @@ def test_accept_with_session_respects_email_lock(env):
     inv1 = make_invite(env, 2)
     _accept(c2, invite_token(inv1), email="p1@example.test", password="oyuncu-sifre-1")
     locked = make_invite(env, 3, email="baskasi@example.test")
-    r = c2.post(f"/api/v1/auth/invite/{invite_token(locked)}/accept", headers=XRW)
+    r = accept(c2, invite_token(locked), headers=XRW)
     assert r.status_code == 403
     same = make_invite(env, 3, email="P1@example.test")
-    r = c2.post(f"/api/v1/auth/invite/{invite_token(same)}/accept", headers=XRW)
+    r = accept(c2, invite_token(same), headers=XRW)
     assert r.status_code == 204
 
 
@@ -196,7 +196,7 @@ def test_invite_for_puuid_linked_meanwhile_becomes_404(env, tmp_path):
     inv = make_invite(env, 2)
     create_sysadmin("ikinci@example.test", "main", 2, out=io.StringIO())
     c2 = second_client(env)
-    assert c2.get(f"/api/v1/auth/invite/{invite_token(inv)}").status_code == 404
+    assert preview(c2, invite_token(inv)).status_code == 404
     assert _accept(c2, invite_token(inv), email="p@example.test",
                    password="oyuncu-sifre-1").status_code == 404
 
@@ -233,8 +233,8 @@ def test_invite_eligibility_rules(env):
 def test_one_active_invite_per_puuid(env, tmp_path):
     first = make_invite(env, 2)
     second = make_invite(env, 2)
-    assert env.get(f"/api/v1/auth/invite/{invite_token(first)}").status_code == 404
-    assert env.get(f"/api/v1/auth/invite/{invite_token(second)}").status_code == 200
+    assert preview(env, invite_token(first)).status_code == 404
+    assert preview(env, invite_token(second)).status_code == 200
     active = control_rows(
         tmp_path,
         "SELECT COUNT(*) FROM invites WHERE puuid='puuid-01' AND used_at IS NULL"
@@ -276,7 +276,7 @@ def test_bulk_invites(env, tmp_path):
     # 1: yöneticiye bağlı; 2: etkin daveti var; 11/12: uygun değil → 3..10.
     assert [x["player_id"] for x in rows] == list(range(3, 11))
     assert set(rows[0]) == {"player_id", "display_name", "id", "url", "expires_at"}
-    assert env.get(f"/api/v1/auth/invite/{invite_token(single)}").status_code == 200
+    assert preview(env, invite_token(single)).status_code == 200
     assert env.post("/api/v1/sys/invites/bulk", json={"group": "main"},
                     headers=XRW).json() == []
     assert env.post("/api/v1/sys/invites/bulk", json={"group": "yok"},
@@ -286,7 +286,7 @@ def test_bulk_invites(env, tmp_path):
 def test_revoke_invite(env):
     inv = make_invite(env, 2)
     assert env.delete(f"/api/v1/sys/invites/{inv['id']}", headers=XRW).status_code == 204
-    assert env.get(f"/api/v1/auth/invite/{invite_token(inv)}").status_code == 404
+    assert preview(env, invite_token(inv)).status_code == 404
     assert env.delete(f"/api/v1/sys/invites/{inv['id']}", headers=XRW).status_code == 204
     assert env.delete("/api/v1/sys/invites/9999", headers=XRW).status_code == 404
 
@@ -351,7 +351,7 @@ def test_email_never_in_non_owner_responses(env):
                          json={"email": "p1@example.test", "password": "oyuncu-sifre-1"}).text)
     texts.append(c2.post("/api/v1/auth/password/reset-request",
                          json={"email": ADMIN_EMAIL}).text)
-    api = {"X-API-Key": API_KEY}
+    api = {"X-Group": "main"}
     for path in ("/api/v1/players", "/api/v1/matches", "/api/v1/leaderboard"):
         texts.append(c2.get(path, headers=api).text)
     for t in texts:

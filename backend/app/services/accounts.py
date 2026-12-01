@@ -99,7 +99,8 @@ def create_session(conn: sqlite3.Connection, account_id: int, kind: str,
 def find_session(conn: sqlite3.Connection, token: str, kind: str) -> Optional[sqlite3.Row]:
     """Geçerli (iptal edilmemiş, süresi dolmamış) oturum + hesabı."""
     return conn.execute(
-        "SELECT s.id AS session_id, s.kind, a.id AS account_id, a.is_sysadmin"
+        "SELECT s.id AS session_id, s.kind, s.last_seen_at, a.id AS account_id,"
+        " a.is_sysadmin"
         " FROM sessions s JOIN accounts a ON a.id = s.account_id"
         " WHERE s.token_hash = ? AND s.kind = ? AND s.revoked_at IS NULL"
         " AND s.expires_at > ?",
@@ -107,9 +108,19 @@ def find_session(conn: sqlite3.Connection, token: str, kind: str) -> Optional[sq
     ).fetchone()
 
 
-def touch_session(conn: sqlite3.Connection, session_id: int, kind: str) -> None:
-    """Kullanıldıkça uzar (auth_contract §3): son görülme + yeni bitiş."""
+# Kayan süre yazımı en çok bu aralıkta bir yapılır: her grup isteği control.db'ye
+# yazmasın (ömür gün ölçeğinde olduğundan bir dakikalık gecikme anlamsızdır).
+TOUCH_INTERVAL = timedelta(seconds=60)
+
+
+def touch_session(conn: sqlite3.Connection, session_id: int, kind: str,
+                  last_seen_at: Optional[str] = None) -> None:
+    """Kullanıldıkça uzar (auth_contract §3): son görülme + yeni bitiş.
+
+    `last_seen_at` verilirse ve TOUCH_INTERVAL'dan yeniyse yazılmaz."""
     now = utcnow()
+    if last_seen_at is not None and last_seen_at > db_time(now - TOUCH_INTERVAL):
+        return
     with conn:
         conn.execute(
             "UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",

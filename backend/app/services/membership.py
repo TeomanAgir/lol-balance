@@ -6,6 +6,7 @@ hiçbir fonksiyon grup dosyasına yazmaz.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from dataclasses import dataclass
 from typing import Iterable, Optional
@@ -132,3 +133,55 @@ def ineligible_reason(player: GroupPlayer, linked: bool) -> Optional[str]:
     if linked:
         return REASON_LINKED
     return None
+
+
+def is_member(group: Group, puuids: list[str]) -> bool:
+    """Üyelik TÜRETİLİR (auth_contract §1): bağlı puuid'lerden biri grubun
+    `players` tablosundaysa hesap o grubun üyesidir."""
+    if not puuids:
+        return False
+    rows = _read(
+        group,
+        f"SELECT 1 FROM players WHERE puuid IN ({_marks(len(puuids))}) LIMIT 1",
+        puuids,
+    )
+    return bool(rows)
+
+
+def _control_links(settings: Settings) -> dict[str, int]:
+    """control.db'deki bütün bağlar: puuid → hesap id (= profile_id).
+
+    Dosya yoksa (hesap hiç kullanılmamış) ya da şema henüz kurulmamışsa boş
+    sözlük — bu okuma control.db'yi OLUŞTURMAZ ve ona YAZMAZ.
+    """
+    path = settings.control_db_path
+    if not os.path.exists(path):
+        return {}
+    conn = sqlite3.connect(path)
+    try:
+        return {puuid: account_id for puuid, account_id in conn.execute(
+            "SELECT puuid, account_id FROM account_links")}
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        conn.close()
+
+
+def profile_ids(conn: sqlite3.Connection, settings: Settings) -> dict[int, int]:
+    """Grubun oyuncu id'si → bağlı hesabın profile_id'si (auth_contract §5.3).
+
+    İstek başına TEK toplu okuma: control.db'den bütün bağlar + grup DB'sinden
+    puuid'li oyuncular (N+1 yok). Bağlı olmayan oyuncu sözlükte YOKTUR
+    (`.get(pid)` → None = "henüz kayıt olmadı"). Grup DB'sine yazılmaz.
+    """
+    links = _control_links(settings)
+    if not links:
+        return {}
+    out: dict[int, int] = {}
+    for pid, puuid in conn.execute(
+        "SELECT id, puuid FROM players WHERE puuid IS NOT NULL"
+    ):
+        account_id = links.get(puuid)
+        if account_id is not None:
+            out[pid] = account_id
+    return out

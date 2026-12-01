@@ -96,6 +96,9 @@ class PlayerOut(BaseModel):
     matches_played: int
     rating: RatingOut
     role_ratings: dict[str, RoleRatingOut]
+    # auth_contract §5.3 (GÖREV 39): bağlı hesabın sistem profili; null = henüz
+    # kayıt olmadı. Okuma anında control.db'den çözülür, grup DB'sine yazılmaz.
+    profile_id: Optional[int] = None
 
 
 class LeaderboardPlayerOut(PlayerOut):
@@ -174,6 +177,9 @@ class PlayerStatsOut(BaseModel):
     favorite_role: Optional[FavoriteRoleOut]
     synergy: list[SynergyOut]
     top_items: list[TopItemOut]
+    # auth_contract §5.3 (GÖREV 39): `player` bloğunun sahibinin profili (null =
+    # kayıt olmadı). Yanıtın üst seviyesindedir; `player` şekli değişmez.
+    profile_id: Optional[int] = None
 
 
 class RatingHistoryStatsOut(BaseModel):
@@ -656,7 +662,13 @@ class DeviceLoginOut(BaseModel):
     expires_at: str
 
 
+class InvitePreviewIn(BaseModel):
+    # auth_contract §5.1: token HİÇBİR uçta URL'de taşınmaz; hep gövdededir.
+    token: str = Field(max_length=1024)
+
+
 class InviteAcceptIn(BaseModel):
+    token: str = Field(max_length=1024)
     email: Optional[str] = Field(default=None, max_length=1024)
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 

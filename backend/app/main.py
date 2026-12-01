@@ -1,8 +1,6 @@
 """FastAPI uygulaması: /api/v1 API + webui/ statik servis (api_contract §7)."""
 from __future__ import annotations
 
-import logging
-import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,7 +16,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from .config import get_settings
 from .auth_deps import ensure_control_db
 from .db import run_migrations
-from .deps import require_api_key
+from .deps import require_group
 from .routers import (
     admin,
     auth,
@@ -34,32 +32,6 @@ from .routers import (
     roulette,
     sysadmin,
 )
-
-# GÖREV 39 (auth_contract §3: token LOG'A YAZILMAZ): `GET /auth/invite/{token}`
-# ve `.../accept` token'ı yol parçasında taşır; uvicorn erişim log'una düşmesin
-# diye yol maskelenir. (Ingress/nginx log'u bu sürecin dışındadır.)
-_TOKEN_PATH_RE = re.compile(r"(/auth/invite/)[^/?#\s]+")
-
-
-class _RedactTokenPaths(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        args = record.args
-        if isinstance(args, tuple) and args:
-            record.args = tuple(
-                _TOKEN_PATH_RE.sub(r"\1***", a) if isinstance(a, str) else a
-                for a in args
-            )
-        elif isinstance(record.msg, str):
-            record.msg = _TOKEN_PATH_RE.sub(r"\1***", record.msg)
-        return True
-
-
-def install_access_log_redaction() -> None:
-    """uvicorn.access logger'ına maskeleme filtresini BİR kez takar."""
-    access = logging.getLogger("uvicorn.access")
-    if not any(isinstance(f, _RedactTokenPaths) for f in access.filters):
-        access.addFilter(_RedactTokenPaths())
-
 
 class NoCacheStaticFiles(StaticFiles):
     """Statik yanıtlara `Cache-Control: no-cache` ekler.
@@ -79,8 +51,10 @@ class NoCacheStaticFiles(StaticFiles):
 class ApiCacheHeadersMiddleware:
     """`/api/v1/*` yanıtlarına önbellek yalıtım başlıkları (GÖREV 37).
 
-    Aynı URL farklı `X-API-Key` ile farklı grubun verisini döndürür:
-    (a) `Vary: X-API-Key` HER API yanıtına eklenir (var olan Vary birleştirilir);
+    Aynı URL farklı kimlik/grup başlığıyla farklı verisi döndürür:
+    (a) `Vary: Cookie, Authorization, X-Group, X-API-Key` (auth_contract §3,
+    GÖREV 39) HER API yanıtına eklenir; var olan Vary birleştirilir, eksik
+    olan başlıklar sırayla eklenir;
     (b) uç kendi Cache-Control'ünü koymadıysa `no-store` eklenir (meta uçlarının
     `no-cache`'ine dokunulmaz). Hata yanıtları dahil — ASGI seviyesinde, yanıt
     başlangıcında uygulandığı için handler/exception ayrımı yoktur. Statik
@@ -88,6 +62,7 @@ class ApiCacheHeadersMiddleware:
     """
 
     PREFIX = "/api/v1"
+    VARY = ("Cookie", "Authorization", "X-Group", "X-API-Key")
 
     def __init__(self, app) -> None:
         self.app = app
@@ -104,14 +79,15 @@ class ApiCacheHeadersMiddleware:
                 names = [k.lower() for k, _ in headers]
                 vary_idx = names.index(b"vary") if b"vary" in names else None
                 if vary_idx is None:
-                    headers.append((b"vary", b"X-API-Key"))
+                    headers.append((b"vary", ", ".join(self.VARY).encode("latin-1")))
                 else:
                     existing = headers[vary_idx][1].decode("latin-1")
                     tokens = [t.strip().lower() for t in existing.split(",")]
-                    if "*" not in tokens and "x-api-key" not in tokens:
+                    missing = [v for v in self.VARY if v.lower() not in tokens]
+                    if "*" not in tokens and missing:
                         headers[vary_idx] = (
                             headers[vary_idx][0],
-                            (existing + ", X-API-Key").encode("latin-1"),
+                            ", ".join([existing, *missing]).encode("latin-1"),
                         )
                 if b"cache-control" not in names:
                     headers.append((b"cache-control", b"no-store"))
@@ -170,7 +146,7 @@ def create_app() -> FastAPI:
             status_code=422, content={"detail": _validation_detail(exc)}
         )
 
-    api_deps = [Depends(require_api_key)]
+    api_deps = [Depends(require_group)]
     for router in (ingest.router, players.router, matches.router,
                    balance.router, admin.router, highlights.router,
                    nemesis.router, health.router, roulette.router,
@@ -181,7 +157,6 @@ def create_app() -> FastAPI:
     # kimlik oturumdan gelir (auth_deps). Mevcut uçların doğrulaması değişmez.
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(sysadmin.router, prefix="/api/v1")
-    install_access_log_redaction()
 
     webui = Path(settings.webui_dir)
     if webui.is_dir():

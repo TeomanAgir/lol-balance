@@ -19,7 +19,8 @@ import pytest
 from conftest import ADMIN_KEY, API_KEY, make_payload
 
 __all__ = [
-    "PW", "XRW", "G2_KEY", "PUBLIC_URL", "FakeMailer", "fast_auth", "account_app",
+    "PW", "XRW", "G2_KEY", "PUBLIC_URL", "FakeMailer", "account_app", "group_headers",
+    "preview", "accept",
     "seed_main", "seed_g2", "bootstrap_sysadmin", "login", "make_invite",
     "invite_token", "second_client", "control_rows", "group_dump", "Clock",
     "API_KEY", "ADMIN_KEY", "data_dir",
@@ -60,19 +61,6 @@ class Clock:
 
     def advance(self, **kw) -> None:
         self.offset += timedelta(**kw)
-
-
-@pytest.fixture(autouse=True)
-def fast_auth(monkeypatch):
-    from app import deps
-    from app.services import passwords
-
-    deps.reset_auth_rate_limit()
-    monkeypatch.setattr(deps, "AUTH_FAIL_DELAY_S", 0.0)
-    monkeypatch.setattr(passwords, "SCRYPT_LOG2_N", 4)
-    monkeypatch.setattr(passwords, "SCRYPT_P", 1)
-    yield
-    deps.reset_auth_rate_limit()
 
 
 def data_dir(tmp_path: Path) -> Path:
@@ -128,11 +116,11 @@ def seed_main(c, tmp_path) -> None:
     r = c.post("/api/v1/ingest/match", json=make_payload("g39-1"),
                headers={"X-API-Key": API_KEY})
     assert r.status_code in (200, 201), r.text
-    r = c.post("/api/v1/players", json={"display_name": "Manuel"},
-               headers={"X-API-Key": API_KEY, "X-Admin-Key": ADMIN_KEY})
-    assert r.status_code == 201, r.text
     conn = sqlite3.connect(data_dir(tmp_path) / "main.db")
     with conn:
+        # Manuel eklenmiş (puuid'siz) oyuncu — POST /players artık oturum ister;
+        # tohumda hesap sayısını değiştirmemek için doğrudan yazılır.
+        conn.execute("INSERT INTO players (id, display_name) VALUES (11, 'Manuel')")
         conn.execute("INSERT INTO players (id, puuid, riot_id, display_name)"
                      " VALUES (12, 'puuid-nomatch', 'NoMatch#TR1', 'NoMatch')")
     conn.close()
@@ -172,6 +160,20 @@ def make_invite(c, player_id, group="main", email=None):
     r = c.post("/api/v1/sys/invites", json=body, headers=XRW)
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def preview(client, token):
+    return client.post("/api/v1/auth/invite/preview", json={"token": token})
+
+
+def accept(client, token, headers=None, **body):
+    return client.post("/api/v1/auth/invite/accept", json={"token": token, **body},
+                       headers=headers)
+
+
+def group_headers(group="main", **extra):
+    """Çerezli oturumla grup ucu çağrısı için başlıklar."""
+    return {"X-Group": group, **XRW, **extra}
 
 
 def invite_token(invite: dict) -> str:

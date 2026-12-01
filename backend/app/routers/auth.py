@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 
 from ..auth_deps import (
     AuthSession,
@@ -32,6 +32,7 @@ from ..schemas import (
     DeviceLoginIn,
     DeviceLoginOut,
     InviteAcceptIn,
+    InvitePreviewIn,
     LoginIn,
     PasswordChangeIn,
     ResetIn,
@@ -136,13 +137,13 @@ def _invite_or_404(conn: sqlite3.Connection, token: str, ip: str) -> sqlite3.Row
     return invite
 
 
-@router.get("/auth/invite/{token}")
-def invite_info(token: str, request: Request,
-                conn: sqlite3.Connection = Depends(get_control_db),
-                settings: Settings = Depends(get_settings)) -> dict:
-    """Kayıt ekranının "Bu sen misin?" bilgisi."""
+@router.post("/auth/invite/preview")
+def invite_preview(body: InvitePreviewIn, request: Request,
+                   conn: sqlite3.Connection = Depends(get_control_db),
+                   settings: Settings = Depends(get_settings)) -> dict:
+    """Kayıt ekranının "Bu sen misin?" bilgisi. Token gövdededir (§5.1)."""
     ip = auth_rate_guard(request)
-    invite = _invite_or_404(conn, token, ip)
+    invite = _invite_or_404(conn, body.token, ip)
     group = settings.group_by_name(invite["group_name"])
     riot_id = None
     if group is not None:
@@ -156,17 +157,16 @@ def invite_info(token: str, request: Request,
     }
 
 
-@router.post("/auth/invite/{token}/accept", status_code=201)
+@router.post("/auth/invite/accept", status_code=201)
 def invite_accept(
-    token: str,
+    body: InviteAcceptIn,
     request: Request,
     response: Response,
-    body: Optional[InviteAcceptIn] = Body(default=None),
     session: Optional[AuthSession] = Depends(optional_session),
     conn: sqlite3.Connection = Depends(get_control_db),
 ):
     ip = auth_rate_guard(request)
-    invite = _invite_or_404(conn, token, ip)
+    invite = _invite_or_404(conn, body.token, ip)
 
     if session is not None:
         # Oturum açıkken: puuid mevcut hesaba eklenir (ikinci Riot hesabı) → 204.
@@ -192,7 +192,7 @@ def invite_accept(
         response.status_code = 204
         return None
 
-    if body is None or body.password is None:
+    if body.password is None:
         raise HTTPException(status_code=422, detail="Şema ihlali — password: şifre gerekli")
     # Davette e-posta varsa gövdedeki yok sayılır (kayıt o adrese kilitli).
     email = invite["email"] or accounts.normalize_email(body.email)

@@ -21,7 +21,7 @@ def env(monkeypatch, tmp_path):
 
 
 def _accept(client, token, **body):
-    return client.post(f"/api/v1/auth/invite/{token}/accept", json=body or None)
+    return accept(client, token, **body)
 
 
 def _register(env, player_id, email, password="oyuncu-sifre-1"):
@@ -309,8 +309,9 @@ def test_rate_limit_429_after_10_failures_with_retry_after(env, monkeypatch):
     # Diğer sınırlı uçlar da aynı sayaçtadır.
     assert env.post("/api/v1/auth/password/reset",
                     json={"token": "x", "new_password": "yeni-sifre-1"}).status_code == 429
-    assert second_client(env).post("/api/v1/auth/invite/x/accept",
-                    json={"email": "a@example.test", "password": "yeni-sifre-1"}).status_code == 429
+    assert accept(second_client(env), "x", email="a@example.test",
+                  password="yeni-sifre-1").status_code == 429
+    assert preview(second_client(env), "x").status_code == 429
     assert env.post("/api/v1/auth/password/reset-request",
                     json={"email": ADMIN_EMAIL}).status_code == 429
     assert env.post("/api/v1/auth/device-login",
@@ -326,11 +327,11 @@ def test_auth_and_admin_counters_are_separate(env, monkeypatch):
     assert env.post("/api/v1/auth/login",
                     json={"email": ADMIN_EMAIL, "password": PW}).status_code == 429
     # Admin sayacı etkilenmez: yanlış admin anahtarı 403 (429 değil).
-    r = env.get("/api/v1/admin/ping", headers={"X-API-Key": API_KEY, "X-Admin-Key": "yanlis"})
+    r = env.get("/api/v1/admin/ping", headers={"X-Group": "main", "X-Admin-Key": "yanlis"})
     assert r.status_code == 403
     deps.reset_auth_rate_limit()
     monkeypatch.setattr(deps, "ADMIN_FAIL_LIMIT", 1)
-    r = env.get("/api/v1/admin/ping", headers={"X-API-Key": API_KEY, "X-Admin-Key": "yanlis"})
+    r = env.get("/api/v1/admin/ping", headers={"X-Group": "main", "X-Admin-Key": "yanlis"})
     assert r.status_code == 429
     login(env, ADMIN_EMAIL)  # admin sınırı hesap girişini kilitlemez
 

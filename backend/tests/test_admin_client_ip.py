@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from conftest import ADMIN_KEY, API_KEY
+from conftest import ADMIN_KEY, API_KEY, session_headers
 
 PING = "/api/v1/admin/ping"
 
@@ -34,7 +34,7 @@ def _client(db_path, monkeypatch, forwarded_allow_ips: str | None):
     get_settings.cache_clear()
     try:
         with TestClient(create_app()) as c:
-            c.headers.update({"X-API-Key": API_KEY})
+            c.headers.update(session_headers())
             yield c
     finally:
         get_settings.cache_clear()
