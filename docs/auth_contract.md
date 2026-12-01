@@ -278,6 +278,15 @@ PUT /profiles/me/showcase   {badges: [{group, badge}], pinned_match: {group, mat
 - **Vitrin:** en çok 6 rozet (yalnız hesabın o grupta GERÇEKTEN kazandığı rozetler; aksi 422)
   ve en çok 1 sabitlenmiş maç (yalnız yer aldığı maç; aksi 422). Rozet nesnesi grup rozet
   ucunun şekliyle aynıdır.
+- **Alan ayrıntıları:** profil `display_name` = ilk grup kartının adı (ana grup önce; kart yoksa
+  `null`). Kart `kda` = `{k, d, a, ratio}` (istatistik yoksa `null`); kart `rating.score` leaderboard'daki
+  ham değerdir. `top_champions`: yalnız valid maçlar, en çok 5 (maç sayısı ↓, galibiyet ↓, ad ↑).
+  Geçmiş satırında `stats` ve `items` grup maç yanıtındaki katılımcı alanlarıyla aynıdır;
+  `delta = round(score_after − score_before, 2)`. `limit` 1–100 (varsayılan 20); bozuk imleç 422;
+  aynı `played_at`'te sıra kararlıdır. `void` maç, profil maç detayında da 404'tür.
+- **Vitrin ayrıntıları:** aynı rozet iki kez gönderilemez (422). Sonradan geçersizleşen giriş
+  (maç void edildi, bağ silindi) yanıttan sessizce düşer, hata üretmez. Sistem yöneticisinin
+  oyuncusu olmadığı gruplar profilde görünmez.
 - Hepsi salt-okur türetilmiştir (vitrin tercihi hariç): grup DB'lerine yazılmaz, rating'e
   etkisi yoktur, replay sonrası aynı kalır.
 
