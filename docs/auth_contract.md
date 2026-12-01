@@ -35,9 +35,12 @@ kaybolur, maç ve rating verisi eksiksiz kalır.
 ## 2. Depolama — `control.db`
 
 `DB_PATH` ile AYNI dizinde, sabit adla `control.db` (yol env'den alınmaz). Kendi migration
-dizini: `backend/migrations_control/000X_*.sql`, açılışta uygulanır. Yedek CronJob'ı
-`/data/*.db` aldığı için kapsam kendiliğinden genişler. Bir grup `control` adını ALAMAZ
-(`GROUP_CONTROL_API_KEY` → uygulama başlamaz).
+dizini: `backend/migrations_control/000X_*.sql`. Dosya varsa migration'lar açılışta uygulanır;
+yoksa dosya İLK hesap isteğinde ya da `create-sysadmin` ile oluşturulur (hesap kullanılmayan
+kurulumda veri dizinine dosya eklenmez). Yedek CronJob'ı `/data/*.db` aldığı için kapsam
+kendiliğinden genişler. Bir grup `control` ya da `main` adını ALAMAZ
+(`GROUP_CONTROL_API_KEY` / `GROUP_MAIN_API_KEY` → uygulama başlamaz; `main` ana grubun
+`X-Group` adıdır).
 
 ```sql
 CREATE TABLE accounts (
@@ -115,9 +118,17 @@ CREATE TABLE profile_showcase (
   `X-Requested-With: lol-balance` header'ı taşımalıdır; yoksa 403.
 - **Cihaz token'ı (collector):** `Authorization: Bearer <token>`. Ömür 180 gün, kullanıldıkça
   uzar; hesap sayfasından cihaz cihaz iptal edilir. Collector şifreyi SAKLAMAZ.
-- **Hız sınırı:** giriş, cihaz girişi, davet kabulü, sıfırlama isteği ve sıfırlama — başarısız
-  denemede ~250 ms sabit gecikme; IP başına 60 sn'de 10 başarısız denemeden sonra 429 +
-  `Retry-After` (admin sayacıyla aynı mekanizma, AYRI sayaç).
+- **Hız sınırı:** giriş, cihaz girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama,
+  şifre değiştirme ve hesap silme — başarısız denemede ~250 ms sabit gecikme; IP başına
+  60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After` (admin sayacıyla aynı mekanizma,
+  AYRI sayaç). Admin sayacından FARKLI olarak başarılı deneme sayacı SIFIRLAMAZ (aksi hâlde
+  kendi hesabıyla araya giriş serpiştiren biri başka hesaba sınırsız deneme yapabilirdi).
+  Sıfırlama isteği her çağrıda sayaca yazılır ve gecikme alır (yanıt süresi adresin kayıtlı
+  olup olmadığını ele vermez). Eşzamanlı şifre özeti sayısı sınırlıdır (bellek tavanı).
+- **Sıfırlama bağlantısının ömrü** 24 saattir (e-posta, `/sys` elle bağlantısı ve
+  `create-sysadmin` için aynı).
+- **Çerez yalnız web, Bearer yalnız cihaz oturumunu** taşır; istekte Bearer varsa çereze
+  bakılmaz. Şifre değiştirme diğer oturumları iptal ETMEZ (sıfırlama eder).
 - **Bilgi sızdırmama:** yanlış giriş her zaman aynı yanıtı verir ("E-posta veya şifre hatalı");
   sıfırlama isteği adres kayıtlı olsun olmasın 204 döner; geçersiz/süresi dolmuş/kullanılmış
   davet ve sıfırlama token'ları ayırt edilemez tek bir 404 döner.
@@ -156,12 +167,15 @@ POST   /auth/logout                → 204 (oturumu iptal eder, çerezi siler)
 GET    /auth/me                    → {profile_id, email, is_sysadmin,
                                       links: [{puuid, riot_id}],
                                       groups: [{name, label, player_id, display_name}]}
-GET    /auth/invite/{token}        → {display_name, riot_id, group_label, email: str|null}
+POST   /auth/invite/preview        {token} → {display_name, riot_id, group_label, email: str|null}
                                       -- kayıt ekranının "Bu sen misin?" bilgisi
-POST   /auth/invite/{token}/accept {email?, password} → 201 + Set-Cookie
+POST   /auth/invite/accept         {token, email?, password} → 201 + Set-Cookie
                                       -- davette e-posta varsa gövdedeki yok sayılır
-                                      -- OTURUM AÇIKKEN çağrılırsa gövde gerekmez: puuid mevcut
-                                      --   hesaba eklenir (ikinci Riot hesabı) → 204
+                                      -- OTURUM AÇIKKEN çağrılırsa yalnız {token} yeter: puuid
+                                      --   mevcut hesaba eklenir (ikinci Riot hesabı) → 204;
+                                      --   davet başka bir e-postaya kilitliyse 403
+                                      -- Token HİÇBİR uçta URL yolunda/sorgusunda taşınmaz
+                                      --   (ingress erişim log'una düşmesin); hep gövdededir.
 POST   /auth/password/change       {current_password, new_password} → 204
 POST   /auth/password/reset-request {email} → 204 (her zaman)
 POST   /auth/password/reset        {token, new_password} → 204 (tüm oturumları iptal eder)
@@ -174,7 +188,10 @@ DELETE /auth/account               {password} → 204
   E-posta zaten kayıtlıysa 409 ("bu e-postayla hesap var; giriş yapıp bağlantıyı tekrar aç").
 - **Hesap silme:** hesap, bağlar, oturumlar, vitrin silinir. Grup verisine DOKUNULMAZ: oyuncu
   satırları, maçlar ve ratingler kalır; oyuncu yeniden "kayıt olmamış" görünür ve yeniden
-  davet edilebilir. Son sistem yöneticisi kendini silemez (409).
+  davet edilebilir. Son sistem yöneticisi kendini silemez (409). Silinen hesabın KESTİĞİ
+  davetler de silinir (`invites.created_by` başıboş kalamaz).
+- `GET /auth/me` → `groups`: sistem yöneticisi, oyuncusu olmadığı grupları `player_id: null`
+  ile görür. Hesabın aynı grupta iki `puuid`'si varsa o grup iki satır döner.
 - **E-posta doğrulaması YOKTUR:** güvenin kökü davet bağlantısıdır. Yanlış yazılmış adres
   yalnız şifre sıfırlamayı etkiler; çaresi sistem yöneticisinin elle sıfırlama bağlantısı
   üretmesidir (§5.2).
@@ -290,7 +307,10 @@ PUT /profiles/me/showcase   {badges: [{group, badge}], pinned_match: {group, mat
   değişimi yalnız ayar değişikliğidir.
 - SMTP yapılandırılmamışsa uygulama ÇALIŞIR: e-posta gönderilmez, `email_sent: false` döner,
   şifre sıfırlama isteği 204 döner ama posta çıkmaz (sistem yöneticisi elle bağlantı üretir).
-- İki şablon: davet, şifre sıfırlama (tr + en tek gövdede). Gönderim isteği bloklamaz.
+- İki şablon: davet, şifre sıfırlama (tr + en tek gövdede). Davet gönderimi senkrondur
+  (`email_sent` gerçek sonucu taşır; 10 sn zaman aşımı, hata isteği bozmaz); sıfırlama postası
+  arka planda gönderilir. `SMTP_HOST` + `MAIL_FROM` zorunlu; port varsayılanı 587 (STARTTLS
+  zorunlu), 465 doğrudan TLS. `PUBLIC_URL` yoksa bağlantılar görelidir (`/#davet=…`).
 
 ## 10. Canlıya geçiş
 
