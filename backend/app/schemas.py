@@ -699,3 +699,21 @@ class InviteCreateIn(BaseModel):
 
 class BulkInviteIn(BaseModel):
     group: str = Field(max_length=64)
+
+
+# ── GÖREV 39: sistem profili vitrini (auth_contract §6) ───────────────────
+class ShowcaseBadgeIn(BaseModel):
+    group: str = Field(max_length=64)
+    badge: str = Field(max_length=64)
+
+
+class ShowcasePinIn(BaseModel):
+    group: str = Field(max_length=64)
+    match_id: int
+
+
+class ShowcaseIn(BaseModel):
+    # En çok 6 rozet kuralı router'da (Türkçe detail); burada yalnız aşırı
+    # gövde kesilir.
+    badges: list[ShowcaseBadgeIn] = Field(default_factory=list, max_length=64)
+    pinned_match: Optional[ShowcasePinIn] = None

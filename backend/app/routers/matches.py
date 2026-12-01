@@ -72,6 +72,20 @@ def _rating_change(
     }
 
 
+def _participant_stats(row) -> dict:
+    """Katılımcının `stats` nesnesi (api_contract §3) — maç yanıtı ve sistem
+    profili maç geçmişi (GÖREV 39) BU fonksiyonu paylaşır."""
+    return {
+        "kills": row["kills"],
+        "deaths": row["deaths"],
+        "assists": row["assists"],
+        "gold": row["gold"],
+        "cs": row["cs"],
+        "damage_to_champs": row["damage_to_champs"],
+        "vision_score": row["vision_score"],
+    }
+
+
 def _serialize_match(
     conn: sqlite3.Connection, match: sqlite3.Row, engine_version: str,
     profiles: dict[int, int],
@@ -120,15 +134,7 @@ def _serialize_match(
                 "team": row["team"],
                 "position": row["position"],
                 "champion": row["champion"],
-                "stats": {
-                    "kills": row["kills"],
-                    "deaths": row["deaths"],
-                    "assists": row["assists"],
-                    "gold": row["gold"],
-                    "cs": row["cs"],
-                    "damage_to_champs": row["damage_to_champs"],
-                    "vision_score": row["vision_score"],
-                },
+                "stats": _participant_stats(row),
                 # api_contract §3 (GÖREV 14): null = "bilinmiyor" (eski exe/maç),
                 # [] = "bilgi var, envanter boş".
                 "items": load_items(row["items_json"]),

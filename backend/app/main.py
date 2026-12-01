@@ -29,6 +29,7 @@ from .routers import (
     meta,
     nemesis,
     players,
+    profiles,
     roulette,
     sysadmin,
 )
@@ -157,6 +158,8 @@ def create_app() -> FastAPI:
     # kimlik oturumdan gelir (auth_deps). Mevcut uçların doğrulaması değişmez.
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(sysadmin.router, prefix="/api/v1")
+    # GÖREV 39 dilim C (auth_contract §6): oturum ister, X-Group İSTEMEZ.
+    app.include_router(profiles.router, prefix="/api/v1")
 
     webui = Path(settings.webui_dir)
     if webui.is_dir():
