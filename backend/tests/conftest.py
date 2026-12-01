@@ -190,6 +190,20 @@ def session_headers(group: str = "main", token: str = SYSADMIN_TOKEN, **kw) -> d
 
 
 @pytest.fixture(autouse=True)
+def no_dotenv(monkeypatch):
+    """Testler geliştiricinin gerçek `backend/.env` dosyasından ETKİLENMEZ.
+
+    `get_settings()` her çağrıda `load_dotenv(backend/.env)` çalıştırır ve
+    ortamda OLMAYAN değişkenleri dosyadan doldurur: test bir değişkeni bilerek
+    sildiğinde (ör. ADMIN_KEY yok → 503, PUBLIC_URL yok → göreli bağlantı)
+    yerel .env onu geri getirir, CI'da (dosya yok) sonuç farklı olurdu. Ortam
+    yalnız testin kendi monkeypatch'iyle kurulur."""
+    from app import config
+
+    monkeypatch.setattr(config, "load_dotenv", lambda *a, **kw: False)
+
+
+@pytest.fixture(autouse=True)
 def auth_test_speed(monkeypatch):
     """Hesap hız sınırı sayacı test izolasyonu + hızlı scrypt.
 

@@ -82,7 +82,6 @@ def account_app(monkeypatch, tmp_path, extra=None, mailer=None, public_url=PUBLI
 
     from app.auth_deps import get_mailer
     from app.config import get_settings
-    from app.main import create_app
 
     _clear_env(monkeypatch)
     monkeypatch.setenv("API_KEY", API_KEY)
@@ -95,6 +94,11 @@ def account_app(monkeypatch, tmp_path, extra=None, mailer=None, public_url=PUBLI
         monkeypatch.setenv(k, v)
     get_settings.cache_clear()
     try:
+        # app.main İLK içe aktarımda modül seviyesinde create_app() çalıştırır
+        # (uvicorn'un `app.main:app` hedefi) → ortam KURULDUKTAN sonra alınır;
+        # aksi hâlde .env'siz ortamda (CI) "API_KEY tanımlı değil" ile düşer.
+        from app.main import create_app
+
         app = create_app()
         app.dependency_overrides[get_mailer] = lambda: mailer
         with TestClient(app, base_url=BASE_URL) as c:

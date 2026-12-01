@@ -37,7 +37,6 @@ def _app(monkeypatch, tmp_path, extra=None):
     from fastapi.testclient import TestClient
 
     from app.config import get_settings
-    from app.main import create_app
 
     for key in list(os.environ):
         if key.upper().startswith("GROUP_"):
@@ -52,6 +51,11 @@ def _app(monkeypatch, tmp_path, extra=None):
         monkeypatch.setenv(k, v)
     get_settings.cache_clear()
     try:
+        # app.main İLK içe aktarımda modül seviyesinde create_app() çalıştırır
+        # (uvicorn'un `app.main:app` hedefi) → ortam KURULDUKTAN sonra alınır;
+        # aksi hâlde .env'siz ortamda (CI) "API_KEY tanımlı değil" ile düşer.
+        from app.main import create_app
+
         with TestClient(create_app()) as c:
             yield c
     finally:

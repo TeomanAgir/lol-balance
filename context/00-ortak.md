@@ -67,14 +67,16 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
   ```
   MSYS_NO_PATHCONV=1 docker run --rm -v "D:/TRANSIT/lol-balance:/src:ro" python:3.12-slim sh -c '
   mkdir /work && cd /src && tar --exclude=.venv --exclude=.git --exclude=__pycache__ \
-    --exclude=.pytest_cache --exclude=.hypothesis -cf - backend collector webui docs deploy | tar -xf - -C /work
+    --exclude=.pytest_cache --exclude=.hypothesis --exclude=.env -cf - backend collector webui docs deploy | tar -xf - -C /work
   cd /work/backend && pip install -q --root-user-action=ignore -r requirements.txt -r requirements-dev.txt
   cd /work && pip install -q --root-user-action=ignore "backend/rating[dev]"
   cd /work/backend/rating && pytest -q -p no:cacheprovider --color=no
   cd /work/backend && pytest tests -q -p no:cacheprovider --color=no'
   ```
   Tek dosya/tek test için son satırı daralt (`pytest tests/test_x.py -q`). Tam backend koşusu
-  ~95 sn. Çıktıyı dosyaya yönlendirip sonunu oku (sayım tuzağı aşağıda).
+  ~4 dk. Çıktıyı dosyaya yönlendirip sonunu oku (sayım tuzağı aşağıda). `--exclude=.env` ŞART:
+  gitignore'lu yerel `backend/.env` kopyalanırsa CI'da olmayan `API_KEY` testlere sızar ve
+  CI'da düşen hatayı yerelde gizler (GÖREV 39'da yaşandı).
 
 ## Contract'lar (tek doğruluk kaynağı, READ-ONLY)
 `docs/api_contract.md` · `docs/ingest_contract.md` · `docs/rating_contract.md` ·
