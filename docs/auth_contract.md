@@ -1,9 +1,9 @@
-# Hesap ve Kimlik Contract — v1 (TASLAK — Teoman onayı bekliyor)
+# Hesap ve Kimlik Contract — v1
 
-GÖREV 39 ("GÖREV IMPOSSIBLE"ın ilk dilimi). Karar günlüğü: CHANGE_REQUESTS 2026-12-01.
-Bu dosya ONAYLANANA KADAR bağlayıcı değildir; onayla birlikte `api_contract.md` başlığındaki
-"kullanıcı bazlı auth bilinçli olarak kapsam dışı" cümlesi ve `X-API-Key` kuralları bu dosyaya
-göre güncellenir. Base: `{BACKEND_URL}/api/v1`.
+GÖREV 39 ("GÖREV IMPOSSIBLE"ın ilk dilimi). **Teoman onayı: 2026-12-01** (karar günlüğü:
+CHANGE_REQUESTS 2026-12-01). Kimlik doğrulama, grup çözümleme ve hesap/profil uçlarında TEK
+doğruluk kaynağı bu dosyadır; `api_contract.md`'nin `X-API-Key` ile ilgili kuralları §4'teki
+kapsamla sınırlanmıştır. Base: `{BACKEND_URL}/api/v1`.
 
 ## 0. Kapsam
 

@@ -8,6 +8,12 @@ grup/tenant kolonu YOKTUR ve eklenmez — izolasyon dosya seviyesindedir; bu yü
 tüm UNIQUE kısıtları ve değişmezler grup başına geçerlidir. `meta_snapshots` her dosyada
 tablo olarak bulunur ama yalnız ANA grubun dosyasındaki kullanılır (meta ortaktır).
 
+**Hesaplar (GÖREV 39):** hesap, oturum, davet ve hesap ↔ `puuid` bağları grup dosyalarında
+DEĞİL, aynı dizindeki ayrı `control.db` dosyasında yaşar (şema: `auth_contract.md` §2, migration
+dizini `backend/migrations_control/`). Grup şemasına hesap kolonu/tablosu EKLENMEZ; grup
+dosyaları `control.db`'ye referans vermez — bağ yalnız `players.puuid` değeri üzerinden,
+okuma anında kurulur.
+
 ## Tasarım ilkeleri (neden böyle)
 
 1. **Ham veri immutable, rating türetilmiş veridir.** LCU'dan gelen payload olduğu gibi `ingest_events`'e yazılır ve asla değiştirilmez. Rating tabloları her an silinip `ingest_events` + `matches` üzerinden **replay** edilerek yeniden üretilebilir. Bu, rating algoritması değiştiğinde geçmişi yeniden hesaplamayı mümkün kılar.
