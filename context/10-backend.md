@@ -49,6 +49,14 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 - Modül seviyesi önbellek/kilit grup verisi TUTAMAZ (bugün tutan yok; meta kilidi/önbelleği
   ortak veri olduğu için global). Testler: `tests/test_multi_group.py`.
 
+## Hesaplar (GÖREV 39 — `docs/auth_contract.md`, SÜRÜYOR)
+- Hesap verisi grup dosyalarında DEĞİL, `DB_PATH` dizinindeki `control.db`'de; migration'ları
+  `backend/migrations_control/`. Grup DB'leri hesaplara referans vermez; bağ `players.puuid`
+  değeriyle okuma anında kurulur. Replay/ingest/rating kodu `control.db`'ye DOKUNMAZ.
+- İki dilim: (A) hesap çekirdeği — `control.db`, `/auth/*`, `/sys/*`, e-posta, CLI; mevcut
+  uçların kimlik doğrulaması DEĞİŞMEZ. (B) grup çözümleme — oturum + `X-Group`, `X-API-Key`'in
+  altı uca daralması, `profile_id` alanı. Harita dilimler bittikçe buraya işlenir.
+
 ## Değişmezler (worker bunları BOZAMAZ)
 1. `ingest_events` immutable; rating her an replay ile yeniden üretilebilir.
 2. Idempotency DB seviyesinde UNIQUE(source_game_id) — uygulama seviyesine taşınmaz.
