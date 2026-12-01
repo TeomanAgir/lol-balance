@@ -4283,15 +4283,6 @@ main.pa-wide { max-width: 1080px; }
 .ac-sysprof { display: grid; justify-items: center; gap: 4px; margin-top: 12px; }
 .ac-sysprof-note { font-size: 12px; color: var(--muted); }
 .ac-sysprof-note:empty { display: none; }
-.ac-soon {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 32px 18px;
-  display: grid;
-  gap: 8px;
-  text-align: center;
-}
 
 /* Hesabım */
 .ac-sec {
@@ -4411,3 +4402,187 @@ main.pa-wide { max-width: 1080px; }
   user-select: all;
 }
 .ac-links-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ── Sistem profili (GÖREV 39 §6, 2. tur) — sınıflar sp- öneklidir ──
+   Görsel dil TÜRETİLMİŞTİR: kaide/bölüm başlıkları grup profilinin k2-
+   sınıflarıdır, rozetler pb- madalyon kartıdır, ince maç kartı Geçmiş kartının
+   (.match-card) yüzeyi + build satırı (.mb-side) + K/D/A/delta parçalarıdır,
+   açılan detay maç detay ekranının kendisidir (md-/mb-). Konsept FONTLARI
+   burada BİLEREK yoktur (Teoman 2026-08-19: yalnız grup profilinde); yalnız
+   rozet kademelerinin kullandığı renk tokenları kopyalanır. */
+#view-sysprofile {
+  --surface-3: #1e2c3d;
+  --brass-hi: #e6bd5f;
+  --bronze: #c68a5c;
+  --k2-silver: #cfd8e4;
+  --ink: #14100a;
+}
+#view-sysprofile .k2-hero-in { padding: 22px 16px 0; }
+#view-sysprofile .k2-body { padding: 20px 0 40px; }
+.sp-own { margin: 8px 0 0; }
+.sp-nbs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 18px;
+  padding: 14px 0 6px;
+  text-align: center;
+}
+.sp-nbs .k2-nb + .k2-nb { border-top: 0; }
+.sp-nbs .k2-nb-v { justify-content: center; }
+.sp-champs { display: grid; gap: 6px; justify-items: center; padding: 6px 0 4px; }
+.sp-champ-list { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px; }
+.sp-champ { display: flex; align-items: center; gap: 6px; min-width: 0; --dd-size: 26px; }
+.sp-champ .dd-ico { width: 26px; height: 26px; border-radius: 50%; }
+.sp-champ-nm { font-size: 13px; font-weight: 600; }
+.sp-champ-n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sp-note-total { font-size: 11.5px; color: var(--muted); text-align: center; padding: 4px 0 14px; }
+
+/* Grup kartları — sinerji kartının (k2-syn-c) dili: yüzey + sol pirinç şerit */
+.sp-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.sp-gcard {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 8px 8px 0;
+  padding: 12px 14px;
+}
+.sp-gcard-btn:hover, .sp-gcard-btn:focus-visible { border-color: var(--brass-dim); border-left-color: var(--brass); }
+.sp-g-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; min-width: 0; }
+.sp-g-lbl {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--brass);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.sp-g-rank { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sp-g-nm { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.sp-g-score { display: flex; align-items: baseline; gap: 6px; }
+.sp-g-score b { font-family: var(--display); font-size: 26px; font-variant-numeric: tabular-nums; color: var(--brass-hi); }
+.sp-g-score .k2-sc-u { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; }
+.sp-g-meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sp-g-meta .k2-g { color: var(--ok); }
+.sp-g-meta .k2-m { color: var(--red); }
+.sp-g-lock { font-size: 11.5px; color: var(--muted); font-style: italic; }
+
+/* Vitrin: rozet kartı + altında hangi gruptan kazanıldığı */
+.sp-badges { margin-bottom: 6px; }
+.sp-badge { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.sp-badge-grp {
+  max-width: 96px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.sp-pick {
+  font-size: 11.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  min-height: 28px;
+}
+.sp-pick.on { color: var(--brass); border-color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, transparent); }
+.sp-pick:disabled { opacity: 0.45; cursor: not-allowed; }
+.sp-editor { display: grid; gap: 10px; }
+.sp-ed-hint { font-size: 13px; color: var(--muted); }
+.sp-ed-act { display: flex; flex-wrap: wrap; gap: 8px; }
+.sp-sub {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 14px 0 8px;
+}
+
+/* İnce maç kartı (Geçmiş kartının yüzeyi) */
+.sp-list { list-style: none; display: grid; gap: 8px; }
+.sp-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.sp-card.won { border-left-color: var(--ok); }
+.sp-card.lost { border-left-color: var(--red); }
+.sp-card.open { border-color: var(--brass-dim); }
+.sp-card-top { display: flex; align-items: center; gap: 6px; padding: 8px 10px 0; min-width: 0; }
+.sp-card-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-height: 32px;
+}
+.sp-card-toggle:hover .sp-card-date { color: var(--text); }
+.sp-res {
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.sp-win { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.sp-loss { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
+.sp-card-grp { color: var(--brass); overflow-wrap: anywhere; }
+.sp-card-date { font-variant-numeric: tabular-nums; }
+.sp-chev { margin-left: auto; color: var(--muted); }
+.sp-card-main {
+  --mb-slot: 22px;
+  --mb-champ: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+.sp-card-main .pos-tag { flex: 0 0 auto; }
+.sp-card-main .mb-side { flex: 1 1 auto; }
+.sp-card-main .mc-kda {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sp-card-main .delta { flex: 0 0 auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sp-pin {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  min-height: 28px;
+}
+.sp-pin:hover { color: var(--brass); border-color: var(--brass-dim); }
+.sp-pin.on { color: var(--brass); border-color: var(--brass); }
+.sp-detail { border-top: 1px solid var(--line); padding: 12px 10px; min-width: 0; }
+.sp-note { font-size: 12.5px; color: var(--brass); margin-top: 8px; }
+.sp-note:empty { display: none; }
+.sp-more { display: block; margin: 12px auto 0; }
+@media (max-width: 479px) {
+  .sp-card-main { --mb-slot: 18px; --mb-champ: 24px; flex-wrap: wrap; }
+  .sp-nbs { gap: 0 8px; }
+  .sp-detail { padding: 10px 4px; }
+}

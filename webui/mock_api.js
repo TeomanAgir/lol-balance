@@ -1644,6 +1644,126 @@
     return inv;
   }
 
+  // ── Sistem profili (§6, GÖREV 39 2. tur) ──
+  // Mock'ta üç grubun verisi aynıdır; profil kartları hesabın üyelik satırlarından
+  // (grup, oyuncu) türetilir. Teoman: main'de oyuncu 1, g2'de oyuncu 3 → iki kart,
+  // birleşik geçmişte iki grubun maçları. Vitrin tercihi sayfa belleğinde yaşar.
+  const groupLabel = (g) => (MOCK_GROUPS.find(x => x.name === g) || {}).label || g;
+  const mockShowcase = new Map();   // account_id → {badges: [{group, badge}], pinned: {group, match_id}|null}
+  const earnedBadges = (pid) =>
+    ((playerBadges(pid, false) || {}).badges || []).filter(b => Number(b.count) > 0);
+  function showcaseOf(acct) {
+    if (!mockShowcase.has(acct.id)) {
+      // Teoman'ın vitrini dolu başlar (iki rozet + sabit maç); diğerleri boş.
+      let seed = { badges: [], pinned: null };
+      if (acct.id === 1) {
+        const mb = acct.members[0];
+        const own = earnedBadges(mb.player_id).slice(0, 2).map(b => ({ group: mb.group, badge: b.key }));
+        const g2 = acct.members[1];
+        if (g2) earnedBadges(g2.player_id).slice(0, 1).forEach(b => own.push({ group: g2.group, badge: b.key }));
+        const first = matches.find(m => m.status === "valid" && m.participants.some(p => p.player_id === mb.player_id));
+        seed = { badges: own, pinned: first ? { group: mb.group, match_id: first.id } : null };
+      }
+      mockShowcase.set(acct.id, seed);
+    }
+    return mockShowcase.get(acct.id);
+  }
+  function kdaOf(rows) {
+    const ok = rows.filter(p => p.stats && ["kills", "deaths", "assists"].every(f => typeof p.stats[f] === "number"));
+    if (!ok.length) return null;
+    const s = (f) => ok.reduce((a, p) => a + p.stats[f], 0);
+    const K = s("kills"), D = s("deaths"), A = s("assists");
+    return { k: +(K / ok.length).toFixed(2), d: +(D / ok.length).toFixed(2), a: +(A / ok.length).toFixed(2),
+             ratio: +((K + A) / Math.max(1, D)).toFixed(2) };
+  }
+  function profilePayload(acct) {
+    const order = [...players].sort((a, b) => b.rating.score - a.rating.score);
+    const cards = [], all = [];
+    MOCK_GROUPS.forEach(g => acct.members.filter(m => m.group === g.name).forEach(m => {
+      const p = players.find(x => x.id === m.player_id);
+      const mine = validMatchesFor(m.player_id);
+      const wins = mine.filter(({ m: mm, part }) => mm.winner_team === part.team).length;
+      mine.forEach(x => all.push(x));
+      cards.push({
+        name: g.name, label: g.label, player_id: p.id, display_name: p.display_name,
+        rank: order.indexOf(p) + 1, of: order.length, matches_played: mine.length,
+        wins, losses: mine.length - wins, kda: kdaOf(mine.map(x => x.part)),
+        rating: { score: p.rating.score, perf_avg: p.rating.perf_avg },
+      });
+    }));
+    const champs = new Map();
+    all.forEach(({ m, part }) => {
+      if (!part.champion) return;
+      const c = champs.get(part.champion) || { champion: part.champion, games: 0, wins: 0 };
+      c.games++; if (m.winner_team === part.team) c.wins++;
+      champs.set(part.champion, c);
+    });
+    const wins = all.filter(({ m, part }) => m.winner_team === part.team).length;
+    const sc = showcaseOf(acct);
+    const badges = sc.badges.map(sb => {
+      const mb = acct.members.find(x => x.group === sb.group);
+      const b = mb && earnedBadges(mb.player_id).find(x => x.key === sb.badge);
+      return b ? Object.assign({ group: sb.group, group_label: groupLabel(sb.group) }, b) : null;
+    }).filter(Boolean);
+    return {
+      profile_id: acct.id,
+      display_name: cards.length ? cards[0].display_name : null,
+      riot_ids: [...new Set(acct.members.map(m => (players.find(p => p.id === m.player_id) || {}).riot_id).filter(Boolean))],
+      groups: cards,
+      totals: {
+        matches_played: all.length, wins, losses: all.length - wins, kda: kdaOf(all.map(x => x.part)),
+        top_champions: [...champs.values()]
+          .sort((a, b) => b.games - a.games || b.wins - a.wins || a.champion.localeCompare(b.champion)).slice(0, 5),
+      },
+      showcase: { badges, pinned_match: sc.pinned },
+    };
+  }
+  function profileHistory(acct) {
+    const rows = [];
+    acct.members.forEach(mb => matches.forEach(m => {
+      if (m.status === "void") return;
+      const part = m.participants.find(p => p.player_id === mb.player_id);
+      if (!part) return;
+      const rc = part.rating_change;
+      rows.push({
+        group: mb.group, group_label: groupLabel(mb.group), match_id: m.id, played_at: m.played_at,
+        duration_s: m.duration_s, status: m.status, won: m.winner_team === part.team, team: part.team,
+        position: part.position, champion: part.champion, items: part.items, stats: part.stats,
+        rating_change: m.status === "roulette" || !rc || rc.score_after == null ? null
+          : { score_before: rc.score_before, score_after: rc.score_after,
+              delta: Math.round((rc.score_after - rc.score_before) * 100) / 100 },
+      });
+    }));
+    // played_at azalan; eşitlikte grup + maç id (kararlı sıra, §6).
+    return rows.sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) ||
+      a.group.localeCompare(b.group) || b.match_id - a.match_id);
+  }
+  function putShowcase(acct, body) {
+    const badges = Array.isArray(body.badges) ? body.badges : [];
+    if (badges.length > 6) return err(422, "Vitrinde en çok 6 rozet olabilir.");
+    const seen = new Set();
+    for (const b of badges) {
+      const k = b.group + "/" + b.badge;
+      if (seen.has(k)) return err(422, "Aynı rozet vitrine iki kez eklenemez.");
+      seen.add(k);
+      const mb = acct.members.find(x => x.group === b.group);
+      if (!mb || !earnedBadges(mb.player_id).some(x => x.key === b.badge))
+        return err(422, `Rozet bu grupta kazanılmamış: ${b.group}/${b.badge}.`);
+    }
+    const pin = body.pinned_match || null;
+    if (pin) {
+      const m = matches.find(x => x.id === Number(pin.match_id));
+      const mb = acct.members.find(x => x.group === pin.group);
+      if (!m || !mb || m.status === "void" || !m.participants.some(p => p.player_id === mb.player_id))
+        return err(422, "Sabitlenen maç yalnız yer aldığın bir maç olabilir.");
+    }
+    mockShowcase.set(acct.id, {
+      badges: badges.map(b => ({ group: b.group, badge: b.badge })),
+      pinned: pin ? { group: pin.group, match_id: Number(pin.match_id) } : null,
+    });
+    return noBody(204);
+  }
+
   // Hesap + grup çözümleme katmanı. Response dönerse istek burada biter;
   // { group } dönerse grup uçlarına devam edilir.
   async function mockAuthLayer(method, path, opts) {
@@ -1815,6 +1935,36 @@
         return json({ url: linkUrl("sifirla", tok), expires_at: inDays(1) });
       }
       return err(404, "Böyle bir endpoint yok: " + path);
+    }
+
+    // Sistem profili (§6): oturumu olan HERKES herhangi bir profili görür; X-Group yok.
+    if (path.startsWith("/profiles/")) {
+      if (!cur) return err(401, "Oturum gerekli; lütfen giriş yapın.");
+      if (method === "PUT" && path === "/profiles/me/showcase") return putShowcase(cur.account, body);
+      const pm = path.match(/^\/profiles\/(\d+)(\/matches(?:\/([^/?]+)\/(\d+))?)?(?:\?(.*))?$/);
+      const acct = pm && mockAccounts.find(a => a.id === Number(pm[1]));
+      if (method !== "GET" || !pm) return err(404, "Böyle bir endpoint yok: " + path);
+      if (!acct) return err(404, "Profil bulunamadı.");
+      if (!pm[2]) return json(profilePayload(acct));
+      if (pm[3]) {
+        const group = decodeURIComponent(pm[3]);
+        const mid = Number(pm[4]);
+        const m = matches.find(x => x.id === mid);
+        const own = acct.members.some(mb => mb.group === group && m && m.participants.some(p => p.player_id === mb.player_id));
+        if (!m || m.status === "void" || !own) return err(404, "Maç bulunamadı.");
+        return json(matchWithProfiles(group, m));
+      }
+      const q = new URLSearchParams(pm[5] || "");
+      const limit = Number(q.get("limit") || 20);
+      if (!(limit >= 1 && limit <= 100)) return err(422, "limit 1–100 olmalı.");
+      let start = 0;
+      if (q.get("before")) {
+        start = Number(String(q.get("before")).replace(/^c/, ""));
+        if (!Number.isInteger(start) || start < 0) return err(422, "Geçersiz imleç.");
+      }
+      const all = profileHistory(acct);
+      const page = all.slice(start, start + limit);
+      return json({ items: page, next: start + limit < all.length ? "c" + (start + limit) : null });
     }
 
     // Grup uçları: oturum + X-Group + üyelik (§4). Oturum yoksa X-API-Key yalnız

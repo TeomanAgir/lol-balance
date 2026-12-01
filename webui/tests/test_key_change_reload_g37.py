@@ -35,7 +35,7 @@ def test_group_change_detected_against_current_group():
 
 
 def test_changed_group_is_persisted_as_name_then_page_reloaded():
-    body = fn_body(app_text(), "function reloadForGroupChange(name)")
+    body = fn_body(app_text(), "function reloadForGroupChange(name, hash)")
     store = body.index("localStorage.setItem(AC_GROUP_STORE, name)")
     reload_call = body.index("location.reload()")
     assert store < reload_call
@@ -49,7 +49,7 @@ def test_same_group_does_not_reload():
 
 
 def test_reload_helper_reloads_and_clears_foreign_hash():
-    body = fn_body(app_text(), "function reloadForGroupChange(name)")
+    body = fn_body(app_text(), "function reloadForGroupChange(name, hash)")
     assert "location.reload()" in body
     assert "FAQ_HASH_RE.test(location.hash)" in body
     assert "history.replaceState" in body

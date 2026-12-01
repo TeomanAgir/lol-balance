@@ -422,9 +422,10 @@
     <div id="invites-body"></div>
   </section>
 
-  <!-- ═══ Sistem profili (GÖREV 39 §6) — bu turda yer tutucu ═══
-       Tek giriş noktası app.js openSystemProfile(profileId); ekranın kendisi
-       sonraki turda dolar. -->
+  <!-- ═══ Sistem profili (GÖREV 39 §6, 2. tur; sp- öneki) ═══
+       Tek giriş noktası app.js openSystemProfile(profileId). Grup bağımsızdır
+       (/profiles uçları X-Group taşımaz). Kaide + grup kartları + vitrin +
+       birleşik maç geçmişi; içerik tamamen app.js'te kurulur (loadSysProfile). -->
   <section id="view-sysprofile" class="view" hidden>
     <button id="btn-sysprofile-back" class="back-btn" type="button" hidden></button>
     <div id="sysprofile-body"></div>

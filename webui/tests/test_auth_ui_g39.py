@@ -43,7 +43,8 @@ def test_api_key_is_gone_from_code_and_markup():
 def test_single_wrapper_sends_cookie_group_and_csrf_headers():
     body = fn_body("async function api(path")
     assert 'credentials: "same-origin"' in body
-    assert 'if (!AC_GROUPLESS.test(path) && state.group) headers["X-Group"] = state.group;' in body
+    assert 'const xGroup = group !== undefined ? group : state.group;' in body
+    assert 'if (!AC_GROUPLESS.test(path) && xGroup) headers["X-Group"] = xGroup;' in body
     assert 'if (method !== "GET") headers["X-Requested-With"] = "lol-balance";' in body
     assert "const AC_GROUPLESS = /^\\/(auth|sys|profiles)(\\/|$)/;" in APP
     # admin anahtari oturumun USTUNE biner
@@ -170,7 +171,7 @@ def test_own_rows_are_marked_in_board_roster_matches_and_detail():
     assert 'card.classList.toggle("ac-me", isMe(p.id));' in APP
     assert 'btn.closest("tr").classList.add("ac-me");' in APP
     assert "const me = isMe(p.player_id);" in APP
-    assert 'const me = isMe(id) ? " ac-me" : "";' in fn_body("function mdNameHtml(side, id, inner)")
+    assert 'const mine = mdCtx ? pid != null && pid === mdCtx.me : isMe(id);' in fn_body("function mdNameHtml(side, id, inner)")
     assert "state.myPlayerIds = new Set(groups" in APP
     for sel in (".board tr.ac-me", ".player-card.ac-me", ".team li.ac-me", ".md-name-btn.ac-me", ".ac-me-tag"):
         assert sel in CSS, sel
