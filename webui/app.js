@@ -14,7 +14,14 @@
   const uiLocale = () => (window.I18n.getLang() === "tr" ? "tr-TR" : "en-GB");
 
   const state = {
-    apiKey: localStorage.getItem("apiKey") || "",
+    // GÖREV 39 (auth_contract §3-4): kimlik HttpOnly `lb_session` çerezindedir,
+    // JS onu GÖRMEZ ve hiçbir kimlik bilgisini depoya yazmaz. Bellekte yalnız
+    // GET /auth/me yanıtı ve seçili grubun ADI (X-Group) tutulur.
+    me: null,                   // GET /auth/me yanıtı (null = oturum yok / henüz sorulmadı)
+    group: null,                // seçili grup adı ("main" | "g2" ...) — X-Group değeri
+    myPlayerIds: new Set(),     // bu gruptaki KENDİ oyuncu id'lerim (iki Riot hesabı → iki id)
+    sysProfileId: null,         // açık sistem profili (openSystemProfile; bu turda yer tutucu)
+    sysProfileFrom: null,       // sistem profili hangi görünümden açıldı (null = sol panelden)
     // Kontrol Paneli şifresi (fix-2). BİLEREK localStorage/sessionStorage'a
     // YAZILMAZ: yalnız bu sekmenin belleğinde yaşar, sayfa yenilenince silinir
     // ve panel şifreyi yeniden sorar (api_contract "Admin anahtarı").
@@ -44,26 +51,37 @@
     roulette: null,             // RULET sonucu (GÖREV 23): {assignments, phase, sessionId, createdAt, detail}
   };
 
-  // ── API istemcisi ─────────────────────────────────────────────
-  // admin:true → idari uç (api_contract "Admin anahtarı"): X-API-Key'in ÜSTÜNE
-  // X-Admin-Key eklenir. adminKey argümanı yalnız şifre doğrulama anında
-  // (henüz state'e yazılmamış aday şifre için) verilir.
-  async function api(path, { method = "GET", body, admin = false, adminKey } = {}) {
-    const headers = { "X-API-Key": state.apiKey };
+  // ── API istemcisi (GÖREV 39: TEK sarmalayıcı) ─────────────────
+  // Bütün API çağrıları buradan geçer (auth_contract §3-4):
+  //   · kimlik çerezdedir → credentials: "same-origin"; X-API-Key HİÇ gönderilmez
+  //     (geçersiz anahtar oturum olsa bile 401 üretirdi);
+  //   · grup uçları X-Group taşır; /auth, /sys, /profiles grup istemez;
+  //   · GET dışı HER istek X-Requested-With taşır (istek sahteciliği koruması);
+  //   · admin:true → idari uç: oturumun ÜSTÜNE X-Admin-Key (Kontrol Paneli
+  //     şifresi). adminKey argümanı yalnız şifre doğrulama anında verilir.
+  // 401 → oturum düştü: giriş ekranına dönülür. authFlow:true olan çağrılar
+  // (giriş, davet, sıfırlama, /auth/me yoklaması) 401'i KENDİLERİ yorumlar.
+  // 429 → hata nesnesi retryAfter (saniye) taşır, mesaj bekleme süresini söyler.
+  const AC_GROUPLESS = /^\/(auth|sys|profiles)(\/|$)/;
+  async function api(path, { method = "GET", body, admin = false, adminKey, authFlow = false } = {}) {
+    const headers = {};
+    if (!AC_GROUPLESS.test(path) && state.group) headers["X-Group"] = state.group;
+    if (method !== "GET") headers["X-Requested-With"] = "lol-balance";
     if (admin) headers["X-Admin-Key"] = adminKey !== undefined ? adminKey : state.adminKey;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const doFetch = CONFIG.USE_MOCK ? window.mockFetch : window.fetch.bind(window);
     let res;
     try {
       res = await doFetch(CONFIG.API_BASE + path, {
-        method, headers, body: body !== undefined ? JSON.stringify(body) : undefined,
+        method, headers, credentials: "same-origin",
+        body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch {
       throw new Error(t("common.err_network"));
     }
-    if (res.status === 401) {
-      openKeyModal();
-      const e = new Error(t("common.err_unauthorized"));
+    if (res.status === 401 && !authFlow) {
+      acSessionLost();
+      const e = new Error(t("auth.err_session"));
       e.status = 401;
       throw e;
     }
@@ -72,13 +90,24 @@
       try { detail = (await res.json()).detail; } catch { /* gövde JSON değil */ }
       // status hata nesnesinde taşınır: çağıran yer duruma göre davranabilsin
       // (ör. nemesis modunda 409 = aktif çift kalmadı → modu kapat).
-      const e = new Error(detail || t("common.err_http", { status: res.status }));
+      let msg = detail || t("common.err_http", { status: res.status });
+      let retryAfter = null;
+      if (res.status === 429) {
+        const ra = parseInt(res.headers.get("Retry-After"), 10);
+        retryAfter = Number.isFinite(ra) && ra >= 0 ? ra : null;
+        msg = retryAfter != null ? t("auth.err_rate", { s: retryAfter }) : t("auth.err_rate_unknown");
+      }
+      const e = new Error(msg);
       e.status = res.status;
+      e.detail = detail;
+      e.retryAfter = retryAfter;
       throw e;
     }
-    // GET /admin/ping 204'tür (gövdesiz) — res.json() burada patlardı.
+    // 204 (ping, çıkış...) ve 201'in gövdesiz hâli (davet kabulü) — res.json()
+    // boş gövdede patlardı.
     if (res.status === 204) return null;
-    return res.json();
+    const txt = await res.text();
+    return txt ? JSON.parse(txt) : null;
   }
 
   // ── Toast + yardımcılar ───────────────────────────────────────
@@ -228,7 +257,7 @@
 
   function loadAssets() {
     if (ddPromise) return ddPromise;
-    // Varlık dosyaları API DEĞİLDİR: X-API-Key taşımaz, USE_MOCK yolundan geçmez.
+    // Varlık dosyaları API DEĞİLDİR: oturum başlıkları taşımaz, USE_MOCK yolundan geçmez.
     const grab = (name) =>
       window.fetch(DD_BASE + name)
         .then(r => (r.ok ? r.json() : null))
@@ -369,29 +398,14 @@
       `<span class="pos-ico-txt">${esc(text)}</span></span>`;
   }
 
-  // ── API key modalı ────────────────────────────────────────────
-  function openKeyModal() {
-    $("#key-input").value = state.apiKey;
-    $("#key-modal").hidden = false;
-    $("#key-input").focus();
-  }
-  $("#key-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const newKey = $("#key-input").value.trim();
-    const changed = newKey !== state.apiKey;
-    state.apiKey = newKey;
-    localStorage.setItem("apiKey", state.apiKey);
-    $("#key-modal").hidden = true;
-    if (changed) {
-      // GÖREV 37: anahtar başka bir gruba çıkabilir; oyuncu/maç id'leri gruplar
-      // arasında çakışır. Bellekteki her şey (state, modül önbellekleri, yoldaki
-      // yanıtlar) önceki gruba ait olabilir → ayıklamak yerine TAM yeniden yükleme.
-      reloadForKeyChange();
-      return;
-    }
-    showView(currentView, true); // aynı anahtar: aktif görünümü yenile
-  });
-  function reloadForKeyChange() {
+  // ── Grup değişimi → TAM yeniden yükleme (GÖREV 37 kuralı, GÖREV 39) ──
+  // Oyuncu/maç id'leri gruplar arasında çakışır. Bellekteki her şey (state,
+  // modül önbellekleri, yoldaki yanıtlar) önceki gruba ait olabilir → ayıklamak
+  // yerine TAM yeniden yükleme. Seçim localStorage'da YALNIZ grup ADI olarak
+  // durur (kimlik bilgisi değildir); açılışta /auth/me'ye karşı doğrulanır.
+  const AC_GROUP_STORE = "lolbalance.group";
+  function reloadForGroupChange(name) {
+    try { localStorage.setItem(AC_GROUP_STORE, name); } catch { /* depo kapalı */ }
     // Adres çubuğunda yalnız SSS (#faq/..) hash'i anlamlı ve gruptan bağımsız;
     // başka her hash önceki gruba ait bir id taşıyabilir → temizle.
     try {
@@ -401,9 +415,6 @@
     } catch { /* file:// vb. kısıtlı ortam */ }
     location.reload();
   }
-  // Mobilde anahtar modalı çekmecenin üstüne binmesin: önce çekmece kapanır
-  // (masaüstünde sbCloseNav no-op'tur, panel zaten sabittir).
-  $("#btn-key").addEventListener("click", () => { sbCloseNav(); openKeyModal(); });
 
   // ── Sol gezinme kabuğu (GÖREV 17, K1 "Sade Ray") ──────────────
   // Masaüstünde (≥880px) panel hep açıktır; bu blok yalnız mobil çekmeceyi
@@ -456,6 +467,7 @@
     matchdetail: loadMatchDetail, health: loadHealth, meta: loadMeta,
     faq: loadFaq, faqdetail: loadFaqDetail, pick: loadPick, matchup: loadMatchup,
     control: loadControl,
+    account: loadAccount, invites: loadInvites, sysprofile: loadSysProfile,
   };
   // Sekmesi olmayan "detay" görünümleri (GÖREV 1: profil, GÖREV 4: harita) hangi sekmeyi
   // aktif tutar. İkisi de birden çok yerden açılır → geldiği görünümün sekmesi yanar,
@@ -476,10 +488,19 @@
     map: () => state.mapFrom,
     matchdetail: () => state.matchFrom,
     faqdetail: () => "faq",   // SSS detayı TEK yerden açılır (SSS listesi) → sabit eşleme
+    // Sistem profili (GÖREV 39): sol paneldeki "Sistem profilim"den açıldıysa
+    // kendi sekmesidir (null → zincir burada durur), grup profilinden açıldıysa
+    // geldiği görünümün sekmesi yanar.
+    sysprofile: () => state.sysProfileFrom,
   };
   function tabOf(name, seen) {
     seen = seen || new Set();
-    while (DETAIL_FROM[name] && !seen.has(name)) { seen.add(name); name = DETAIL_FROM[name](); }
+    while (DETAIL_FROM[name] && !seen.has(name)) {
+      const next = DETAIL_FROM[name]();
+      if (!next) return name;
+      seen.add(name);
+      name = next;
+    }
     if (!DETAIL_FROM[name]) return name;
     const root = state.backStack[0];
     return root && !seen.has(root.from) ? tabOf(root.from, seen) : "matches";
@@ -506,13 +527,20 @@
     document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
     document.querySelectorAll(".sb-item").forEach(tb => tb.classList.toggle("active", tb.dataset.view === tab));
     window.scrollTo({ top: 0 });
-    loaders[name](forceReload).catch(e => toast(e.message));
+    // 401: giriş ekranı zaten "oturum sona erdi" notunu gösterir (GÖREV 39) — toast tekrarlamaz.
+    loaders[name](forceReload).catch(e => { if (e.status !== 401) toast(e.message); });
   }
   // Sekmeye basmak zinciri TERK ETMEKTİR: birikmiş geri kareleri düşer
   // (yeni zincir sıfırdan kurulur, bayat kare geri düğmesine karışmaz).
   // Mobil çekmece seçimden sonra kapanır (masaüstünde sbCloseNav no-op).
+  // "Sistem profilim" (GÖREV 39) ortak giriş noktasından geçer: hep KENDİ profilim.
   document.querySelectorAll(".sb-item").forEach(tb =>
-    tb.addEventListener("click", () => { clearBack(); showView(tb.dataset.view); sbCloseNav(true); }));
+    tb.addEventListener("click", () => {
+      clearBack();
+      if (tb.dataset.view === "sysprofile") openSystemProfile(state.me ? state.me.profile_id : null, true);
+      else showView(tb.dataset.view);
+      sbCloseNav(true);
+    }));
 
   async function fetchRoster(force = false) {
     if (state.roster.length && !force) return state.roster;
@@ -533,8 +561,9 @@
       card.className = "player-card";
       card.classList.toggle("nem-pick", nemIds.has(p.id));
       card.classList.toggle("selected", state.selected.has(p.id));
+      card.classList.toggle("ac-me", isMe(p.id));   // GÖREV 39: kendi kartım
       card.innerHTML =
-        `<span class="p-name">${esc(p.display_name)}</span>` +
+        `<span class="p-name">${esc(p.display_name)}${isMe(p.id) ? acMeTag() : ""}</span>` +
         `<span class="p-meta">${fmtRating(p.rating.score)} · ${t("common.n_matches", { n: p.matches_played })}</span>` +
         roleCells(p.role_ratings);
       card.addEventListener("click", () => {
@@ -849,7 +878,7 @@
   //   - tiers belgesi fetchMeta() ile ORTAK (META sekmesiyle aynı önbellek);
   //     yeni şema {name, win_rate, pick_rate} + eski düz-string ikisi de okunur.
   //   - counters belgesi GET /meta/counters (GÖREV 34: veri backend sahipli;
-  //     api() yolundan, X-API-Key ile; aynı desen — bir kez çekilir, hata TÜRÜ
+  //     api() yolundan, oturum + X-Group ile; aynı desen — bir kez çekilir, hata TÜRÜ
   //     saklanır, asla reject etmez; bkz. metaFetchDoc).
   //   - champions.json tags/info: dd- katmanının zaten çektiği sözlükten okunur
   //     (paralel veri işi alanları ekler; yoksa kompozisyon sinyali atlanır).
@@ -1605,6 +1634,13 @@
 
     body.querySelectorAll(".name-link").forEach(btn =>
       btn.addEventListener("click", () => openProfile(Number(btn.dataset.player))));
+    // GÖREV 39: kendi satırım. Satır şablonu (4 hücre, ad + sıra göstergesi
+    // aynı kabukta) değişmesin diye işaret çizimden SONRA eklenir.
+    body.querySelectorAll(".name-link[data-player]").forEach(btn => {
+      if (!isMe(Number(btn.dataset.player))) return;
+      btn.closest("tr").classList.add("ac-me");
+      btn.insertAdjacentHTML("afterend", acMeTag());
+    });
   }
 
   // ── 2a) Detaylar arası geri zinciri (GÖREV 15) ────────────────
@@ -1953,6 +1989,7 @@
            ${p.riot_id ? `<span class="k2-riot">${esc(p.riot_id)}</span>` : ""}
            ${rp ? `<div class="k2-cap-sc"><b>${fmtRating(rp.rating.score)}</b>` +
              `<span class="k2-sc-u">${t("common.points_word")}</span></div>` : ""}
+           ${acSysProfileBtnHtml(s.profile_id)}
          </div>
          <div class="k2-stage">
            <div class="k2-nbs k2-nbs-l">${left}</div>
@@ -2053,6 +2090,7 @@
       box.querySelectorAll(".syn-link").forEach(btn =>
         btn.addEventListener("click", () => openProfile(Number(btn.dataset.player))));
       bindRoleRankButtons(box); // rol simgesi → o roldeki sıralama penceresi
+      acBindSysProfileBtn(box);  // GÖREV 39: "Sistem profili" düğmesi
     } catch (e) {
       box.innerHTML = `<p class='empty'>${esc(e.message)}</p>`;
       throw e; // toast'ı showView gösterir
@@ -3182,7 +3220,7 @@
   // ── 2f) META: şampiyon kademeleri (GÖREV 16; veri kaynağı GÖREV 34) ──
   // Veri backend'den gelir: GET /meta/tiers (api_contract §8 "Meta tier + seçim
   // danışmanı verisi") — etkin anlık görüntü, yoksa repodaki tohum dosya
-  // (`origin` alanı söyler). İstek api() yolundan geçer (X-API-Key; mock modunda
+  // (`origin` alanı söyler). İstek api() yolundan geçer (oturum + X-Group; mock modunda
   // mock_api.js tohum dosyaları okur), bir kez çekilip önbelleğe alınır ve ASLA
   // reject etmez — 404 "veri yok" bu görünümün hata durumudur, uygulamanın değil.
   // Kontrol Paneli › Meta güncelleme/geri alma sonrası bu önbelleği düşürür
@@ -3393,7 +3431,7 @@
   // ── 2g) SSS (FAQ) — statik içerikli sekme + madde detayı ──────
   // Veri backend'den DEĞİL statik dosyalardan gelir (META deseni): manifest
   // assets/faq/index.json kartları, assets/faq/{tr,en}/*.md dosyaları içeriği
-  // taşır. İstekler X-API-Key TAŞIMAZ, USE_MOCK yolundan geçmez, bir kez çekilip
+  // taşır. İstekler oturum başlıkları TAŞIMAZ, USE_MOCK yolundan geçmez, bir kez çekilip
   // önbelleğe alınır ve ASLA reject etmez — dosya yokluğu bu görünümün hata
   // durumudur, uygulamanın değil.
   //
@@ -3684,7 +3722,7 @@
   // yazdığımız replaceState bu olayı tetiklemez. Zaten açık görünümse dokunulmaz.
   window.addEventListener("hashchange", () => {
     const m = FAQ_HASH_RE.exec(location.hash);
-    if (!m) return;
+    if (!m || !acAppStarted) return;   // oturumsuz ekranda SSS açılmaz (GÖREV 39)
     const already = m[1]
       ? currentView === "faqdetail" && state.faqSlug === m[1]
       : currentView === "faq";
@@ -3755,9 +3793,11 @@
             // span hiç basılmaz (yer tutucu yok, satır eski haliyle çizilir).
             const kda = kdaText(p.stats);
             const kdaHtml = kda ? `<span class="mc-kda">${kda}</span>` : "";
-            return `<li>${mcRoleHtml(p.position)}` +
+            // GÖREV 39: kendi satırım belirgin ama sade (sol şerit + "sen" etiketi).
+            const me = isMe(p.player_id);
+            return `<li${me ? ` class="ac-me"` : ""}>${mcRoleHtml(p.position)}` +
                    mcChampHtml(p.champion) +
-                   `<span class="p-who">${esc(p.display_name)}</span>${kdaHtml}${deltaHtml}</li>`;
+                   `<span class="p-who">${esc(p.display_name)}${me ? acMeTag() : ""}</span>${kdaHtml}${deltaHtml}</li>`;
           }).join("") + "</ul>";
       };
       // GÖREV 23: status üç değerlidir (valid | void | roulette). Rulet maçı
@@ -3910,8 +3950,11 @@
   // inner ZATEN kaçırılmış HTML'dir (esc çağıranda yapılır).
   function mdNameHtml(side, id, inner) {
     if (id == null) return `<span class="md-name ${side}">${inner}</span>`;
-    return `<button type="button" class="md-name md-name-btn ${side}" data-player="${id}"` +
-      ` title="${esc(t("matchdetail.open_profile"))}"><span class="md-name-txt">${inner}</span></button>`;
+    // GÖREV 39: kendi satırım (beş sekmede de aynı şablon → tek yerde işaretlenir).
+    const me = isMe(id) ? " ac-me" : "";
+    return `<button type="button" class="md-name md-name-btn ${side}${me}" data-player="${id}"` +
+      ` title="${esc(t("matchdetail.open_profile"))}"><span class="md-name-txt">${inner}</span>` +
+      (me ? `<span class="ac-sr">${esc(t("account.me_sr"))}</span>` : "") + `</button>`;
   }
 
   function mdRowHtml(roleHtml, left, right, stat, gmax) {
@@ -4481,7 +4524,7 @@
   }
 
   // ── Veri ──────────────────────────────────────────────────────
-  // Liste uçları idari DEĞİLDİR (normal X-API-Key) — panel yalnız eylemleri
+  // Liste uçları idari DEĞİLDİR (normal oturum) — panel yalnız eylemleri
   // kapı arkasına alır. limit=200 contract'ın ÜST SINIRIDIR (api_contract §3:
   // "Kontrol Paneli tüm maçlar için üst sınırı kullanır"); 200 aşılırsa
   // sayfalama ayrı bir karardır, burada sessizce kırpma yapılmaz.
@@ -5351,6 +5394,842 @@
     }
   });
 
+  // ══ Hesaplar (GÖREV 39 — auth_contract §3, §4, §5, §7; sınıf öneki ac-) ══
+  // Site YALNIZ hesapla açılır. Açılışta GET /auth/me sorulur: 401 → yalnız
+  // oturumsuz ekranlar (giriş · davet · şifremi unuttum · sıfırlama · geçersiz
+  // bağlantı); 200 → grup çözülür, uygulama kabuğu açılır.
+  let acAppStarted = false;
+  // Davet / sıfırlama token'ı adres çubuğundan okunur okunmaz SİLİNİR ve yalnız
+  // bu kapanışta yaşar: log'a, depoya, DOM'a yazılmaz; uçlara GÖVDEDE gider.
+  let acInviteToken = null;
+  let acResetToken = null;
+  let acBadLink = false;
+  const ac = { screen: "loading", notice: "", err: "", preview: null };
+
+  // Kendi satırım (sıralama, roster, maç katılımcıları): /auth/me → seçili
+  // grubun player_id'leri. "Sen" etiketi rengi tek taşıyıcı bırakmaz.
+  function isMe(id) { return id != null && state.myPlayerIds.has(Number(id)); }
+  function acMeTag() { return `<span class="ac-me-tag">${esc(t("account.me_tag"))}</span>`; }
+
+  const AC_HASH_RE = /^#(davet|sifirla)=(.*)$/;
+  function acTakeHashToken() {
+    const m = AC_HASH_RE.exec(location.hash);
+    if (!m) return;
+    try { history.replaceState(null, "", location.pathname + location.search); }
+    catch { location.hash = ""; }
+    let tok = "";
+    try { tok = decodeURIComponent(m[2]).trim(); } catch { tok = ""; }
+    if (!tok) { acBadLink = true; return; }
+    if (m[1] === "davet") acInviteToken = tok;
+    else acResetToken = tok;
+  }
+  // Sayfa açıkken yeni bir davet/sıfırlama bağlantısı yapıştırılırsa açılış
+  // akışı baştan koşar (token yine okunur okunmaz silinir).
+  window.addEventListener("hashchange", () => {
+    if (AC_HASH_RE.test(location.hash)) location.reload();
+  });
+
+  const acFail = (msg) => { throw new Error(msg); };
+  function acCheckNewPassword(pw, pw2) {
+    if (pw.length < 8 || pw.length > 128) acFail(t("auth.err_pw_length"));
+    if (pw !== pw2) acFail(t("auth.err_pw_mismatch"));
+  }
+  const AC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  // Form gönderimi: düğme kilitlenir, hata formun kendi uyarı satırına yazılır.
+  function acBindForm(form, run) {
+    const btn = form.querySelector('[type="submit"]');
+    const errBox = form.querySelector(".ac-err");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (btn.disabled) return;
+      errBox.hidden = true;
+      btn.disabled = true;
+      try {
+        await run();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+    });
+  }
+
+  // ── Açılış ────────────────────────────────────────────────────
+  async function acBoot() {
+    // Eski sürümün anahtar kaydı temizlenir: X-API-Key artık hiç gönderilmez.
+    try { localStorage.removeItem("apiKey"); } catch { /* depo kapalı */ }
+    acTakeHashToken();
+    acShow("loading");
+    let me = null;
+    try {
+      me = await api("/auth/me", { authFlow: true });
+    } catch (e) {
+      if (e.status !== 401) { acShow("fatal", { err: e.message }); return; }
+    }
+    state.me = me;
+    if (acBadLink) { acBadLink = false; acShow("bad_link"); return; }
+    if (acResetToken) { acShow("reset"); return; }
+    if (acInviteToken) { acOpenInvite(me); return; }
+    if (!me) { acShow("login"); return; }
+    acEnterApp(me);
+  }
+
+  function acEnterApp(me) {
+    state.me = me;
+    const groups = me.groups || [];
+    const names = [];
+    groups.forEach(g => { if (!names.includes(g.name)) names.push(g.name); });
+    if (!names.length) { acShow("no_groups"); return; }
+    let saved = null;
+    try { saved = localStorage.getItem(AC_GROUP_STORE); } catch { /* depo kapalı */ }
+    // Kayıtlı ad artık hesabın grupları arasında değilse ilk gruba düşülür.
+    state.group = names.includes(saved) ? saved : names[0];
+    state.myPlayerIds = new Set(groups
+      .filter(g => g.name === state.group && g.player_id != null)
+      .map(g => Number(g.player_id)));
+    acRenderNav(names);
+    $("#ac-screen").hidden = true;
+    $("#sb-app").hidden = false;
+    acAppStarted = true;
+    // Deep-link: adres #faq ya da #faq/<slug> ise doğrudan o SSS görünümü açılır.
+    if (!faqRouteFromHash()) showView("balance");
+  }
+
+  function acRenderNav(names) {
+    const sel = $("#ac-group");
+    sel.innerHTML = "";
+    names.forEach(n => {
+      const g = state.me.groups.find(x => x.name === n);
+      const o = document.createElement("option");
+      o.value = n;
+      o.textContent = (g && g.label) || n;   // textContent: etiket kaçışlanmış olur
+      sel.appendChild(o);
+    });
+    sel.value = state.group;
+    $("#ac-groupbox").hidden = names.length < 2;   // tek grupta seçim gösterilmez
+    $('.sb-item[data-view="invites"]').hidden = !state.me.is_sysadmin;
+  }
+  $("#ac-group").addEventListener("change", (e) => {
+    if (e.target.value && e.target.value !== state.group) reloadForGroupChange(e.target.value);
+  });
+
+  // Oturum düştü (herhangi bir uçtan 401): bellekteki yetkiler bırakılır,
+  // giriş ekranına dönülür. Yeniden girişte sayfa TAM yenilenir (acAfterLogin).
+  function acSessionLost() {
+    if (!acAppStarted || !$("#ac-screen").hidden) return;
+    state.adminKey = "";
+    acShow("login", { notice: t("auth.session_expired") });
+  }
+
+  async function acAfterLogin() {
+    // Uygulama daha önce başladıysa bellek önceki oturuma aittir → temiz açılış.
+    if (acAppStarted) { location.reload(); return; }
+    const me = await api("/auth/me", { authFlow: true });
+    state.me = me;
+    if (acInviteToken) { acOpenInvite(me); return; }
+    acEnterApp(me);
+  }
+
+  async function acOpenInvite(me) {
+    state.me = me || null;
+    acShow("loading");
+    try {
+      ac.preview = await api("/auth/invite/preview",
+        { method: "POST", body: { token: acInviteToken }, authFlow: true });
+    } catch (e) {
+      if (e.status === 404) { acInviteToken = null; acShow("bad_link"); return; }
+      acShow("fatal", { err: e.message });
+      return;
+    }
+    acShow(me ? "link_confirm" : "invite");
+  }
+
+  async function acLogout() {
+    try { await api("/auth/logout", { method: "POST", authFlow: true }); }
+    catch { /* çerez yine silinmiş sayılır; ekran girişe döner */ }
+    state.me = null;
+    state.adminKey = "";
+    inv.links = [];
+    acShow("login", { notice: t("auth.logged_out") });
+  }
+  $("#btn-logout").addEventListener("click", () => { sbCloseNav(); acLogout(); });
+
+  // ── Oturumsuz ekranlar ────────────────────────────────────────
+  function acShow(screen, opts = {}) {
+    ac.screen = screen;
+    ac.err = opts.err || "";
+    ac.notice = opts.notice || "";
+    sbCloseNav();
+    closeRoleModal(false);
+    $("#sb-app").hidden = true;
+    $("#ac-screen").hidden = false;
+    acRender();
+  }
+
+  const acTitle = (key) => `<h1 class="ac-title">${esc(t(key))}</h1>`;
+  const acDesc = (key, params) => `<p class="ac-desc">${esc(t(key, params))}</p>`;
+  const acErrP = () => `<p class="ac-err" role="alert"${ac.err ? "" : " hidden"}>${esc(ac.err)}</p>`;
+  const acLink = (act, key) => `<button type="button" class="ac-link" data-ac="${act}">${esc(t(key))}</button>`;
+  const acInput = (id, key, attrs) =>
+    `<label class="ac-lbl" for="${id}">${esc(t(key))}</label><input id="${id}" class="ac-input" ${attrs}>`;
+  const acWhoHtml = (p) =>
+    `<div class="ac-who">
+       <span class="ac-kicker">${esc(t("auth.invite_who"))}</span>
+       <b class="ac-who-nm">${esc(p.display_name)}</b>
+       ${p.riot_id ? `<span class="ac-who-sub">${esc(p.riot_id)}</span>` : ""}
+       <span class="ac-who-sub">${esc(t("auth.invite_group", { group: p.group_label }))}</span>
+     </div>`;
+
+  function acScreenHtml() {
+    const s = ac.screen;
+    const note = ac.notice ? `<p class="ac-note" role="status">${esc(ac.notice)}</p>` : "";
+    if (s === "loading") return acDesc("common.loading");
+    if (s === "fatal") {
+      return acTitle("auth.fatal_title") + `<p class="ac-desc">${esc(ac.err)}</p>` +
+        `<button type="button" class="btn-primary ac-submit" data-ac="retry">${esc(t("auth.retry_btn"))}</button>`;
+    }
+    if (s === "login") {
+      return `<form id="ac-login" class="ac-form" novalidate>` + acTitle("auth.login_title") + note +
+        acInput("ac-email", "auth.email", `type="email" name="email" autocomplete="username" maxlength="254" required`) +
+        acInput("ac-pw", "auth.password", `type="password" name="password" autocomplete="current-password" maxlength="128" required`) +
+        acErrP() +
+        `<button type="submit" class="btn-primary ac-submit">${esc(t("auth.login_btn"))}</button>` +
+        `<div class="ac-links-row">${acLink("forgot", "auth.forgot_link")}` +
+        (acInviteToken && ac.preview ? acLink("invite", "auth.back_to_invite") : "") + `</div>` +
+        acDesc("auth.invite_only") + `</form>`;
+    }
+    if (s === "forgot") {
+      return `<form id="ac-forgot" class="ac-form" novalidate>` + acTitle("auth.forgot_title") +
+        acDesc("auth.forgot_desc") +
+        acInput("ac-email", "auth.email", `type="email" name="email" autocomplete="username" maxlength="254" required`) +
+        acErrP() +
+        `<button type="submit" class="btn-primary ac-submit">${esc(t("auth.forgot_btn"))}</button>` +
+        `<div class="ac-links-row">${acLink("login", "auth.back_to_login")}</div></form>`;
+    }
+    if (s === "forgot_sent") {
+      return acTitle("auth.forgot_sent_title") + acDesc("auth.forgot_sent_desc") +
+        `<button type="button" class="btn-primary ac-submit" data-ac="login">${esc(t("auth.back_to_login"))}</button>`;
+    }
+    if (s === "reset") {
+      return `<form id="ac-reset" class="ac-form" novalidate>` + acTitle("auth.reset_title") +
+        acDesc("auth.reset_desc") +
+        acInput("ac-pw", "auth.new_password", `type="password" name="new-password" autocomplete="new-password" maxlength="128" required`) +
+        acInput("ac-pw2", "auth.new_password2", `type="password" name="new-password-2" autocomplete="new-password" maxlength="128" required`) +
+        acErrP() +
+        `<button type="submit" class="btn-primary ac-submit">${esc(t("auth.reset_btn"))}</button>` +
+        `<div class="ac-links-row">${acLink("leave", state.me ? "auth.back_to_site" : "auth.back_to_login")}</div></form>`;
+    }
+    if (s === "invite") {
+      const p = ac.preview || {};
+      const locked = !!p.email;
+      return `<form id="ac-invite" class="ac-form" novalidate>` + acTitle("auth.invite_title") +
+        acWhoHtml(p) + acDesc("auth.invite_desc") +
+        acInput("ac-email", "auth.email", `type="email" name="email" autocomplete="username" maxlength="254" required` +
+          (locked ? ` value="${esc(p.email)}" readonly aria-readonly="true"` : "")) +
+        (locked ? `<p class="ac-hint">${esc(t("auth.invite_email_locked"))}</p>` : "") +
+        acInput("ac-pw", "auth.new_password", `type="password" name="new-password" autocomplete="new-password" maxlength="128" required`) +
+        acInput("ac-pw2", "auth.new_password2", `type="password" name="new-password-2" autocomplete="new-password" maxlength="128" required`) +
+        acErrP() +
+        `<button type="submit" class="btn-primary ac-submit">${esc(t("auth.invite_btn"))}</button>` +
+        `<div class="ac-links-row">${acLink("login", "auth.have_account")}</div></form>`;
+    }
+    if (s === "link_confirm") {
+      const p = ac.preview || {};
+      return acTitle("auth.link_title") + acWhoHtml(p) +
+        acDesc("auth.link_desc", { email: state.me ? state.me.email : "" }) + acErrP() +
+        `<button type="button" class="btn-primary ac-submit" data-ac="link">${esc(t("auth.link_btn"))}</button>` +
+        `<div class="ac-links-row">${acLink("skip", "auth.link_skip")}</div>`;
+    }
+    if (s === "bad_link") {
+      return acTitle("auth.bad_link_title") + acDesc("auth.bad_link_desc") +
+        `<button type="button" class="btn-primary ac-submit" data-ac="leave">` +
+        `${esc(t(state.me ? "auth.back_to_site" : "auth.back_to_login"))}</button>`;
+    }
+    if (s === "no_groups") {
+      return acTitle("auth.no_groups_title") + acDesc("auth.no_groups_desc") +
+        `<button type="button" class="btn-primary ac-submit" data-ac="logout">${esc(t("account.logout_btn"))}</button>`;
+    }
+    return "";
+  }
+
+  function acRender() {
+    const box = $("#ac-body");
+    box.innerHTML = acScreenHtml();
+    const val = (id) => { const el = box.querySelector("#" + id); return el ? el.value : ""; };
+    const form = box.querySelector("form");
+    if (form && form.id === "ac-login") {
+      acBindForm(form, async () => {
+        const email = val("ac-email").trim(), password = val("ac-pw");
+        if (!email || !password) acFail(t("auth.err_required"));
+        try {
+          await api("/auth/login", { method: "POST", body: { email, password }, authFlow: true });
+        } catch (e) {
+          acFail(e.status === 401 ? t("auth.err_login") : e.message);
+        }
+        await acAfterLogin();
+      });
+    } else if (form && form.id === "ac-forgot") {
+      acBindForm(form, async () => {
+        const email = val("ac-email").trim();
+        if (!AC_EMAIL_RE.test(email)) acFail(t("auth.err_email"));
+        await api("/auth/password/reset-request", { method: "POST", body: { email }, authFlow: true });
+        acShow("forgot_sent");
+      });
+    } else if (form && form.id === "ac-reset") {
+      acBindForm(form, async () => {
+        const pw = val("ac-pw");
+        acCheckNewPassword(pw, val("ac-pw2"));
+        try {
+          await api("/auth/password/reset",
+            { method: "POST", body: { token: acResetToken, new_password: pw }, authFlow: true });
+        } catch (e) {
+          if (e.status === 404) { acResetToken = null; acShow("bad_link"); return; }
+          throw e;
+        }
+        // Sıfırlama TÜM oturumları iptal eder (§5.1) → yeni şifreyle giriş.
+        acResetToken = null;
+        state.me = null;
+        acShow("login", { notice: t("auth.reset_done") });
+      });
+    } else if (form && form.id === "ac-invite") {
+      acBindForm(form, async () => {
+        const locked = !!(ac.preview && ac.preview.email);
+        const email = val("ac-email").trim(), pw = val("ac-pw");
+        if (!locked && !AC_EMAIL_RE.test(email)) acFail(t("auth.err_email"));
+        acCheckNewPassword(pw, val("ac-pw2"));
+        const body = { token: acInviteToken, password: pw };
+        if (!locked) body.email = email;   // kilitli davette gövdedeki adres yok sayılır
+        try {
+          await api("/auth/invite/accept", { method: "POST", body, authFlow: true });
+        } catch (e) {
+          if (e.status === 404) { acInviteToken = null; acShow("bad_link"); return; }
+          // 409: bu e-postayla hesap var → giriş; token bellekte kalır, girişten
+          // sonra "hesabıma ekle" onayı açılır.
+          if (e.status === 409) { acShow("login", { notice: t("auth.invite_email_taken") }); return; }
+          throw e;
+        }
+        acInviteToken = null;
+        await acAfterLogin();
+      });
+    }
+    const first = box.querySelector("input:not([readonly]), .ac-submit");
+    if (first) first.focus();
+  }
+
+  // Ekran düğmeleri: kutu kalıcıdır → dinleyici TEK KEZ bağlanır.
+  $("#ac-body").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-ac]");
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.ac;
+    if (act === "retry") acBoot();
+    else if (act === "login") acShow("login", { notice: ac.screen === "invite" ? t("auth.invite_login_notice") : "" });
+    else if (act === "forgot") acShow("forgot");
+    else if (act === "invite") acShow("invite");
+    else if (act === "logout") acLogout();
+    else if (act === "leave") {
+      if (state.me) acEnterApp(state.me);
+      else acShow("login");
+    } else if (act === "skip") {
+      acInviteToken = null;
+      acEnterApp(state.me);
+    } else if (act === "link") {
+      btn.disabled = true;
+      try {
+        await api("/auth/invite/accept", { method: "POST", body: { token: acInviteToken }, authFlow: true });
+      } catch (err) {
+        btn.disabled = false;
+        if (err.status === 404) { acInviteToken = null; acShow("bad_link"); return; }
+        if (err.status === 401) { state.me = null; acShow("invite"); return; }   // oturum bu arada düştü
+        acShow("link_confirm", { err: err.status === 403 ? t("auth.err_invite_other_email") : err.message });
+        return;
+      }
+      acInviteToken = null;
+      // Yeni grup "gruplarım"a eklenmiş olabilir → /auth/me tazelenir.
+      try { await acAfterLogin(); } catch (err) { acShow("fatal", { err: err.message }); return; }
+      toast(t("auth.link_done"), "ok");
+    }
+  });
+
+  // ── Sistem profili: TEK giriş noktası (bu turda yer tutucu) ───
+  // profileId null → çağıran zaten açmaz ("henüz kayıt olmadı"). fromNav:
+  // sol paneldeki "Sistem profilim"den açıldı (geri düğmesi yok).
+  function openSystemProfile(profileId, fromNav) {
+    state.sysProfileId = profileId == null ? null : Number(profileId);
+    state.sysProfileFrom = fromNav ? null : currentView;
+    showView("sysprofile");
+  }
+  async function loadSysProfile() {
+    const back = $("#btn-sysprofile-back");
+    const from = state.sysProfileFrom;
+    back.hidden = !from;
+    if (from) back.textContent = from === "profile" ? t("common.back_profile") : backLabel(from);
+    $("#sysprofile-body").innerHTML =
+      `<div class="ac-soon"><h2 class="ac-sec-title">${esc(t("sysprofile.soon_title"))}</h2>` +
+      `<p class="ac-desc">${esc(t("sysprofile.soon_desc"))}</p></div>`;
+  }
+  $("#btn-sysprofile-back").addEventListener("click", () => showView(state.sysProfileFrom || "balance"));
+
+  // Grup profilindeki "Sistem profili" düğmesi (§5.3): profile_id null ise
+  // görünür ama AÇILMAZ, "henüz kayıt olmadı" uyarısı çıkar.
+  function acSysProfileBtnHtml(pid) {
+    const has = pid != null;
+    return `<div class="ac-sysprof"><button type="button" class="ac-btn ac-sysprof-btn${has ? "" : " ac-off"}"` +
+      (has ? ` data-profile="${Number(pid)}"` : ` aria-disabled="true"`) +
+      `>${esc(t("account.sysprofile_btn"))}</button>` +
+      `<p class="ac-sysprof-note" role="status"></p></div>`;
+  }
+  function acBindSysProfileBtn(box) {
+    const btn = box.querySelector(".ac-sysprof-btn");
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      if (btn.dataset.profile) { openSystemProfile(Number(btn.dataset.profile)); return; }
+      box.querySelector(".ac-sysprof-note").textContent = t("account.not_registered");
+    });
+  }
+
+  // ── Hesabım ───────────────────────────────────────────────────
+  const acc = { sessions: null, err: "" };
+
+  function accSessionsHtml() {
+    if (acc.err) return `<p class="ac-err" role="alert">${esc(acc.err)}</p>`;
+    if (!acc.sessions) return acDesc("common.loading");
+    if (!acc.sessions.length) return acDesc("account.sessions_empty");
+    return `<ul class="ac-list">` + acc.sessions.map(s =>
+      `<li class="ac-row${s.current ? " ac-row-cur" : ""}">
+         <div class="ac-row-main">
+           <span class="ac-st">${esc(t(s.kind === "device" ? "account.kind_device" : "account.kind_web"))}</span>
+           <span class="ac-row-nm">${esc(s.label || t("account.label_none"))}</span>
+           ${s.current ? `<span class="ac-me-tag">${esc(t("account.session_current"))}</span>` : ""}
+         </div>
+         <div class="ac-row-sub">${esc(t("account.session_meta",
+           { seen: fmtDate(s.last_seen_at), created: fmtDate(s.created_at) }))}</div>
+         ${s.current ? "" : `<button type="button" class="cp-btn cp-danger ac-row-btn" data-acc="revoke"` +
+           ` data-id="${Number(s.id)}">${esc(t("account.revoke_btn"))}</button>`}
+       </li>`).join("") + `</ul>`;
+  }
+
+  function accHtml() {
+    const me = state.me;
+    // Parola yöneticileri için gizli kullanıcı adı alanı (autocomplete=username).
+    const user = `<input type="email" name="username" autocomplete="username" value="${esc(me.email)}" hidden readonly>`;
+    const riot = (me.links || []).map(l => esc(l.riot_id || l.puuid)).join("<br>") || "—";
+    return `<section class="ac-sec">
+        <h2 class="ac-sec-title">${esc(t("account.sec_account"))}</h2>
+        <dl class="ac-dl">
+          <dt>${esc(t("auth.email"))}</dt><dd>${esc(me.email)}${me.is_sysadmin
+            ? ` <span class="ac-st ac-st-reg">${esc(t("account.sysadmin_badge"))}</span>` : ""}</dd>
+          <dt>${esc(t("account.riot_ids"))}</dt><dd>${riot}</dd>
+        </dl>
+      </section>
+      <section class="ac-sec">
+        <h2 class="ac-sec-title">${esc(t("account.sec_sessions"))}</h2>
+        ${acDesc("account.sessions_desc")}
+        <div id="acc-sessions">${accSessionsHtml()}</div>
+      </section>
+      <section class="ac-sec">
+        <h2 class="ac-sec-title">${esc(t("account.sec_password"))}</h2>
+        <form id="acc-pw" class="ac-form" novalidate>${user}
+          ${acInput("acc-pw-cur", "account.current_password", `type="password" name="current-password" autocomplete="current-password" maxlength="128" required`)}
+          ${acInput("acc-pw-new", "auth.new_password", `type="password" name="new-password" autocomplete="new-password" maxlength="128" required`)}
+          ${acInput("acc-pw-new2", "auth.new_password2", `type="password" name="new-password-2" autocomplete="new-password" maxlength="128" required`)}
+          <p class="ac-err" role="alert" hidden></p>
+          <button type="submit" class="btn-primary ac-submit">${esc(t("account.password_btn"))}</button>
+        </form>
+      </section>
+      <section class="ac-sec">
+        <h2 class="ac-sec-title">${esc(t("account.sec_logout"))}</h2>
+        <button type="button" class="cp-btn" data-acc="logout">${esc(t("account.logout_btn"))}</button>
+      </section>
+      <section class="ac-sec ac-sec-danger">
+        <h2 class="ac-sec-title">${esc(t("account.sec_delete"))}</h2>
+        ${acDesc("account.delete_desc")}
+        <button type="button" class="cp-btn cp-danger" data-acc="del-open" aria-expanded="false"
+                aria-controls="acc-del">${esc(t("account.delete_open_btn"))}</button>
+        <form id="acc-del" class="ac-form ac-del" novalidate hidden>${user}
+          <p class="ac-warn">${esc(t("account.delete_warn"))}</p>
+          ${acInput("acc-del-pw", "auth.password", `type="password" name="password" autocomplete="current-password" maxlength="128" required`)}
+          <label class="ac-check"><input type="checkbox" id="acc-del-ok"> <span>${esc(t("account.delete_check"))}</span></label>
+          <p class="ac-err" role="alert" hidden></p>
+          <div class="ac-links-row">
+            <button type="submit" class="cp-btn cp-danger ac-del-btn">${esc(t("account.delete_btn"))}</button>
+            <button type="button" class="ac-link" data-acc="del-cancel">${esc(t("account.delete_cancel"))}</button>
+          </div>
+        </form>
+      </section>`;
+  }
+
+  async function accLoadSessions() {
+    try { acc.sessions = await api("/auth/sessions"); acc.err = ""; }
+    catch (e) { acc.sessions = null; acc.err = e.message; }
+    const box = $("#acc-sessions");
+    if (box && currentView === "account") box.innerHTML = accSessionsHtml();
+  }
+
+  async function loadAccount() {
+    const box = $("#account-body");
+    if (!state.me) return;
+    acc.sessions = null;
+    acc.err = "";
+    box.innerHTML = accHtml();
+    acBindForm(box.querySelector("#acc-pw"), async () => {
+      const cur = $("#acc-pw-cur").value, pw = $("#acc-pw-new").value;
+      if (!cur) acFail(t("auth.err_required"));
+      acCheckNewPassword(pw, $("#acc-pw-new2").value);
+      try {
+        await api("/auth/password/change",
+          { method: "POST", body: { current_password: cur, new_password: pw } });
+      } catch (e) {
+        acFail(e.status === 403 ? t("account.err_current_password") : e.message);
+      }
+      box.querySelector("#acc-pw").reset();
+      toast(t("account.password_done"), "ok");
+    });
+    acBindForm(box.querySelector("#acc-del"), async () => {
+      const pw = $("#acc-del-pw").value;
+      if (!pw) acFail(t("auth.err_required"));
+      if (!$("#acc-del-ok").checked) acFail(t("account.delete_need_check"));
+      try {
+        await api("/auth/account", { method: "DELETE", body: { password: pw } });
+      } catch (e) {
+        acFail(e.status === 403 ? t("account.err_current_password") : e.message);
+      }
+      state.me = null;
+      acShow("login", { notice: t("account.deleted_notice") });
+    });
+    await accLoadSessions();
+  }
+
+  $("#account-body").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-acc]");
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.acc;
+    if (act === "logout") { acLogout(); return; }
+    if (act === "del-open" || act === "del-cancel") {
+      const form = $("#acc-del");
+      const open = act === "del-open";
+      form.hidden = !open;
+      $('[data-acc="del-open"]').setAttribute("aria-expanded", String(open));
+      if (open) $("#acc-del-pw").focus();
+      else { form.reset(); form.querySelector(".ac-err").hidden = true; }
+      return;
+    }
+    if (act === "revoke") {
+      const s = (acc.sessions || []).find(x => x.id === Number(btn.dataset.id));
+      if (!s || !confirm(t("account.revoke_confirm", { label: s.label || t("account.label_none") }))) return;
+      btn.disabled = true;
+      try {
+        await api(`/auth/sessions/${Number(s.id)}`, { method: "DELETE" });
+        toast(t("account.revoke_done"), "ok");
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message);
+        return;
+      }
+      await accLoadSessions();
+    }
+  });
+
+  // ── Davetler (yalnız sistem yöneticisi; §5.2) ─────────────────
+  // Üretilen bağlantılar yalnız BU sayfanın belleğinde yaşar (token sunucuda
+  // saklanmaz, yeniden gösterilemez). Depoya yazılmaz; "Kapat" ya da sayfa
+  // yenilemesiyle kaybolur — kopyalanmamış bağlantı varken çıkışta uyarılır.
+  const inv = { groups: [], group: null, players: null, q: "", links: [], err: "", seq: 0, drafts: {} };
+
+  window.addEventListener("beforeunload", (e) => {
+    if (!inv.links.length) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
+
+  const invStatus = (p) => (p.account ? "registered" : p.invite ? "invited"
+    : p.eligible ? "eligible" : "ineligible");
+  const invBulkCount = () => (inv.players || []).filter(p => invStatus(p) === "eligible").length;
+  const invGroupLabel = () => {
+    const g = inv.groups.find(x => x.name === inv.group);
+    return g ? g.label || g.name : inv.group || "";
+  };
+  // PUBLIC_URL yoksa backend göreli bağlantı döner ("/#davet=…"); kopyalanan
+  // metin WhatsApp'ta tıklanabilsin diye adres mutlak yapılır.
+  const invAbsUrl = (u) => { try { return new URL(u, location.origin).href; } catch { return String(u); } };
+
+  function invMatches(p) {
+    const q = inv.q.trim().toLocaleLowerCase(uiLocale());
+    if (!q) return true;
+    return [p.display_name, p.riot_id, p.account && p.account.email, p.invite && p.invite.email]
+      .some(v => v && String(v).toLocaleLowerCase(uiLocale()).includes(q));
+  }
+
+  function invRowHtml(p) {
+    const st = invStatus(p);
+    const pid = Number(p.player_id);
+    const chip = {
+      registered: ["ac-st-reg", t("invites.st_registered")],
+      invited: ["ac-st-inv", t("invites.st_invited", { date: fmtDate(p.invite && p.invite.expires_at) })],
+      eligible: ["ac-st-ok", t("invites.st_eligible")],
+      ineligible: ["ac-st-no", t("invites.st_ineligible")],
+    }[st];
+    let sub = "", act = "";
+    if (st === "registered") {
+      sub = esc(p.account.email || "");
+      act = `<button type="button" class="cp-btn" data-inv="reset" data-pid="${pid}">${esc(t("invites.reset_btn"))}</button>`;
+    } else if (st === "invited") {
+      sub = p.invite.email ? esc(t("invites.invite_email", { email: p.invite.email })) : "";
+      act = `<button type="button" class="cp-btn" data-inv="reinvite" data-pid="${pid}">${esc(t("invites.reinvite_btn"))}</button>` +
+        `<button type="button" class="cp-btn cp-danger" data-inv="revoke" data-pid="${pid}">${esc(t("invites.revoke_btn"))}</button>`;
+    } else if (st === "eligible") {
+      act = `<input type="email" class="cp-search ac-inv-email" data-pid="${pid}" autocomplete="off"` +
+        ` maxlength="254" value="${esc(inv.drafts[pid] || "")}"` +
+        ` placeholder="${esc(t("invites.email_placeholder"))}" aria-label="${esc(t("invites.email_aria", { name: p.display_name }))}">` +
+        `<button type="button" class="cp-btn cm-primary" data-inv="invite" data-pid="${pid}">${esc(t("invites.invite_btn"))}</button>`;
+    } else {
+      sub = `<span class="ac-reason">${esc(p.ineligible_reason || "")}</span>`;
+    }
+    return `<li class="ac-prow ac-prow-${st}">
+        <div class="ac-prow-main">
+          <span class="ac-prow-nm">${esc(p.display_name)}</span>
+          ${p.riot_id ? `<span class="ac-prow-riot">${esc(p.riot_id)}</span>` : ""}
+          <span class="ac-st ${chip[0]}">${esc(chip[1])}</span>
+        </div>
+        ${sub ? `<div class="ac-prow-sub">${sub}</div>` : ""}
+        ${act ? `<div class="ac-prow-act">${act}</div>` : ""}
+      </li>`;
+  }
+
+  function invLinksHtml() {
+    if (!inv.links.length) return "";
+    const kindText = (l) => t(l.kind === "reset" ? "invites.kind_reset" : "invites.kind_invite");
+    const mailText = (l) => !l.email ? ""
+      : t(l.email_sent ? "invites.mail_sent" : "invites.mail_failed", { email: l.email });
+    return `<section class="ac-links" aria-labelledby="inv-links-title">
+        <h2 id="inv-links-title" class="ac-sec-title">${esc(t("invites.links_title", { n: inv.links.length }))}</h2>
+        <p class="ac-warn">${esc(t("invites.links_once"))}</p>
+        <ul class="ac-link-list">${inv.links.map((l, i) =>
+          `<li class="ac-link-row">
+             <div class="ac-link-head"><b>${esc(l.name)}</b>
+               <span class="ac-st">${esc(kindText(l))}</span>
+               <span class="ac-link-exp">${esc(t("invites.link_expires", { date: fmtDate(l.expires_at) }))}</span></div>
+             ${l.email ? `<div class="ac-prow-sub">${esc(mailText(l))}</div>` : ""}
+             <div class="ac-link-line"><code class="ac-url">${esc(l.url)}</code>
+               <button type="button" class="cp-btn" data-inv="copy" data-i="${i}">${esc(t("invites.copy_btn"))}</button></div>
+           </li>`).join("")}</ul>
+        <div class="ac-links-act">
+          ${inv.links.length > 1 ? `<button type="button" class="cp-btn cm-primary" data-inv="copy-all">${esc(t("invites.copy_all_btn"))}</button>` : ""}
+          <button type="button" class="cp-btn" data-inv="links-close">${esc(t("invites.links_close_btn"))}</button>
+        </div>
+      </section>`;
+  }
+
+  function invRenderList() {
+    const list = $("#inv-list");
+    if (!list) return;
+    const bulk = $("#inv-bulk");
+    if (inv.err) {
+      list.innerHTML = `<li class="ac-err" role="alert">${esc(inv.err)}</li>`;
+      $("#inv-count").textContent = "";
+      bulk.disabled = true;
+      return;
+    }
+    if (!inv.players) {
+      list.innerHTML = `<li class="ac-desc">${esc(t("common.loading"))}</li>`;
+      $("#inv-count").textContent = "";
+      bulk.disabled = true;
+      return;
+    }
+    const rows = inv.players.filter(invMatches);
+    const n = invBulkCount();
+    bulk.textContent = t("invites.bulk_btn", { n });
+    bulk.disabled = n === 0;
+    $("#inv-count").textContent = t("invites.count", { shown: rows.length, total: inv.players.length });
+    list.innerHTML = rows.length ? rows.map(invRowHtml).join("")
+      : `<li class="ac-desc">${esc(t(inv.players.length ? "invites.no_match" : "invites.no_players"))}</li>`;
+  }
+
+  function invRenderLinks() {
+    const box = $("#inv-links");
+    if (box) box.innerHTML = invLinksHtml();
+  }
+
+  function invRender() {
+    const box = $("#invites-body");
+    const opts = inv.groups.map(g =>
+      `<option value="${esc(g.name)}"${g.name === inv.group ? " selected" : ""}>` +
+      `${esc(t("invites.group_option", { label: g.label || g.name, reg: g.registered, n: g.players }))}</option>`).join("");
+    box.innerHTML =
+      `<div class="ac-inv-top">
+         <label class="ac-lbl" for="inv-group">${esc(t("invites.group_label"))}</label>
+         <select id="inv-group" class="cp-filter ac-inv-sel">${opts}</select>
+       </div>
+       <div id="inv-links"></div>
+       <div class="cp-head ac-inv-tools">
+         <input id="inv-q" class="cp-search" type="search" autocomplete="off" value="${esc(inv.q)}"
+                placeholder="${esc(t("invites.search_placeholder"))}" aria-label="${esc(t("invites.search_placeholder"))}">
+         <span id="inv-count" class="cp-count" role="status"></span>
+         <button id="inv-bulk" type="button" class="cp-btn cm-primary" data-inv="bulk" disabled></button>
+       </div>
+       <ul id="inv-list" class="ac-plist"></ul>`;
+    invRenderLinks();
+    invRenderList();
+  }
+
+  async function invLoadPlayers() {
+    const seq = ++inv.seq;
+    inv.players = null;
+    inv.err = "";
+    invRenderList();
+    if (!inv.group) { inv.players = []; invRenderList(); return; }
+    try {
+      const rows = await api(`/sys/groups/${encodeURIComponent(inv.group)}/players`);
+      if (seq !== inv.seq) return;
+      inv.players = Array.isArray(rows) ? rows : [];
+    } catch (e) {
+      if (seq !== inv.seq) return;
+      inv.err = e.message;
+    }
+    if (currentView === "invites") invRenderList();
+  }
+
+  async function loadInvites() {
+    const box = $("#invites-body");
+    if (!state.me || !state.me.is_sysadmin) {
+      box.innerHTML = `<p class="empty">${esc(t("invites.forbidden"))}</p>`;
+      return;
+    }
+    box.innerHTML = `<p class="empty">${esc(t("common.loading"))}</p>`;
+    try {
+      inv.groups = await api("/sys/groups");
+    } catch (e) {
+      box.innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+      throw e;
+    }
+    if (!inv.groups.some(g => g.name === inv.group)) {
+      inv.group = inv.groups.some(g => g.name === state.group) ? state.group
+        : (inv.groups[0] ? inv.groups[0].name : null);
+    }
+    invRender();
+    await invLoadPlayers();
+  }
+
+  function invAddLink(l) {
+    inv.links.push(Object.assign({}, l, { url: invAbsUrl(l.url) }));
+    invRenderLinks();
+  }
+
+  async function invCopy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Panoya yazma izni yoksa (http, eski tarayıcı) gizli textarea yedeği.
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.className = "ac-copy-buf";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      ta.remove();
+      return ok;
+    }
+  }
+
+  async function invAct(btn, run) {
+    const all = $("#invites-body").querySelectorAll("button, input, select");
+    all.forEach(el => { el.disabled = true; });
+    try {
+      await run();
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      all.forEach(el => { if (el.isConnected) el.disabled = false; });
+      if (currentView === "invites") invRenderList();
+    }
+  }
+
+  $("#invites-body").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-inv]");
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.inv;
+    const p = (inv.players || []).find(x => x.player_id === Number(btn.dataset.pid));
+    if (act === "copy") {
+      const l = inv.links[Number(btn.dataset.i)];
+      if (!l) return;
+      const ok = await invCopy(l.url);
+      toast(t(ok ? "invites.copied" : "invites.copy_failed"), ok ? "ok" : "warn");
+    } else if (act === "copy-all") {
+      // WhatsApp'a yapıştırmaya uygun düz metin: satır başına "Ad: bağlantı".
+      const text = inv.links.map(l => `${l.name}: ${l.url}`).join("\n");
+      const ok = await invCopy(text);
+      toast(t(ok ? "invites.copied_all" : "invites.copy_failed"), ok ? "ok" : "warn");
+    } else if (act === "links-close") {
+      if (!confirm(t("invites.links_close_confirm"))) return;
+      inv.links = [];
+      invRenderLinks();
+    } else if (act === "bulk") {
+      const n = invBulkCount();
+      if (!n || !confirm(t("invites.bulk_confirm", { n, group: invGroupLabel() }))) return;
+      await invAct(btn, async () => {
+        const rows = await api("/sys/invites/bulk", { method: "POST", body: { group: inv.group } });
+        (rows || []).forEach(r => invAddLink({
+          kind: "invite", name: r.display_name, url: r.url, expires_at: r.expires_at,
+        }));
+        toast(t("invites.bulk_done", { n: (rows || []).length }), "ok");
+        await invLoadPlayers();
+      });
+    } else if (act === "invite" && p) {
+      const input = $("#invites-body").querySelector(`.ac-inv-email[data-pid="${p.player_id}"]`);
+      const email = input ? input.value.trim() : "";
+      if (email && !AC_EMAIL_RE.test(email)) { toast(t("auth.err_email"), "warn"); return; }
+      await invAct(btn, async () => {
+        await invCreate(p, email);
+        delete inv.drafts[p.player_id];
+      });
+    } else if (act === "reinvite" && p && p.invite) {
+      if (!confirm(t("invites.reinvite_confirm", { name: p.display_name }))) return;
+      await invAct(btn, () => invCreate(p, p.invite.email || ""));
+    } else if (act === "revoke" && p && p.invite) {
+      if (!confirm(t("invites.revoke_confirm", { name: p.display_name }))) return;
+      await invAct(btn, async () => {
+        await api(`/sys/invites/${Number(p.invite.id)}`, { method: "DELETE" });
+        toast(t("invites.revoke_done"), "ok");
+        await invLoadPlayers();
+      });
+    } else if (act === "reset" && p && p.account) {
+      if (!confirm(t("invites.reset_confirm", { name: p.display_name }))) return;
+      await invAct(btn, async () => {
+        const r = await api(`/sys/accounts/${Number(p.account.profile_id)}/reset-link`, { method: "POST" });
+        invAddLink({ kind: "reset", name: p.display_name, url: r.url, expires_at: r.expires_at });
+        toast(t("invites.reset_done"), "ok");
+      });
+    }
+  });
+
+  async function invCreate(p, email) {
+    const body = { group: inv.group, player_id: p.player_id };
+    if (email) body.email = email;
+    const r = await api("/sys/invites", { method: "POST", body });
+    invAddLink({
+      kind: "invite", name: p.display_name, url: r.url, expires_at: r.expires_at,
+      email: email || null, email_sent: !!r.email_sent,
+    });
+    toast(t("invites.invite_done", { name: p.display_name }), "ok");
+    await invLoadPlayers();
+  }
+
+  $("#invites-body").addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.id === "inv-q") { inv.q = el.value; invRenderList(); }
+    else if (el.classList.contains("ac-inv-email")) inv.drafts[Number(el.dataset.pid)] = el.value;
+  });
+  $("#invites-body").addEventListener("change", (e) => {
+    if (e.target.id !== "inv-group") return;
+    inv.group = e.target.value;
+    inv.drafts = {};
+    invLoadPlayers();
+  });
+
   // ── Dil (GÖREV 6) ─────────────────────────────────────────────
   // Panelin alt bloğundaki düğme (GÖREV 17'de sağ üstten taşındı) hedef dili
   // gösterir (sözlük değeri: tr'de "EN", en'de "TR");
@@ -5360,15 +6239,20 @@
   // Dil değişince: statik data-i18n düğümlerini core.js apply() zaten çevirdi;
   // JS'in kurduğu içerik aktif görünüm yeniden çizilerek tazelenir, sekmesiz
   // görünümlerin geri düğmeleri state'ten yeniden yazılır.
+  $("#ac-lang").addEventListener("click", () =>
+    window.I18n.setLang(window.I18n.getLang() === "tr" ? "en" : "tr"));
   window.I18n.subscribe(() => {
+    // GÖREV 39: oturumsuz ekran açıksa o yeniden çizilir; uygulama hiç
+    // başlamadıysa görünüm çizilmez (veri istekleri oturumsuz 401 alırdı).
+    if (!$("#ac-screen").hidden) acRender();
+    if (!acAppStarted) return;
     $("#btn-profile-back").textContent = backLabel(state.profileFrom);
     $("#btn-map-back").textContent = backLabel(state.mapFrom);
     showView(currentView);
   });
 
   // ── Başlangıç ─────────────────────────────────────────────────
-  if (!state.apiKey) openKeyModal();
-  // Deep-link: adres #faq ya da #faq/<slug> ise doğrudan o SSS görünümü açılır
-  // (paylaşılan link ilk açılışta da çalışır); değilse varsayılan görünüm.
-  if (!faqRouteFromHash()) showView("balance");
+  // GÖREV 39: önce oturum (GET /auth/me) — uygulama yalnız hesapla açılır.
+  // Deep-link (#faq, #faq/<slug>) acEnterApp içinde çözülür.
+  acBoot();
 })();

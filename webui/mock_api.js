@@ -1490,21 +1490,368 @@
     },
   ];
 
+  // ── Hesaplar (GÖREV 39, auth_contract §3-§5) ──
+  // Oturum modeli taklidi: gerçek backend'de kimlik HttpOnly `lb_session`
+  // çerezindedir ve JS onu göremez. Mock'ta çerez yok; "tarayıcının çerezi"
+  // yerine geçen oturum işareti YALNIZ bu dosyada, sessionStorage'da durur
+  // (grup değişimi sayfayı TAM yenilediği için bellekte tutulamaz). app.js bu
+  // anahtarı bilmez ve okumaz. Değer gerçek bir sır değildir (mock hesap id'si).
+  //
+  // Hazır hesaplar (şifre ikisinde de "mock-password"):
+  //   teoman@example.com — sistem yöneticisi; main'de oyuncu 1, g2'de oyuncu 3,
+  //                        g3'te oyuncusu yok (player_id: null)
+  //   baran@example.com  — normal hesap; yalnız main'de oyuncu 2
+  // Hazır bağlantılar (adres çubuğuna yazılır):
+  //   #davet=mock-davet         → Deniz (main), e-postaya kilitsiz
+  //   #davet=mock-davet-kilitli → Mert (main), mert@example.com'a kilitli
+  //   #sifirla=mock-sifirla     → baran@example.com'un şifre sıfırlaması
+  //   başka her token           → 404 (geçersiz bağlantı ekranı)
+  // Senaryo bayrağı: MOCK_AUTH_RATE_LIMITED = true → hesap uçları 429 + Retry-After.
+  // Grup verisi (oyuncular/maçlar) üç grupta da AYNI veridir; yalnız kimlik ve
+  // profile_id eşlemesi gruba göre değişir.
+  window.MOCK_AUTH_RATE_LIMITED = false;
+  const MOCK_SESSION_KEY = "lolbalance.mock_session";
+  const MOCK_PASSWORD = "mock-password";
+  const MOCK_GROUPS = [
+    { name: "main", label: "Ana Grup" },
+    { name: "g2", label: "Salı Ekibi" },
+    { name: "g3", label: "Turnuva" },
+  ];
+  const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const inDays = (d) => new Date(Date.now() + d * 86400000).toISOString().replace(/\.\d+Z$/, "Z");
+  const mockAccounts = [
+    { id: 1, email: "teoman@example.com", password: MOCK_PASSWORD, is_sysadmin: true,
+      members: [{ group: "main", player_id: 1 }, { group: "g2", player_id: 3 }] },
+    { id: 2, email: "baran@example.com", password: MOCK_PASSWORD, is_sysadmin: false,
+      members: [{ group: "main", player_id: 2 }] },
+  ];
+  let nextAccountId = 3;
+  const mockSessions = [
+    { id: 1, account_id: 1, kind: "device", label: "Teoman-PC",
+      created_at: "2026-11-20T18:02:00Z", last_seen_at: agoIso(3 * MIN), revoked: false },
+    { id: 2, account_id: 1, kind: "web", label: "Firefox · Linux",
+      created_at: "2026-11-25T21:10:00Z", last_seen_at: agoIso(2 * DAY), revoked: false },
+  ];
+  let nextAuthSessionId = 100 + (Date.now() % 100000);   // yenilemeler arası çakışmasın
+  // Davet koşulu (§5.2) taklidi: maçı olmayan ve puuid'si olmayan oyuncu uygun değildir.
+  const NO_PUUID = new Set([13]);
+  const mockInvites = [
+    { id: 1, token: "mock-davet", group: "main", player_id: 5, email: null,
+      created_at: agoIso(DAY), expires_at: inDays(13), used: false, revoked: false },
+    { id: 2, token: "mock-davet-kilitli", group: "main", player_id: 6, email: "mert@example.com",
+      created_at: agoIso(DAY), expires_at: inDays(13), used: false, revoked: false },
+  ];
+  let nextInviteId = 3;
+  const mockResets = [{ token: "mock-sifirla", account_id: 2, used: false }];
+  const authFails = [];   // hız sınırı: başarısız denemelerin zaman damgaları (60 sn pencere)
+
+  const noBody = (status) => new Response(null, { status });
+  const pname = (pid) => { const p = players.find(x => x.id === pid); return p ? p.display_name : "?"; };
+  const accountOfPlayer = (group, pid) =>
+    mockAccounts.find(a => a.members.some(m => m.group === group && m.player_id === pid)) || null;
+  // profile_id (§5.3): bağlı hesabın id'si; null = henüz kayıt olmadı.
+  const profileOf = (group, pid) => { const a = accountOfPlayer(group, pid); return a ? a.id : null; };
+  const withProfile = (group, p) => Object.assign({}, p, { profile_id: profileOf(group, p.id) });
+  const matchWithProfiles = (group, m) => Object.assign({}, m, {
+    participants: m.participants.map(pp => Object.assign({}, pp, { profile_id: profileOf(group, pp.player_id) })),
+  });
+  const activeInvite = (group, pid) => mockInvites.find(i =>
+    i.group === group && i.player_id === pid && !i.used && !i.revoked && i.expires_at > nowIso()) || null;
+  const inviteByToken = (tok) => mockInvites.find(i =>
+    i.token === tok && !i.used && !i.revoked && i.expires_at > nowIso()) || null;
+  const ineligibleReason = (group, pid) => {
+    const p = players.find(x => x.id === pid);
+    if (!p) return "Oyuncu bulunamadı.";
+    if (NO_PUUID.has(pid)) return "Oyuncunun puuid'si yok (elle eklenmiş oyuncu).";
+    if (!p.matches_played) return "Bu grupta hiç maçta yer almamış.";
+    if (accountOfPlayer(group, pid)) return "Bu oyuncu zaten bir hesaba bağlı.";
+    return null;
+  };
+
+  function currentSession() {
+    let raw = null;
+    try { raw = JSON.parse(sessionStorage.getItem(MOCK_SESSION_KEY) || "null"); } catch { raw = null; }
+    if (!raw) return null;
+    const acct = mockAccounts.find(a => a.id === raw.account_id);
+    if (!acct) return null;
+    // Sayfa yenilenince bellek sıfırlanır; işaretli oturum listeye geri eklenir.
+    let s = mockSessions.find(x => x.id === raw.session_id);
+    if (!s) {
+      s = { id: raw.session_id, account_id: acct.id, kind: "web", label: "Chrome · Windows",
+            created_at: raw.created_at || nowIso(), last_seen_at: nowIso(), revoked: false };
+      mockSessions.push(s);
+    }
+    if (s.revoked) return null;
+    s.last_seen_at = nowIso();
+    return { session: s, account: acct };
+  }
+  function openSession(acct) {
+    const s = { id: nextAuthSessionId++, account_id: acct.id, kind: "web", label: "Chrome · Windows",
+                created_at: nowIso(), last_seen_at: nowIso(), revoked: false };
+    mockSessions.push(s);
+    try {
+      sessionStorage.setItem(MOCK_SESSION_KEY,
+        JSON.stringify({ account_id: acct.id, session_id: s.id, created_at: s.created_at }));
+    } catch { /* depo kapalı: oturum bu sayfada yaşar */ }
+  }
+  function closeSession() {
+    try { sessionStorage.removeItem(MOCK_SESSION_KEY); } catch { /* depo kapalı */ }
+  }
+
+  function rateGuard() {
+    const now = Date.now();
+    while (authFails.length && now - authFails[0] > 60000) authFails.shift();
+    if (window.MOCK_AUTH_RATE_LIMITED || authFails.length >= 10) {
+      const wait = window.MOCK_AUTH_RATE_LIMITED ? 42 : Math.ceil((60000 - (now - authFails[0])) / 1000);
+      return new Response(JSON.stringify({ detail: "Çok fazla başarısız deneme; biraz sonra yeniden deneyin." }),
+        { status: 429, headers: { "Content-Type": "application/json", "Retry-After": String(wait) } });
+    }
+    return null;
+  }
+  const authFail = (status, detail) => { authFails.push(Date.now()); return err(status, detail); };
+
+  function meGroups(acct) {
+    const out = [];
+    MOCK_GROUPS.forEach(g => {
+      const mine = acct.members.filter(m => m.group === g.name);
+      mine.forEach(m => out.push({ name: g.name, label: g.label, player_id: m.player_id, display_name: pname(m.player_id) }));
+      if (!mine.length && acct.is_sysadmin) out.push({ name: g.name, label: g.label, player_id: null, display_name: null });
+    });
+    return out;
+  }
+
+  const sysPlayers = (group) => players.map(p => {
+    const acct = accountOfPlayer(group, p.id);
+    const reason = ineligibleReason(group, p.id);
+    const inv = activeInvite(group, p.id);
+    return {
+      player_id: p.id, display_name: p.display_name, riot_id: p.riot_id,
+      matches_played: p.matches_played, eligible: reason === null,
+      ineligible_reason: acct ? null : reason,
+      account: acct ? { profile_id: acct.id, email: acct.email } : null,
+      invite: inv && !acct ? { id: inv.id, email: inv.email, created_at: inv.created_at, expires_at: inv.expires_at } : null,
+    };
+  });
+  const linkUrl = (kind, tok) => `${location.origin}${location.pathname}#${kind}=${tok}`;
+  const newToken = () => "mock-" + Math.random().toString(36).slice(2, 12);
+  function issueInvite(group, pid, email) {
+    mockInvites.forEach(i => {   // bir puuid için en çok BİR etkin davet: yenisi eskisini iptal eder
+      if (i.group === group && i.player_id === pid && !i.used) i.revoked = true;
+    });
+    const inv = { id: nextInviteId++, token: newToken(), group, player_id: pid, email: email || null,
+                  created_at: nowIso(), expires_at: inDays(14), used: false, revoked: false };
+    mockInvites.push(inv);
+    return inv;
+  }
+
+  // Hesap + grup çözümleme katmanı. Response dönerse istek burada biter;
+  // { group } dönerse grup uçlarına devam edilir.
+  async function mockAuthLayer(method, path, opts) {
+    const h = opts.headers || {};
+    let body = {};
+    try { body = opts.body ? JSON.parse(opts.body) : {}; } catch { body = {}; }
+    const cur = currentSession();
+    // İstek sahteciliği koruması (§3): GET dışı her istek X-Requested-With taşır.
+    if (method !== "GET" && h["X-Requested-With"] !== "lol-balance")
+      return err(403, "İstek doğrulanamadı (X-Requested-With eksik).");
+
+    if (path.startsWith("/auth/")) {
+      const RATED = ["/auth/login", "/auth/invite/preview", "/auth/invite/accept",
+                     "/auth/password/reset-request", "/auth/password/reset", "/auth/password/change"];
+      if (RATED.includes(path) || (method === "DELETE" && path === "/auth/account")) {
+        const limited = rateGuard();
+        if (limited) return limited;
+      }
+      if (method === "POST" && path === "/auth/login") {
+        const acct = mockAccounts.find(a => a.email.toLowerCase() === String(body.email || "").trim().toLowerCase());
+        if (!acct || acct.password !== body.password) return authFail(401, "E-posta veya şifre hatalı.");
+        openSession(acct);
+        return noBody(204);
+      }
+      if (method === "POST" && path === "/auth/logout") {
+        if (cur) cur.session.revoked = true;
+        closeSession();
+        return noBody(204);
+      }
+      if (method === "POST" && path === "/auth/invite/preview") {
+        const inv = inviteByToken(body.token);
+        if (!inv) return authFail(404, "Bağlantı geçersiz ya da süresi dolmuş.");
+        const p = players.find(x => x.id === inv.player_id);
+        const g = MOCK_GROUPS.find(x => x.name === inv.group);
+        return json({ display_name: p.display_name, riot_id: p.riot_id, group_label: g.label, email: inv.email });
+      }
+      if (method === "POST" && path === "/auth/invite/accept") {
+        const inv = inviteByToken(body.token);
+        if (!inv) return authFail(404, "Bağlantı geçersiz ya da süresi dolmuş.");
+        if (cur) {
+          if (inv.email && inv.email.toLowerCase() !== cur.account.email.toLowerCase())
+            return err(403, "Bu davet başka bir e-posta adresi için kesilmiş.");
+          inv.used = true;
+          cur.account.members.push({ group: inv.group, player_id: inv.player_id });
+          return noBody(204);
+        }
+        if (typeof body.password !== "string") return err(422, "Şema ihlali — password: şifre gerekli");
+        if (body.password.length < 8 || body.password.length > 128) return err(422, "Şifre 8–128 karakter olmalı.");
+        const email = inv.email || String(body.email || "").trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err(422, "Geçerli bir e-posta adresi gerekli.");
+        if (mockAccounts.some(a => a.email.toLowerCase() === email.toLowerCase()))
+          return authFail(409, "Bu e-postayla hesap var; giriş yapıp bağlantıyı tekrar açın.");
+        inv.used = true;
+        const acct = { id: nextAccountId++, email, password: body.password, is_sysadmin: false,
+                       members: [{ group: inv.group, player_id: inv.player_id }] };
+        mockAccounts.push(acct);
+        openSession(acct);
+        return noBody(201);
+      }
+      if (method === "POST" && path === "/auth/password/reset-request") {
+        authFails.push(Date.now());   // her çağrı sayaca yazılır (§3)
+        return noBody(204);
+      }
+      if (method === "POST" && path === "/auth/password/reset") {
+        const r = mockResets.find(x => x.token === body.token && !x.used);
+        if (!r) return authFail(404, "Bağlantı geçersiz ya da süresi dolmuş.");
+        if (typeof body.new_password !== "string" || body.new_password.length < 8 || body.new_password.length > 128)
+          return err(422, "Şifre 8–128 karakter olmalı.");
+        r.used = true;
+        const acct = mockAccounts.find(a => a.id === r.account_id);
+        acct.password = body.new_password;
+        mockSessions.forEach(s => { if (s.account_id === acct.id) s.revoked = true; });   // tüm oturumlar düşer
+        if (cur && cur.account.id === acct.id) closeSession();
+        return noBody(204);
+      }
+      // Buradan sonrası oturum ister.
+      if (!cur) return err(401, "Oturum gerekli; lütfen giriş yapın.");
+      const acct = cur.account;
+      if (method === "GET" && path === "/auth/me") {
+        return json({
+          profile_id: acct.id, email: acct.email, is_sysadmin: acct.is_sysadmin,
+          links: acct.members.map(m => ({ puuid: "mock-puuid-" + m.player_id,
+            riot_id: (players.find(p => p.id === m.player_id) || {}).riot_id || null }))
+            .filter((l, i, all) => all.findIndex(x => x.puuid === l.puuid) === i),
+          groups: meGroups(acct),
+        });
+      }
+      if (method === "POST" && path === "/auth/password/change") {
+        if (body.current_password !== acct.password) return authFail(403, "Mevcut şifre hatalı.");
+        if (typeof body.new_password !== "string" || body.new_password.length < 8 || body.new_password.length > 128)
+          return err(422, "Şifre 8–128 karakter olmalı.");
+        acct.password = body.new_password;
+        return noBody(204);
+      }
+      if (method === "GET" && path === "/auth/sessions") {
+        return json(mockSessions.filter(s => s.account_id === acct.id && !s.revoked).map(s => ({
+          id: s.id, kind: s.kind, label: s.label, created_at: s.created_at,
+          last_seen_at: s.last_seen_at, current: s.id === cur.session.id,
+        })));
+      }
+      const delSess = path.match(/^\/auth\/sessions\/(\d+)$/);
+      if (method === "DELETE" && delSess) {
+        const s = mockSessions.find(x => x.id === Number(delSess[1]) && x.account_id === acct.id && !x.revoked);
+        if (!s) return err(404, "Oturum bulunamadı.");
+        s.revoked = true;
+        if (s.id === cur.session.id) closeSession();
+        return noBody(204);
+      }
+      if (method === "DELETE" && path === "/auth/account") {
+        if (body.password !== acct.password) return authFail(403, "Şifre hatalı.");
+        if (acct.is_sysadmin && mockAccounts.filter(a => a.is_sysadmin).length <= 1)
+          return err(409, "Son sistem yöneticisi hesabını silemez.");
+        mockAccounts.splice(mockAccounts.indexOf(acct), 1);
+        closeSession();
+        return noBody(204);
+      }
+      return err(404, "Böyle bir endpoint yok: " + path);
+    }
+
+    if (path.startsWith("/sys/")) {
+      if (!cur) return err(401, "Oturum gerekli; lütfen giriş yapın.");
+      if (!cur.account.is_sysadmin) return err(403, "Bu işlem sistem yöneticisine özeldir.");
+      if (method === "GET" && path === "/sys/groups") {
+        return json(MOCK_GROUPS.map(g => {
+          const rows = sysPlayers(g.name);
+          return { name: g.name, label: g.label, players: rows.length,
+                   eligible: rows.filter(r => r.eligible).length,
+                   registered: rows.filter(r => r.account).length };
+        }));
+      }
+      const gp = path.match(/^\/sys\/groups\/([^/]+)\/players$/);
+      if (method === "GET" && gp) {
+        const g = MOCK_GROUPS.find(x => x.name === decodeURIComponent(gp[1]));
+        return g ? json(sysPlayers(g.name)) : err(404, "Grup bulunamadı.");
+      }
+      if (method === "POST" && path === "/sys/invites") {
+        if (!MOCK_GROUPS.some(g => g.name === body.group)) return err(404, "Grup bulunamadı.");
+        if (body.email != null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.email)))
+          return err(422, "Geçerli bir e-posta adresi gerekli.");
+        const reason = ineligibleReason(body.group, Number(body.player_id));
+        if (reason) return err(422, reason);
+        const inv = issueInvite(body.group, Number(body.player_id), body.email);
+        // Mock'ta SMTP yok: "@fail" içeren adres gönderim hatasını taklit eder.
+        return json({ id: inv.id, url: linkUrl("davet", inv.token), expires_at: inv.expires_at,
+                      email_sent: !!inv.email && !/@fail/i.test(inv.email) }, 201);
+      }
+      if (method === "POST" && path === "/sys/invites/bulk") {
+        if (!MOCK_GROUPS.some(g => g.name === body.group)) return err(404, "Grup bulunamadı.");
+        const rows = sysPlayers(body.group).filter(r => r.eligible && !r.account && !r.invite);
+        return json(rows.map(r => {
+          const inv = issueInvite(body.group, r.player_id, null);
+          return { player_id: r.player_id, display_name: r.display_name, id: inv.id,
+                   url: linkUrl("davet", inv.token), expires_at: inv.expires_at };
+        }), 201);
+      }
+      const delInv = path.match(/^\/sys\/invites\/(\d+)$/);
+      if (method === "DELETE" && delInv) {
+        const inv = mockInvites.find(i => i.id === Number(delInv[1]) && !i.used && !i.revoked);
+        if (!inv) return err(404, "Davet bulunamadı.");
+        inv.revoked = true;
+        return noBody(204);
+      }
+      const rl = path.match(/^\/sys\/accounts\/(\d+)\/reset-link$/);
+      if (method === "POST" && rl) {
+        const acct = mockAccounts.find(a => a.id === Number(rl[1]));
+        if (!acct) return err(404, "Hesap bulunamadı.");
+        const tok = newToken();
+        mockResets.push({ token: tok, account_id: acct.id, used: false });
+        return json({ url: linkUrl("sifirla", tok), expires_at: inDays(1) });
+      }
+      return err(404, "Böyle bir endpoint yok: " + path);
+    }
+
+    // Grup uçları: oturum + X-Group + üyelik (§4). Oturum yoksa X-API-Key yalnız
+    // collector'ın altı ucunda geçerlidir (geçiş dönemi); web UI anahtar göndermez.
+    const COLLECTOR = [["POST", /^\/ingest\/match$/], ["POST", /^\/health\/heartbeat$/],
+      ["GET", /^\/players$/], ["GET", /^\/matches(\?.*)?$/],
+      ["PUT", /^\/matches\/\d+\/positions$/], ["PUT", /^\/matches\/\d+\/items$/]];
+    if (!cur) {
+      const keyOk = h["X-API-Key"] && COLLECTOR.some(([m, re]) => m === method && re.test(path));
+      return keyOk ? { group: "main" } : err(401, "Oturum gerekli; lütfen giriş yapın.");
+    }
+    const gname = h["X-Group"];
+    if (!gname) return err(400, "X-Group header'ı gerekli.");
+    if (!MOCK_GROUPS.some(g => g.name === gname)) return err(404, "Grup bulunamadı.");
+    if (!cur.account.is_sysadmin && !cur.account.members.some(m => m.group === gname))
+      return err(403, "Bu grubun üyesi değilsiniz.");
+    return { group: gname };
+  }
+
   // ── fetch stub ──
   window.mockFetch = async function (url, opts = {}) {
     await delay(250); // ağ hissi
     const method = (opts.method || "GET").toUpperCase();
-    const key = (opts.headers || {})["X-API-Key"];
     const path = url.replace(/^.*\/api\/v1/, "");
 
-    if (!key) return err(401, "API anahtarı eksik veya hatalı.");
+    const gate = await mockAuthLayer(method, path, opts);
+    if (gate instanceof Response) return gate;
+    const group = gate.group;
 
-    if (method === "GET" && path === "/players") return json(players);
+    if (method === "GET" && path === "/players") return json(players.map(p => withProfile(group, p)));
 
     const statsPath = path.match(/^\/players\/(\d+)\/stats$/);
     if (method === "GET" && statsPath) {
       const s = playerStats(Number(statsPath[1]));
-      return s ? json(s) : err(404, "Oyuncu bulunamadı.");
+      // profile_id /stats'ta ÜST seviyededir (player bloğu değişmez, §5.3).
+      return s ? json(Object.assign({}, s, { profile_id: profileOf(group, Number(statsPath[1])) }))
+        : err(404, "Oyuncu bulunamadı.");
     }
 
     // Rating tarihçesi (GÖREV 10) — profil grafiğinin verisi.
@@ -1530,7 +1877,7 @@
       return json(
         [...players]
           .sort((a, b) => b.rating.score - a.rating.score)
-          .map(p => ({ ...p, rank_delta: RANK_DELTA[p.id] === undefined ? null : RANK_DELTA[p.id] }))
+          .map(p => ({ ...withProfile(group, p), rank_delta: RANK_DELTA[p.id] === undefined ? null : RANK_DELTA[p.id] }))
       );
 
     if (method === "GET" && path === "/highlights/weekly") return json(weeklyHighlights());
@@ -1554,10 +1901,11 @@
     const oneMatch = path.match(/^\/matches\/(\d+)$/);
     if (method === "GET" && oneMatch) {
       const m = matches.find(x => x.id === Number(oneMatch[1]));
-      return m ? json(m) : err(404, "Maç bulunamadı.");
+      return m ? json(matchWithProfiles(group, m)) : err(404, "Maç bulunamadı.");
     }
 
-    if (method === "GET" && path.startsWith("/matches")) return json(matches);
+    if (method === "GET" && path.startsWith("/matches"))
+      return json(matches.map(m => matchWithProfiles(group, m)));
 
     if (method === "POST" && path === "/balance") {
       const body = JSON.parse(opts.body);
@@ -1659,7 +2007,7 @@
       return json({ status: "valid", matches_replayed: replayed, role_matches_replayed: replayed });
     }
 
-    // İdari uçlar (fix-2): X-API-Key'e EK olarak X-Admin-Key ister.
+    // İdari uçlar (fix-2): oturumun ÜSTÜNE X-Admin-Key ister.
     // adminGuard null dönerse anahtar geçerlidir, aksi halde hazır hata yanıtı.
     const voidMatch = path.match(/^\/matches\/(\d+)\/void$/);
     if (method === "POST" && voidMatch) {
@@ -1744,7 +2092,7 @@
     }
 
     // Oyuncu adı düzeltme (Kontrol Paneli): fix-3'te İDARİ uç oldu — normal
-    // X-API-Key artık YETMEZ, X-Admin-Key de gerekir (gerçek backend'le parite).
+    // Oturum artık YETMEZ, X-Admin-Key de gerekir (gerçek backend'le parite).
     const patchPlayer = path.match(/^\/players\/(\d+)$/);
     if (method === "PATCH" && patchPlayer) {
       const denied = adminGuard(opts);
