@@ -43,3 +43,19 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
   ≥320px alt-çubuk ölçüm kuralı tabbar'la birlikte emekli oldu (GÖREV 17).
 - Doğrulama: worker kendi tarayıcı E2E'sini mock ile yapabilir; canlıya benzer doğrulamayı
   orkestratör scratchpad backend'i + Chrome ile koşar.
+
+## Hesaplar (GÖREV 39 — `docs/auth_contract.md` §3, §4, §5, §7)
+- Kimlik `lb_session` çerezindedir (HttpOnly — JS okuyamaz; `fetch` `credentials: "same-origin"`).
+  `localStorage`'a kimlik bilgisi YAZILMAZ; eski `apiKey` kaydı temizlenir, `X-API-Key` HİÇ gönderilmez
+  (geçersiz anahtar, oturum olsa bile 401 üretir).
+- Her grup isteğinde `X-Group: main|<ad>`; GET dışı HER istekte `X-Requested-With: lol-balance`.
+  `/auth/*`, `/sys/*`, `/profiles/*` `X-Group` istemez.
+- Hata kodları: 401 oturum yok → giriş ekranı · 400 `X-Group` eksik · 404 grup yok · 403 üye değil
+  ya da `X-Requested-With` eksik (detail'den ayırt edilir) · 429 `Retry-After`. Admin uçları:
+  önce oturum, sonra `X-Admin-Key` (Kontrol Paneli şifresi aynen).
+- Açılış: `GET /auth/me` → 401 ise yalnız giriş / davet (`#davet=<token>`) / sıfırlama
+  (`#sifirla=<token>`) ekranları. Token URL parçasından okunur, hemen adres çubuğundan silinir
+  (`history.replaceState`) ve uçlara GÖVDEDE gönderilir.
+- Seçili grup değişince sayfa TAM yenilenir (GÖREV 37 kuralı; eski `reloadForKeyChange` deseni).
+- `profile_id`: oyuncu nesnelerinde ve maç katılımcılarında; `/players/{id}/stats`'ta ÜST seviyede.
+  `null` → "Bu oyuncu henüz kayıt olmadı".
