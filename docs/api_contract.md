@@ -835,7 +835,11 @@ Kurallar:
 - `GET /health/collectors`: `last_seen` azalan sıralı. `last_ingest_at` /
   `last_ingest_game_id` = o cihazın `matches.client_id` izinden en son maçı
   (yoksa `null`; void dahil — bu operasyonel izdir, rating süzgeci değil).
-- Bu uçlar da `X-API-Key` ister; yanıtlar gösterim içindir, rating'e etkisi yoktur.
+- **Yetki [Teoman, 2026-12-04]:** `GET /health/collectors` grup admini rolü ister
+  (`require_group_admin`, admin_contract §3: o grubun admini ya da süper yönetici); normal
+  üyeye `403`. `POST /health/heartbeat` DEĞİŞMEZ: her üyenin collector'ı (oturum/cihaz
+  token'ı ya da geçiş dönemi anahtarıyla) durum bildirmeye devam eder.
+- Yanıtlar gösterim içindir, rating'e etkisi yoktur.
 
 ## 7. Hata formatı
 Tüm hatalar: `{"detail": "insan-okur açıklama"}` + uygun HTTP kodu. Web UI bu `detail`'i kullanıcıya aynen gösterebilir, o yüzden mesajlar Türkçe yazılır.
