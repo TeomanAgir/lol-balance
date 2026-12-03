@@ -126,3 +126,9 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
 - Giriş yapılmışken sunucu adresi değiştirilemez (token o sunucuya ait).
 - **Test notu:** pencere testleri gerçek (gizli) Tk kökü kurar; Teoman bilgisayardayken
   `-k "not window"` ile koşulur, tam koşu ve ekran kontrolü ona sorularak yapılır.
+- **Tk nesneleri YALNIZ ana iş parçacığında ölür (çökme dersi, 2026-12-04):** görünümler döngülü
+  referans taşır; çöp toplayıcı onları tarama iş parçacığında toplarsa Tcl süreci düşürür
+  (`0x80000003`). Kurallar: `gui*.py`'de `tkinter.Variable` türevleri ve `PhotoImage` YASAK (AST
+  testi) — değerler `widget.configure` ile yazılır; yazı tipleri `delete_font = False`;
+  `shutdown()`, dil değişimindeki yeniden kurulum ve seçici kapanışı Tk tutan alanları bırakıp
+  ana iş parçacığında `gc.collect()` çağırır (`TK_ATTRS`). Yeni Tk tutan alan = `TK_ATTRS`'e ekle.
