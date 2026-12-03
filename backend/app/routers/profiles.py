@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
+import math
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Optional
+from functools import cmp_to_key
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from rating import Engine
@@ -29,7 +32,7 @@ from ..schemas import ShowcaseIn
 from ..services import accounts, membership
 from ..services.badges import _badge_list, _PlayerState, compute_badges
 from ..services.items import load_items
-from ..services.membership import profile_ids
+from ..services.membership import _control_links, profile_ids
 from ..services.player_stats import _kda, player_stats
 from ..services.rank_delta import leaderboard_order
 from ..services.rating_history import perf_prefixes_by_match
@@ -249,37 +252,188 @@ def get_profile(profile_id: int,
 
 # ── GET /profiles/{id}/matches ─────────────────────────────────────────────
 
-def _encode_cursor(key: tuple) -> str:
-    raw = json.dumps(list(key), separators=(",", ":")).encode("utf-8")
+# Süzme + sıralama (auth_contract §6 "Süzme ve sıralama", arayüz turu 2026-12-04).
+#
+# Satır birimi (maç, sahibin oyuncusu) çiftidir. Grup başına TEK sayfa sorgusu
+# (SQL'de süzülür, SQL'de sıralanır, imleçten sonrası SQL'de kesilir, LIMIT
+# limit+1) + TEK sayım sorgusu; gruplar Python'da AYNI sıra anahtarıyla
+# birleştirilir. Her grup kendi ilk limit+1 satırını verdiği için birleşik ilk
+# limit+1 satır doğrudur.
+
+# KDA oranının TEK tanımı: (kills + assists) / max(1, deaths). K/D/A'dan biri
+# NULL ise ifade NULL'dır (SQLite'ta aritmetik ve çok argümanlı MAX NULL'ı
+# yayar) → `min_kda` ile eşleşmez, KDA sıralarında sona düşer. Süzgeç de sıra
+# da YALNIZ bu ifadeyi kullanır; oran Python'da yeniden hesaplanmaz.
+KDA_RATIO_SQL = "((mp.kills + mp.assists) * 1.0 / MAX(1, mp.deaths))"
+
+HISTORY_SORTS = ("newest", "oldest", "kda_desc", "kda_asc", "duration_desc", "duration_asc")
+HistorySort = Literal["newest", "oldest", "kda_desc", "kda_asc", "duration_desc",
+                      "duration_asc"]
+HistoryPosition = Literal["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
+CURSOR_INVALID = "Geçersiz imleç."
+CURSOR_MISMATCH = "İmleç bu süzgeç ve sıralamaya ait değil."
+
+
+@dataclass(frozen=True)
+class _SortKey:
+    """Sıra anahtarının bir bileşeni. `expr` None → grup adı (sorgu başına
+    sabit, SQL sütunu değil; karşılaştırması Python'da kurulur). `kind`
+    imleç doğrulaması içindir: str | int | flag (0/1) | num."""
+    expr: Optional[str]
+    desc: bool
+    kind: str
+
+
+# Eşitlik kırılımı HER sıralamada aynı: played_at azalan + grup + maç id (+ sahibin
+# oyuncu id'si: aynı maçta iki oyuncusu olan hesapta satırları ayırır). Azalan
+# yön bugünkü (parametresiz) sıranın aynısıdır.
+_TIEBREAK = (
+    _SortKey("m.played_at", True, "str"),
+    _SortKey(None, True, "str"),
+    _SortKey("m.id", True, "int"),
+    _SortKey("mp.player_id", True, "int"),
+)
+
+
+def _nulls_last(expr: str, desc: bool) -> tuple[_SortKey, ...]:
+    # Önce "NULL mu" bayrağı (0 önce), sonra değerin kendisi; NULL satırların
+    # COALESCE değeri hepsinde aynı olduğu için kırılım _TIEBREAK'e kalır.
+    return (_SortKey(f"({expr} IS NULL)", False, "flag"),
+            _SortKey(f"COALESCE({expr}, 0)", desc, "num"))
+
+
+_SORT_KEYS: dict[str, tuple[_SortKey, ...]] = {
+    "newest": _TIEBREAK,
+    "oldest": (_SortKey("m.played_at", False, "str"),) + _TIEBREAK,
+    "kda_desc": _nulls_last(KDA_RATIO_SQL, True) + _TIEBREAK,
+    "kda_asc": _nulls_last(KDA_RATIO_SQL, False) + _TIEBREAK,
+    # duration_s NULL olabilir (ingest'te isteğe bağlı); KDA kuralıyla aynı: sona.
+    "duration_desc": _nulls_last("m.duration_s", True) + _TIEBREAK,
+    "duration_asc": _nulls_last("m.duration_s", False) + _TIEBREAK,
+}
+assert set(_SORT_KEYS) == set(HISTORY_SORTS)
+
+
+@dataclass(frozen=True)
+class _HistoryFilters:
+    champion: Optional[str] = None
+    result: Optional[str] = None
+    position: Optional[str] = None
+    min_kda: Optional[float] = None
+
+    def is_empty(self) -> bool:
+        return self == _HistoryFilters()
+
+    def digest(self) -> str:
+        """İmlecin bağlandığı süzgeç kimliği. Şampiyon SQL'deki NOCASE ile aynı
+        biçimde (yalnız ASCII) küçültülür: "Ahri" ile "ahri" aynı süzgeçtir."""
+        champ = self.champion
+        if champ is not None:
+            champ = "".join(ch.lower() if ch.isascii() else ch for ch in champ)
+        raw = json.dumps([champ, self.result, self.position, self.min_kda],
+                         separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def sql(self) -> tuple[str, list]:
+        parts: list[str] = []
+        params: list = []
+        if self.champion is not None:
+            parts.append("mp.champion = ? COLLATE NOCASE")
+            params.append(self.champion)
+        if self.result == "win":
+            parts.append("mp.team = m.winner_team")
+        elif self.result == "loss":
+            parts.append("mp.team != m.winner_team")
+        if self.position is not None:
+            parts.append("mp.position = ?")  # NULL koridor hiç eşleşmez
+            params.append(self.position)
+        if self.min_kda is not None:
+            parts.append(f"{KDA_RATIO_SQL} >= ?")  # NULL oran eşleşmez
+            params.append(self.min_kda)
+        return "".join(f" AND {p}" for p in parts), params
+
+
+def _is_legacy(sort: str, filters: _HistoryFilters) -> bool:
+    """Parametresiz istek: imleç bugünkü biçimde ([played_at, grup, maç id,
+    oyuncu id]) üretilir ve okunur — `next` değeri de geriye uyumludur."""
+    return sort == "newest" and filters.is_empty()
+
+
+def _encode_cursor(sort: str, filters: _HistoryFilters, key: list) -> str:
+    body = (list(key) if _is_legacy(sort, filters)
+            else {"s": sort, "f": filters.digest(), "k": list(key)})
+    raw = json.dumps(body, separators=(",", ":")).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[str, str, int, int]:
+def _valid_key_value(kind: str, value) -> bool:
+    if kind == "str":
+        return isinstance(value, str)
+    if isinstance(value, bool):
+        return False
+    if kind == "int":
+        return isinstance(value, int)
+    if kind == "flag":
+        return value in (0, 1) and isinstance(value, int)
+    return isinstance(value, (int, float)) and math.isfinite(value)  # num
+
+
+def _decode_cursor(cursor: str, sort: str, filters: _HistoryFilters) -> list:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        played_at, group, match_id, player_id = json.loads(raw)
-        if not (isinstance(played_at, str) and isinstance(group, str)
-                and isinstance(match_id, int) and isinstance(player_id, int)):
-            raise ValueError
+        body = json.loads(raw)
     except (ValueError, TypeError, binascii.Error, UnicodeDecodeError):
-        raise HTTPException(status_code=422, detail="Geçersiz imleç.") from None
-    return played_at, group, match_id, player_id
+        raise HTTPException(status_code=422, detail=CURSOR_INVALID) from None
+    if isinstance(body, list):
+        # Eski biçim yalnız parametresiz istekte (newest, süzgeçsiz) üretilir.
+        if not _is_legacy(sort, filters):
+            raise HTTPException(status_code=422, detail=CURSOR_MISMATCH)
+        key = body
+    elif isinstance(body, dict) and set(body) == {"s", "f", "k"}:
+        if body["s"] != sort or body["f"] != filters.digest():
+            raise HTTPException(status_code=422, detail=CURSOR_MISMATCH)
+        key = body["k"]
+    else:
+        raise HTTPException(status_code=422, detail=CURSOR_INVALID)
+    specs = _SORT_KEYS[sort]
+    if not (isinstance(key, list) and len(key) == len(specs)
+            and all(_valid_key_value(s.kind, v) for s, v in zip(specs, key))):
+        raise HTTPException(status_code=422, detail=CURSOR_INVALID)
+    return key
 
 
-def _cursor_sql(group_name: str, cursor: Optional[tuple]) -> tuple[str, list]:
-    """Sıra anahtarı (played_at, grup, maç id, oyuncu id) AZALAN; imleçten
-    kesin küçük satırlar. Grup sorgu başına sabit olduğu için koşul Python'da
-    o gruba göre kurulur."""
-    if cursor is None:
-        return "", []
-    played_at, group, match_id, player_id = cursor
-    if group_name < group:
-        return "AND m.played_at <= ? ", [played_at]
-    if group_name > group:
-        return "AND m.played_at < ? ", [played_at]
-    return ("AND (m.played_at < ? OR (m.played_at = ? AND (m.id < ?"
-            " OR (m.id = ? AND mp.player_id < ?)))) ",
-            [played_at, played_at, match_id, match_id, player_id])
+def _after_sql(specs: tuple[_SortKey, ...], key: list,
+               group_name: str) -> tuple[str, list]:
+    """Sıra anahtarında imleçten KESİN sonra gelen satırlar (sözlük sırası).
+    Grup bileşeni sorgu başına sabit olduğundan Python'da doğru/yanlışa iner."""
+    cond, params = "0", []
+    for spec, value in reversed(list(zip(specs, key))):
+        if spec.expr is None:
+            if group_name == value:
+                continue
+            after = group_name < value if spec.desc else group_name > value
+            cond, params = ("1" if after else "0"), []
+            continue
+        op = "<" if spec.desc else ">"
+        if cond == "0":
+            cond, params = f"{spec.expr} {op} ?", [value]
+        elif cond == "1":
+            cond, params = f"{spec.expr} {op}= ?", [value]
+        else:
+            cond, params = (f"({spec.expr} {op} ? OR ({spec.expr} = ? AND {cond}))",
+                            [value, value, *params])
+    return cond, params
+
+
+def _compare_keys(specs: tuple[_SortKey, ...], a: list, b: list) -> int:
+    """SQL ORDER BY'ın Python ikizi (gruplar arası birleştirme için). TEXT
+    karşılaştırması SQLite BINARY = UTF-8 bayt sırası = Python kod noktası sırası."""
+    for spec, x, y in zip(specs, a, b):
+        if x == y:
+            continue
+        before = x > y if spec.desc else x < y
+        return -1 if before else 1
+    return 0
 
 
 @router.get("/profiles/{profile_id}/matches")
@@ -287,77 +441,140 @@ def get_profile_matches(
     profile_id: int,
     limit: int = Query(default=HISTORY_DEFAULT_LIMIT, ge=1, le=HISTORY_MAX_LIMIT),
     before: Optional[str] = Query(default=None, max_length=512),
+    champion: Optional[str] = Query(default=None, min_length=1, max_length=64),
+    result: Optional[Literal["win", "loss"]] = Query(default=None),
+    position: Optional[HistoryPosition] = Query(default=None),
+    min_kda: Optional[float] = Query(default=None, ge=0),
+    sort: HistorySort = Query(default="newest"),
     _session: AuthSession = Depends(require_session),
     conn: sqlite3.Connection = Depends(get_control_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Birleşik maç geçmişi: bütün gruplar, played_at azalan; valid + roulette
-    (void girmez). Grup başına sabit sayıda sorgu (N+1 yok)."""
-    cursor = _decode_cursor(before) if before else None
+    """Birleşik maç geçmişi: bütün gruplar; valid + roulette (void girmez).
+    Grup başına sabit sayıda sorgu ve TEK bağlantı (N+1 yok)."""
+    if min_kda is not None and not math.isfinite(min_kda):
+        raise HTTPException(status_code=422, detail="min_kda sonlu bir sayı olmalı.")
+    filters = _HistoryFilters(champion, result, position, min_kda)
+    specs = _SORT_KEYS[sort]
+    cursor = _decode_cursor(before, sort, filters) if before else None
     _, groups = _owner_groups(conn, settings, profile_id)
     engine = Engine(version=settings.engine_version)
     blend = is_blend(engine)
-    rows: list[tuple[tuple, dict]] = []
-    for gp in groups:
-        name = gp.group.public_name
-        cond, params = _cursor_sql(name, cursor)
-        marks = ",".join("?" * len(gp.ids))
-        gconn = connect(gp.group.db_path)
-        try:
+    where, where_params = filters.sql()
+    key_cols = "".join(f", {s.expr} AS k{i}" for i, s in enumerate(specs)
+                       if s.expr is not None)
+    order_by = ", ".join(f"{s.expr} {'DESC' if s.desc else 'ASC'}" for s in specs
+                         if s.expr is not None)
+    rows: list[tuple[list, dict]] = []
+    total = 0
+    conns: dict[str, sqlite3.Connection] = {}
+    try:
+        for gp in groups:
+            name = gp.group.public_name
+            marks = ",".join("?" * len(gp.ids))
+            gconn = conns[name] = connect(gp.group.db_path)
+            scope = (f"WHERE mp.player_id IN ({marks})"
+                     f" AND m.status IN ('valid', 'roulette'){where}")
+            total += gconn.execute(
+                "SELECT COUNT(*) FROM match_participants mp"
+                f" JOIN matches m ON m.id = mp.match_id {scope}",
+                (*gp.ids, *where_params),
+            ).fetchone()[0]
+            cond, cursor_params = ("1", []) if cursor is None else \
+                _after_sql(specs, cursor, name)
             found = gconn.execute(
                 "SELECT m.id AS match_id, m.played_at, m.duration_s, m.status,"
                 " m.winner_team, mp.player_id, mp.team, mp.position, mp.champion,"
                 " mp.kills, mp.deaths, mp.assists, mp.gold, mp.cs,"
                 " mp.damage_to_champs, mp.vision_score, mp.items_json,"
-                " rh.mu_before, rh.sigma_before, rh.mu_after, rh.sigma_after "
+                " rh.mu_before, rh.sigma_before, rh.mu_after, rh.sigma_after"
+                f"{key_cols} "
                 "FROM match_participants mp JOIN matches m ON m.id = mp.match_id "
                 "LEFT JOIN rating_history rh ON rh.match_id = mp.match_id"
                 " AND rh.player_id = mp.player_id AND rh.engine_version = ? "
-                f"WHERE mp.player_id IN ({marks}) AND m.status IN ('valid', 'roulette') "
-                f"{cond}"
-                "ORDER BY m.played_at DESC, m.id DESC, mp.player_id DESC LIMIT ?",
-                (settings.engine_version, *gp.ids, *params, limit + 1),
+                f"{scope} AND ({cond}) ORDER BY {order_by} LIMIT ?",
+                (settings.engine_version, *gp.ids, *where_params, *cursor_params,
+                 limit + 1),
             ).fetchall()
             prefixes = (perf_prefixes_by_match(gconn, settings.engine_version, gp.ids)
                         if found else {})
-        finally:
+            for r in found:
+                change = None
+                if r["status"] == "valid":
+                    full = _rating_change(
+                        r, engine, blend,
+                        {r["player_id"]: prefixes.get((r["player_id"], r["match_id"]),
+                                                      ((0.0, 0), (0.0, 0)))},
+                    )
+                    if full is not None:
+                        change = {
+                            "score_before": full["score_before"],
+                            "score_after": full["score_after"],
+                            "delta": round(full["score_after"] - full["score_before"], 2),
+                        }
+                key = [name if s.expr is None else r[f"k{i}"] for i, s in enumerate(specs)]
+                rows.append((key, {
+                    "group": name,
+                    "group_label": gp.group.display_label,
+                    "match_id": r["match_id"],
+                    "played_at": r["played_at"],
+                    "duration_s": r["duration_s"],
+                    "status": r["status"],
+                    "won": r["team"] == r["winner_team"],
+                    "winner_team": r["winner_team"],
+                    "team": r["team"],
+                    "position": r["position"],
+                    "champion": r["champion"],
+                    "items": load_items(r["items_json"]),
+                    "stats": _participant_stats(r),
+                    "rating_change": change,
+                }))
+        rows.sort(key=cmp_to_key(lambda a, b: _compare_keys(specs, a[0], b[0])))
+        page = rows[:limit]
+        _attach_participants([item for _, item in page], conns, settings)
+    finally:
+        for gconn in conns.values():
             gconn.close()
-        for r in found:
-            change = None
-            if r["status"] == "valid":
-                full = _rating_change(
-                    r, engine, blend,
-                    {r["player_id"]: prefixes.get((r["player_id"], r["match_id"]),
-                                                  ((0.0, 0), (0.0, 0)))},
-                )
-                if full is not None:
-                    change = {
-                        "score_before": full["score_before"],
-                        "score_after": full["score_after"],
-                        "delta": round(full["score_after"] - full["score_before"], 2),
-                    }
-            key = (r["played_at"], name, r["match_id"], r["player_id"])
-            rows.append((key, {
-                "group": name,
-                "group_label": gp.group.display_label,
-                "match_id": r["match_id"],
-                "played_at": r["played_at"],
-                "duration_s": r["duration_s"],
-                "status": r["status"],
-                "won": r["team"] == r["winner_team"],
-                "team": r["team"],
-                "position": r["position"],
-                "champion": r["champion"],
-                "items": load_items(r["items_json"]),
-                "stats": _participant_stats(r),
-                "rating_change": change,
-            }))
-    rows.sort(key=lambda kv: kv[0], reverse=True)
-    page = rows[:limit]
     return {
         "items": [item for _, item in page],
-        "next": _encode_cursor(page[-1][0]) if len(rows) > limit else None,
+        "next": _encode_cursor(sort, filters, page[-1][0]) if len(rows) > limit else None,
+        "total": total,
     }
+
+
+def _attach_participants(items: list[dict], conns: dict[str, sqlite3.Connection],
+                         settings: Settings) -> None:
+    """Satırda on oyuncu (auth_contract §6): sayfadaki maçların katılımcıları
+    grup başına TEK sorguyla; sıra grup maç yanıtınınki (takım, sonra satır id).
+    `profile_id` grup maç yanıtıyla aynı yardımcıdan; bağlar istek başına bir kez."""
+    wanted: dict[str, set[int]] = {}
+    for item in items:
+        wanted.setdefault(item["group"], set()).add(item["match_id"])
+    if not wanted:
+        return
+    links = _control_links(settings)
+    by_match: dict[tuple[str, int], list[dict]] = {}
+    for name, match_ids in wanted.items():
+        gconn = conns[name]
+        profiles = profile_ids(gconn, settings, links)
+        ids = sorted(match_ids)
+        for r in gconn.execute(
+            "SELECT mp.match_id, mp.player_id, p.display_name, mp.team, mp.champion,"
+            " mp.position FROM match_participants mp JOIN players p ON p.id = mp.player_id"
+            f" WHERE mp.match_id IN ({','.join('?' * len(ids))})"
+            " ORDER BY mp.match_id, mp.team, mp.id",
+            ids,
+        ):
+            by_match.setdefault((name, r["match_id"]), []).append({
+                "player_id": r["player_id"],
+                "profile_id": profiles.get(r["player_id"]),
+                "display_name": r["display_name"],
+                "team": r["team"],
+                "champion": r["champion"],
+                "position": r["position"],
+            })
+    for item in items:
+        item["participants"] = by_match.get((item["group"], item["match_id"]), [])
 
 
 # ── GET /profiles/{id}/matches/{group}/{match_id} ──────────────────────────

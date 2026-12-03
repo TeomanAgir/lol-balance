@@ -611,6 +611,20 @@ PUT  /matches/{id}/positions       → katılımcı rollerini günceller (GÖREV
 - Yanıt: `{"updated": 2}`. Rating'e etkisi yoktur, hiçbir replay tetiklenmez;
   ham `ingest_events` değişmez (güncellenen yalnız `match_participants.items_json`).
 
+**Oyuncunun maç geçmişi (arayüz turu, Teoman 2026-12-04 — grup içi profilde maç geçmişi):**
+```
+GET /players/{id}/matches?limit=20&before=<imleç>
+→ 200 {"items": [ <GET /matches liste öğesi>, ... ], "next": "<imleç>"|null}
+```
+- Öğe şekli aşağıdaki `GET /matches` liste öğesiyle BİREBİR aynıdır (on katılımcının tamamı,
+  `rating_change`, `items`, `roulette`, `profile_id` dahil) — UI aynı satır bileşenini kullanır.
+- Yalnız bu oyuncunun YER ALDIĞI `valid` ve `roulette` maçlar; `void` ve onay bekleyen
+  gönderimler girmez. Sıra `played_at` azalan, eşitlikte `id` azalan (deterministik).
+- `limit` 1–50 (varsayılan 20; dışı `422`). `before` opak imleçtir: bir önceki yanıtın `next`
+  değeri aynen geri gönderilir; bozuk imleç `422`. Son sayfada `next: null`.
+- Bilinmeyen oyuncu `404`. Yetki diğer okuma uçlarıyla aynıdır (oturum + `X-Group` + üyelik).
+  Salt okunur; rating'e etkisi yoktur.
+
 `GET /matches` yanıt örneği (CHANGE_REQUESTS: web-ui 2026-08-11 — kanonik şekil budur):
 ```json
 [{

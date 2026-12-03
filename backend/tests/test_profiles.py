@@ -228,7 +228,9 @@ def test_history_order_status_filter_and_shape(env):
     ]  # B-2'de sahip yok, A-void girmez; aynı played_at'te grup adı azalan
     assert set(items[0]) == {"group", "group_label", "match_id", "played_at", "duration_s",
                              "status", "won", "team", "position", "champion", "items",
-                             "stats", "rating_change"}
+                             "stats", "rating_change",
+                             # arayüz turu 2026-12-04 (auth_contract §6): ek alanlar
+                             "winner_team", "participants"}
     roulette = items[1]
     assert roulette["status"] == "roulette" and roulette["rating_change"] is None
     assert items[0]["group_label"] == "Cuma Ekibi" and items[0]["won"] is False

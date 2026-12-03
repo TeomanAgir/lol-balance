@@ -171,10 +171,11 @@ def test_app_shell_stays_hidden_until_the_session_is_known():
 def test_own_rows_are_marked_in_board_roster_matches_and_detail():
     assert 'card.classList.toggle("ac-me", isMe(p.id));' in APP
     assert 'btn.closest("tr").classList.add("ac-me");' in APP
-    assert "const me = isMe(p.player_id);" in APP
+    assert "const me = p.id != null && meFn(p.id);" in fn_body("function mrPlayersHtml(r, c)")
+    assert "isMe, names: \"player\"," in fn_body("function mhRowHtml(m)")
     assert 'const mine = mdCtx ? pid != null && pid === mdCtx.me : isMe(id);' in fn_body("function mdNameHtml(side, id, inner)")
     assert "state.myPlayerIds = new Set(groups" in APP
-    for sel in (".board tr.ac-me", ".player-card.ac-me", ".team li.ac-me", ".md-name-btn.ac-me", ".ac-me-tag"):
+    for sel in (".board tr.ac-me", ".player-card.ac-me", ".mr-pl.ac-me", ".md-name-btn.ac-me", ".ac-me-tag"):
         assert sel in CSS, sel
 
 
