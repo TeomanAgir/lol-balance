@@ -339,7 +339,7 @@ MESSAGES: dict[str, dict[str, str]] = {
                                           "LoL client is probably not linked to your site "
                                           "account (for example a second account you have not "
                                           "linked). The record was moved to outbox/rejected.",
-        "send.forbidden.submit_blocked": "Match {game} was NOT accepted: this account is "
+        "send.forbidden.submit_banned": "Match {game} was NOT accepted: this account is "
                                          "blocked from sending matches. The record was moved "
                                          "to outbox/rejected. Contact the site admin.",
         "key.closed": "The API key is turned off for this group - sign in with your account "
@@ -353,6 +353,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                                     "- they stay in the outbox, nothing is deleted.",
         "backfill.admin_only": "Only a group admin can correct the roles/items of matches (the "
                                "Manage tab on the site). Stopped - nothing else was sent.",
+        "backfill.not_member": "Your account is not a member of this group - nothing was "
+                               "changed. Stopped.",
         "backfill.auth_required": "This command needs a signed-in group admin (`collector "
                                   "login`). Stopped.",
         "gui.btn.key_setup": "New group setup (with key)...",
@@ -691,7 +693,7 @@ MESSAGES: dict[str, dict[str, str]] = {
                                           "hesabı büyük ihtimalle site hesabına bağlı değil "
                                           "(ör. bağlamadığın ikinci bir hesap). Kayıt "
                                           "outbox/rejected altına taşındı.",
-        "send.forbidden.submit_blocked": "{game} maçı KABUL EDİLMEDİ: bu hesabın maç "
+        "send.forbidden.submit_banned": "{game} maçı KABUL EDİLMEDİ: bu hesabın maç "
                                          "göndermesi engellendi. Kayıt outbox/rejected altına "
                                          "taşındı. Site yöneticisiyle görüş.",
         "key.closed": "Bu grupta API anahtarı kapalı - bunun yerine hesabınla giriş yap.",
@@ -705,6 +707,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "backfill.admin_only": "Maçların rol/eşya düzeltmesini yalnız grup yöneticisi "
                                "yapabilir (sitede Yönetim sekmesi). Durduruldu - başka bir şey "
                                "gönderilmedi.",
+        "backfill.not_member": "Hesabın bu grubun üyesi değil - hiçbir şey değiştirilmedi. "
+                               "Durduruldu.",
         "backfill.auth_required": "Bu komut giriş yapmış bir grup yöneticisi ister (`collector "
                                   "login`). Durduruldu.",
         "gui.btn.key_setup": "Yeni grup kurulumu (anahtarla)...",

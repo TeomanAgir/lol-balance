@@ -28,7 +28,8 @@ from .archive import archive_raw
 from .backfill import BackfillStats, SetupCandidate, record_result
 from .config import Config
 from .i18n import msg
-from .sender import Sender, SendOutcome, key_rejection_key, response_detail
+from .errors import rejection_code
+from .sender import Sender, SendOutcome, key_rejection_key
 
 log = logging.getLogger("collector.keysetup")
 
@@ -76,7 +77,7 @@ def check_setup_key(
         ) from None
     status = response.status_code
     if status in (401, 403):
-        raise KeySetupError(key_rejection_key(response_detail(response)))
+        raise KeySetupError(key_rejection_key(rejection_code(response)))
     if not 200 <= status < 300:
         raise KeySetupError("account.error.unexpected", status=status)
     try:
@@ -104,7 +105,7 @@ def send_first_setup_with_key(
             archive_raw(cfg, candidate.game_id, candidate.raw)
             outcome = sender.send(sender.with_client_id(dict(candidate.payload)))
             if outcome is SendOutcome.REJECTED and sender.last_http_status == 401:
-                raise KeySetupError(key_rejection_key(sender.last_reason))
+                raise KeySetupError(key_rejection_key(sender.last_code))
             record_result(stats, sender, outcome)
             if outcome is SendOutcome.OK:
                 stats.sent += 1

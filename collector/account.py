@@ -36,6 +36,7 @@ from typing import Any, Callable, Optional, Protocol
 import httpx
 
 from .config import app_dir
+from .errors import ACCOUNT_SUSPENDED, rejection_code
 from .i18n import msg
 
 log = logging.getLogger("collector.account")
@@ -276,6 +277,15 @@ class SessionExpired(AccountError):
         super().__init__("account.error.session_expired")
 
 
+def _has_code(response: httpx.Response) -> bool:
+    """Yanıt makine-okur bir `code` alanı taşıyor mu (tanınsın tanınmasın)?"""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(body, dict) and body.get("code") is not None
+
+
 def _retry_after(response: httpx.Response) -> int:
     try:
         return max(1, int(float(response.headers.get("Retry-After", "60"))))
@@ -338,8 +348,12 @@ def device_login(
     if status == 429:
         raise AccountError("account.error.rate_limited", seconds=_retry_after(response))
     if status == 403:
-        # GÖREV 41 (admin_contract §6): şifre doğru ama hesap askıya alınmış (`access` engeli).
-        raise AccountError("account.error.suspended")
+        # GÖREV 41 (admin_contract §6, §4.8): şifre doğru ama hesap askıya alınmış. Kodsuz
+        # eski yanıtta girişin tek 403'ü budur; başka bir KOD gelirse beklenmeyen yanıttır.
+        code = rejection_code(response)
+        if code == ACCOUNT_SUSPENDED or (code is None and not _has_code(response)):
+            raise AccountError("account.error.suspended")
+        raise AccountError("account.error.unexpected", status=status)
     if status in (400, 401, 422):
         raise AccountError("account.error.bad_credentials")
     if status in (404, 405):

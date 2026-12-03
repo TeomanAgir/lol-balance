@@ -46,17 +46,16 @@ from collector.keysetup import KeySetupError, check_setup_key, send_first_setup_
 from collector.live import LiveRunner
 from collector.normalizer import normalize_eog
 from collector.sender import (
-    FORBIDDEN_NOT_MEMBER,
-    FORBIDDEN_NOT_PARTICIPANT,
-    FORBIDDEN_SUBMIT_BLOCKED,
     HEARTBEAT_PATH,
     INGEST_PATH,
     REASON_SUFFIX,
     SendOutcome,
     Sender,
-    classify_403,
     describe_match,
 )
+
+from collector import errors
+from collector.backfill_common import permission_stop
 
 from .conftest import CliFakeProtector
 from .fakes import FakeLcu
@@ -80,7 +79,8 @@ class G41Backend:
     "blocked" | "not_member" | "expired". Anahtarla gönderim HER ZAMAN pending'dir.
     """
 
-    def __init__(self, rosters, *, keys=None, key_open=True):
+    def __init__(self, rosters, *, keys=None, key_open=True, codes=True):
+        self.codes = codes  # False: GÖREV 41 §4.8 öncesi backend (yalnız `detail`)
         self.rosters = rosters
         self.keys = keys or {}
         self.key_open = key_open
@@ -91,6 +91,12 @@ class G41Backend:
         self.player_fetches = 0
         self.transport = httpx.MockTransport(self.handle)
 
+    def _err(self, status, detail, code=None):
+        body = {"detail": detail}
+        if self.codes and code:
+            body["code"] = code
+        return httpx.Response(status, json=body)
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
@@ -100,14 +106,14 @@ class G41Backend:
             if group is None:
                 return httpx.Response(401, json={"detail": KEY_BAD})
             if not self.key_open:
-                return httpx.Response(401, json={"detail": KEY_CLOSED})
+                return self._err(401, KEY_CLOSED, "key_closed")
             via = "key"
         else:
             if request.headers.get("Authorization") != f"Bearer {TOKEN}":
                 return httpx.Response(401, json={"detail": "Oturum gerekli; lütfen giriş yapın."})
             group = request.headers.get("X-Group")
             if group not in self.rosters:
-                return httpx.Response(403, json={"detail": NOT_MEMBER})
+                return self._err(403, NOT_MEMBER, "not_group_member")
             via = "session"
         if path == "/api/v1/players":
             self.player_fetches += 1
@@ -119,11 +125,13 @@ class G41Backend:
             game = json.loads(request.content)["source_game_id"]
             mode = "pending" if via == "key" else self.ingest_mode.get(group, "pending")
             if mode == "not_participant":
-                return httpx.Response(403, json={"detail": NOT_PARTICIPANT})
+                return self._err(403, NOT_PARTICIPANT, "not_participant")
             if mode == "blocked":
-                return httpx.Response(403, json={"detail": SUBMIT_BLOCKED})
+                return self._err(403, SUBMIT_BLOCKED, "submit_banned")
             if mode == "not_member":
-                return httpx.Response(403, json={"detail": NOT_MEMBER})
+                return self._err(403, NOT_MEMBER, "not_group_member")
+            if mode == "unknown_code":
+                return self._err(403, NOT_PARTICIPANT, "gelecekte_bir_kod")
             if mode == "expired":
                 return httpx.Response(401, json={"detail": "Oturum gerekli; lütfen giriş yapın."})
             duplicate = game in self.seen
@@ -249,21 +257,42 @@ def test_first_setup_send_counts_statuses(config, mh_game_custom, champion_summa
 
 
 @pytest.mark.parametrize("detail,kind", [
-    (NOT_PARTICIPANT, FORBIDDEN_NOT_PARTICIPANT),
-    (SUBMIT_BLOCKED, FORBIDDEN_SUBMIT_BLOCKED),
-    (NOT_MEMBER, FORBIDDEN_NOT_MEMBER),
-    ("bilinmeyen bir şey", FORBIDDEN_NOT_MEMBER),  # tanınmayan 403: kayıt kaybolmaz
+    (NOT_PARTICIPANT, errors.NOT_PARTICIPANT),
+    (SUBMIT_BLOCKED, errors.SUBMIT_BANNED),
+    (NOT_MEMBER, errors.NOT_GROUP_MEMBER),
+    ("Bu hesap askıya alındı.", errors.ACCOUNT_SUSPENDED),
+    ("Bu işlem grup yöneticisine özeldir.", errors.NOT_GROUP_ADMIN),
+    (KEY_CLOSED, errors.KEY_CLOSED),
+    (KEY_BAD, None),
+    ("bilinmeyen bir şey", None),  # tanınmayan metin → güvenli taraf
 ])
-def test_classify_403(detail, kind):
-    assert classify_403(detail) == kind
+def test_text_fallback_for_responses_without_code(detail, kind):
+    """Kodsuz eski backend: metin yedeği (admin_contract §4.8 öncesi)."""
+    assert errors.code_from_text(detail) == kind
+    assert errors.rejection_code(httpx.Response(403, json={"detail": detail})) == kind
 
 
+@pytest.mark.parametrize("code", sorted(errors.KNOWN_CODES))
+def test_code_field_wins_over_the_text(code):
+    """§4.8: istemci koda bakar; metin ne derse desin (yanıltıcı metin bile)."""
+    response = httpx.Response(403, json={"detail": NOT_PARTICIPANT, "code": code})
+    assert errors.rejection_code(response) == code
+
+
+def test_unknown_code_is_the_safe_side_even_if_the_text_matches():
+    response = httpx.Response(403, json={"detail": NOT_PARTICIPANT, "code": "yeni_bir_kod"})
+    assert errors.rejection_code(response) is None
+    assert errors.rejection_code(httpx.Response(403, text="<html>")) is None
+
+
+@pytest.mark.parametrize("codes", [True, False], ids=["code", "text-fallback"])
 @pytest.mark.parametrize("mode,needle", [
     ("not_participant", "site hesabına bağlı değil"),
     ("blocked", "maç göndermesi engellendi"),
 ])
-def test_permanent_403_moves_the_record_to_rejected_with_reason(config, caplog, mode, needle):
-    backend = G41Backend({"main": []})
+def test_permanent_403_moves_the_record_to_rejected_with_reason(config, caplog, mode, needle,
+                                                                 codes):
+    backend = G41Backend({"main": []}, codes=codes)
     backend.ingest_mode["main"] = mode
     sender, outbox = account_sender(config, backend)
     i18n.set_language("tr")
@@ -292,9 +321,13 @@ def test_permanent_403_during_outbox_flush_moves_the_file(config):
     assert (outbox / "rejected" / ("702" + REASON_SUFFIX)).is_file()
 
 
-def test_not_member_403_and_401_keep_the_record_in_the_outbox(config):
-    backend = G41Backend({"main": []})
-    backend.ingest_mode["main"] = "not_member"
+@pytest.mark.parametrize("mode,codes", [
+    ("not_member", True), ("not_member", False),  # kodlu / kodsuz (metin yedeği)
+    ("unknown_code", True),  # bilinmeyen kod: metin "kendi maçın değil" dese de güvenli taraf
+])
+def test_not_member_or_unknown_403_and_401_keep_the_record_in_the_outbox(config, mode, codes):
+    backend = G41Backend({"main": []}, codes=codes)
+    backend.ingest_mode["main"] = mode
     sender, outbox = account_sender(config, backend)
     assert sender.send_or_outbox(payload("703")) is SendOutcome.AUTH
     assert (outbox / "703.json").is_file() and not (outbox / "rejected").exists()
@@ -442,14 +475,15 @@ def test_key_setup_sends_with_the_key_only_and_needs_no_account(
             assert NEW_KEY not in path.read_text(encoding="utf-8", errors="ignore")
 
 
+@pytest.mark.parametrize("codes", [True, False], ids=["code", "text-fallback"])
 @pytest.mark.parametrize("key_open,key,expected", [
     (False, NEW_KEY, "key.closed"),
     (True, "yanlis-anahtar", "key.invalid"),
 ])
 def test_key_setup_rejection_is_clear_and_stops_at_once(
-    config, mh_game_custom, champion_summary, key_open, key, expected
+    config, mh_game_custom, champion_summary, key_open, key, expected, codes
 ):
-    backend = G41Backend({"yeni": []}, keys={NEW_KEY: "yeni"}, key_open=key_open)
+    backend = G41Backend({"yeni": []}, keys={NEW_KEY: "yeni"}, key_open=key_open, codes=codes)
     with pytest.raises(KeySetupError) as exc:
         check_setup_key(config, key, transport=backend.transport)
     assert exc.value.key == expected
@@ -529,15 +563,20 @@ def test_unlinked_summoner_is_warned_before_sending(config, caplog):
     assert check_linked_summoner(acc, FakeLcu(summoner={})) is None
 
 
-def test_device_login_403_is_the_suspended_message():
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(403, json={"detail": "Bu hesap askıya alındı."}))
+@pytest.mark.parametrize("body,key", [
+    ({"detail": "Bu hesap askıya alındı.", "code": "account_suspended"}, "account.error.suspended"),
+    ({"detail": "Bu hesap askıya alındı."}, "account.error.suspended"),  # kodsuz eski backend
+    ({"detail": "x", "code": "gelecekte_bir_kod"}, "account.error.unexpected"),
+])
+def test_device_login_403_is_the_suspended_message(body, key):
+    transport = httpx.MockTransport(lambda request: httpx.Response(403, json=body))
     with pytest.raises(account_mod.AccountError) as exc:
         account_mod.device_login("http://backend.test", "a@b.test", "pw", "pc",
                                  transport=transport)
     i18n.set_language("tr")
-    assert exc.value.key == "account.error.suspended"
-    assert "askıya alındı" in exc.value.message()
+    assert exc.value.key == key
+    if key == "account.error.suspended":
+        assert "askıya alındı" in exc.value.message()
 
 
 # --------------------------------------------------------------------------- #
@@ -639,7 +678,8 @@ def test_backfill_positions_stops_cleanly_on_403(config, caplog):
         if path == "/api/v1/players":
             return httpx.Response(200, json=[{"id": i, "puuid": f"p-{i}"} for i in range(1, 11)])
         puts.append(path)
-        return httpx.Response(403, json={"detail": "Bu işlem grup yöneticisine özeldir."})
+        return httpx.Response(403, json={"detail": "Bu işlem grup yöneticisine özeldir.",
+                                         "code": "not_group_admin"})
 
     acc = account_config(config)
     i18n.set_language("tr")
@@ -651,6 +691,20 @@ def test_backfill_positions_stops_cleanly_on_403(config, caplog):
     assert "Traceback" not in caplog.text
 
 
+@pytest.mark.parametrize("body,needle", [
+    ({"detail": "x", "code": "not_group_admin"}, "yalnız grup yöneticisi"),
+    ({"detail": "x", "code": "not_group_member"}, "üyesi değil"),
+    ({"detail": "Bu grubun üyesi değilsiniz."}, "üyesi değil"),  # kodsuz eski backend
+    ({"detail": "x", "code": "gelecekte_bir_kod"}, "yalnız grup yöneticisi"),
+])
+def test_permission_stop_uses_the_code(caplog, body, needle):
+    i18n.set_language("tr")
+    with caplog.at_level(logging.ERROR):
+        assert permission_stop(httpx.Response(403, json=body)) is True
+    assert needle in caplog.text
+    assert permission_stop(httpx.Response(500, json={})) is False
+
+
 # --------------------------------------------------------------------------- #
 # h) i18n
 # --------------------------------------------------------------------------- #
@@ -660,9 +714,9 @@ G41_KEYS = [
     "account.error.suspended", "account.group_admin_suffix", "account.unlinked_summoner",
     "send.status.pending", "send.status.approved", "send.status.rejected", "send.status.sent",
     "send.result", "send.result_duplicate", "send.match_with_status",
-    "send.forbidden.not_participant", "send.forbidden.submit_blocked", "key.closed",
+    "send.forbidden.not_participant", "send.forbidden.submit_banned", "key.closed",
     "key.invalid", "groups.legacy_sending", "groups.legacy_unroutable", "backfill.admin_only",
-    "backfill.auth_required", "gui.btn.key_setup", "gui.job.name.key_setup",
+    "backfill.auth_required", "backfill.not_member", "gui.btn.key_setup", "gui.job.name.key_setup",
     "gui.status.key_setup", "gui.key_setup.title", "gui.key_setup.explain",
     "gui.key_setup.ask_key", "gui.key_setup.target", "gui.key_setup.confirm",
     "gui.key_setup.done", "gui.account.key_migration", "gui.account.legacy_outbox",

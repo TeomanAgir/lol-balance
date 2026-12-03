@@ -26,11 +26,11 @@ GÖREV 41 (admin_contract §4.1, §10) — gönderim ONAYA düşer:
 - 2xx yanıtı `{match_id|null, duplicate, status: pending|approved|rejected, submission_id}`.
   `status` kullanıcıya gösterilir (log satırı + `last_status`); hiçbir yer `match_id`'nin
   dolu olmasına DAYANMAZ (onay bekleyen maçta `null`'dır).
-- Hesap modunda 403'ün iki anlamı vardır (backend ayırt edici kod döndürmez, yalnız
-  `detail` metni; ayrım `classify_403` iledir):
-  * "kendi maçın değil" ya da `submit` engeli → KALICI ret: kayıt `rejected/`'a sebebiyle
+- Hesap modunda 403'ün anlamı makine-okur `code` alanından okunur (admin_contract §4.8;
+  kodsuz eski backend'de metin yedeği — ikisi de `errors.rejection_code`'da):
+  * `not_participant` / `submit_banned` → KALICI ret: kayıt `rejected/`'a sebebiyle
     (`<ad>.reason.txt`) taşınır, yeniden denenmez.
-  * grubun üyesi değil (GÖREV 39) → eskisi gibi outbox'ta kalır.
+  * `not_group_member` ve tanınmayan 403 → güvenli taraf: outbox'ta kalır.
 - Taşınan her `rejected/` kaydının yanına sebep dosyası yazılır (anahtar modu dahil).
 """
 
@@ -48,6 +48,7 @@ import httpx
 
 from . import __version__
 from .config import Config, backend_headers, is_account_mode
+from .errors import KEY_CLOSED, PERMANENT_SUBMIT_CODES, rejection_code, response_detail
 from .i18n import msg
 
 log = logging.getLogger("collector.sender")
@@ -76,38 +77,10 @@ STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"
 KNOWN_STATUSES = (STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED)
 
-#: 403 türleri (`classify_403`).
-FORBIDDEN_NOT_PARTICIPANT = "not_participant"  # "Yalnız kendi oynadığın maçı gönderebilirsin."
-FORBIDDEN_SUBMIT_BLOCKED = "submit_blocked"  # "Bu hesabın maç göndermesi engellendi."
-FORBIDDEN_NOT_MEMBER = "not_member"  # "Bu grubun üyesi değilsiniz." (GÖREV 39)
-#: KALICI ret sayılan 403 türleri (kayıt rejected/'a taşınır).
-PERMANENT_FORBIDDEN = (FORBIDDEN_NOT_PARTICIPANT, FORBIDDEN_SUBMIT_BLOCKED)
-
 #: Sebep dosyasının uzantısı (`rejected/<ad>.json` yanında `<ad>.reason.txt`).
 REASON_SUFFIX = ".reason.txt"
 
-
-def response_detail(response: httpx.Response) -> str:
-    """Hata yanıtının `detail` metni (JSON değilse gövdenin başı)."""
-    try:
-        data = response.json()
-    except Exception:  # noqa: BLE001
-        return response.text[:300]
-    if isinstance(data, dict) and data.get("detail") is not None:
-        return str(data["detail"])[:300]
-    return response.text[:300]
-
-
-def classify_403(detail: str) -> str:
-    """Backend 403'ünün türü. Backend makine-okur kod döndürmez; Türkçe `detail` metninin
-    ayırt edici parçasına bakılır (bkz. backend services/submissions.py). Tanınmayan 403
-    "üye değil" sayılır: kayıt kaybolmaz, outbox'ta bekler (güvenli taraf)."""
-    text = (detail or "").casefold()
-    if "kendi oynad" in text:
-        return FORBIDDEN_NOT_PARTICIPANT
-    if "engellendi" in text:
-        return FORBIDDEN_SUBMIT_BLOCKED
-    return FORBIDDEN_NOT_MEMBER
+# Ret sınıflandırması TEK yerde: `errors.rejection_code` (önce `code`, yoksa metin yedeği).
 
 
 def status_label(status: str | None) -> str:
@@ -145,6 +118,8 @@ class Sender:
         #: backend durum döndürmezse None) ve son ret/hata ayrıntısı.
         self.last_status: str | None = None
         self.last_http_status: int | None = None
+        #: Son retin makine-okur kodu (`errors.rejection_code`; tanınmazsa None).
+        self.last_code: str | None = None
         self.last_reason: str = ""
         self._client = httpx.Client(
             base_url=config.backend_url,
@@ -185,11 +160,12 @@ class Sender:
             log.warning("Not sent (%s): sign-in required, kept in outbox", game_id)
             return SendOutcome.AUTH
         if status == 403:
-            detail = response_detail(response)
-            kind = classify_403(detail)
-            if kind in PERMANENT_FORBIDDEN:
-                self.last_reason = f"HTTP 403 ({kind}): {detail}"
-                log.error(msg(f"send.forbidden.{kind}", game=game_id))
+            # "Kendi maçın değil" / gönderme engeli = KALICI; üye değil ya da tanınmayan
+            # (kod/metin) 403 = güvenli taraf: kayıt outbox'ta kalır.
+            code = self.last_code
+            if code in PERMANENT_SUBMIT_CODES:
+                self.last_reason = f"HTTP 403 ({code}): {response_detail(response)}"
+                log.error(msg(f"send.forbidden.{code}", game=game_id))
                 return SendOutcome.REJECTED
             if self._forbidden_generation != self._config.auth.generation:
                 log.error(msg("account.forbidden_log", group=self._config.group_name or "?"))
@@ -202,6 +178,7 @@ class Sender:
         self.last_status = None
         self.last_http_status = None
         self.last_reason = ""
+        self.last_code = None
         if self._auth_blocked():
             return SendOutcome.AUTH
         try:
@@ -212,6 +189,8 @@ class Sender:
             return SendOutcome.RETRY
 
         self.last_http_status = response.status_code
+        if response.status_code >= 400:
+            self.last_code = rejection_code(response)
         auth_outcome = self._auth_failure(response, game_id)
         if auth_outcome is not None:
             return auth_outcome
@@ -231,7 +210,7 @@ class Sender:
             )
             if not self._account and response.status_code == 401:
                 # GÖREV 41 (admin_contract §5): anahtar kapalı/hatalı — anlaşılır mesaj.
-                log.error(msg(key_rejection_key(detail)))
+                log.error(msg(key_rejection_key(self.last_code)))
             return SendOutcome.REJECTED
 
         log.warning("Backend error (%s, HTTP %s), will retry from outbox", game_id, response.status_code)
@@ -367,6 +346,7 @@ def move_to_rejected(path: Path, reason: str) -> Path:
     return target
 
 
-def key_rejection_key(detail: str) -> str:
-    """Anahtarla gönderimde 401'in i18n anahtarı: grupta anahtar KAPALI mı, anahtar mı hatalı?"""
-    return "key.closed" if "kapal" in (detail or "").casefold() else "key.invalid"
+def key_rejection_key(code: str | None) -> str:
+    """Anahtarla 401'in i18n anahtarı (`code` = `errors.rejection_code`): grupta anahtar
+    KAPALI mı (`key_closed`), yoksa anahtar mı hatalı (diğer her şey)?"""
+    return "key.closed" if code == KEY_CLOSED else "key.invalid"
