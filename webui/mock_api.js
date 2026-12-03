@@ -225,6 +225,11 @@
         if (m === 0 && i === 8) part.items = [];
         if (m === 2 && i === 5) part.items = [3031, 1055];
         if (m === 4 && i === 1) part.items[2] = 9999;
+        // Maç satırı (arayüz turu 2026-12-04): bakış açısı oyuncusunun (Teoman,
+        // id 1) eşyasız iki maçı — null ("eşya bilgisi yok") ve [] (yedi boş yuva).
+        // m === 1..3 maçlarında Teoman YOK → Geçmiş'te skor satırı yedeği görünür.
+        if (m === 6 && pid === 1) part.items = null;
+        if (m === 7 && pid === 1) part.items = [];
         return part;
       }),
     });

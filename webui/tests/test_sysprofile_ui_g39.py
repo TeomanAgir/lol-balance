@@ -129,14 +129,17 @@ def test_api_group_override_for_badge_sources():
 # ── 5) Birlesik gecmis ──────────────────────────────────────────
 
 
-def test_thin_card_reuses_history_and_build_parts():
+def test_history_row_is_the_shared_match_row():
+    # arayuz turu 2026-12-04: ince kart yerine ortak mac satiri (mr-); pov profil sahibi.
     card = fn_body("function spCardHtml(it, where)")
-    for part in ("mcRoleHtml(it.position)", "mbSideHtml({ champion: it.champion, items: it.items }",
-                 "kdaText(it.stats)", "fmtDelta(rc.delta)", "fmtDate(it.played_at)",
-                 'esc(it.group_label || it.group)', "aria-expanded=", "aria-controls="):
-        assert part in card, part
-    # rulet maci delta tasimaz (rating_change null -> "—")
-    assert 'delta none' in card
+    assert "return matchRowHtml(mrFromProfileItem(it), {" in card
+    assert "extraHtml: pinBtn" in card and 'data-sp="pin"' in card
+    conv = fn_body("function mrFromProfileItem(it)")
+    for part in ("groupLabel: it.group_label || it.group", 'delta: rc && typeof rc.delta === "number" ? rc.delta : null',
+                 "won: !!it.won", "kills: null, teams: null"):
+        assert part in conv, part
+    # rulet maci delta tasimaz (rating_change null -> puan degisimi hic cizilmez)
+    assert 'typeof p.delta === "number"' in fn_body("function mrKdaHtml(p)")
 
 
 def test_expanded_card_reuses_match_detail_renderer():
@@ -174,7 +177,7 @@ def test_escaping_of_server_text():
 
 
 def test_sp_styles_exist_and_profile_fonts_stay_scoped():
-    for sel in (".sp-card", ".sp-card-main", ".sp-detail", ".sp-gcard", ".sp-badge", ".sp-groups"):
+    for sel in (".mr-row", ".mr-main", ".mr-detail", ".sp-pin", ".sp-gcard", ".sp-badge", ".sp-groups"):
         assert re.search(re.escape(sel) + r"\s*\{", CSS), sel
     blk = re.search(r"#view-sysprofile \{(.*?)\}", CSS, re.S).group(1)
     assert "font" not in blk and "--display" not in blk   # konsept fontlari yalniz grup profilinde

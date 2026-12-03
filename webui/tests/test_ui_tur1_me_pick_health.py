@@ -59,9 +59,9 @@ def test_every_former_tag_spot_keeps_its_highlight_and_sr_text():
     # Siralama: satir vurgusu + ek dugmenin ICINDE (erisilebilir ada girer)
     assert 'btn.closest("tr").classList.add("ac-me");' in APP
     assert 'btn.insertAdjacentHTML("beforeend", acMeSr());' in APP
-    # Gecmis kartlari
-    assert 'return `<li${me ? ` class="ac-me"` : ""}>' in APP
-    assert '${me ? acMeSr() : ""}' in APP
+    # Mac satiri oyuncu sutunu (arayuz turu 2026-12-04, eski Gecmis karti)
+    pl = fn_body("function mrPlayersHtml(r, c)")
+    assert '${me ? " ac-me" : ""}' in pl and 'const name = esc(p.name) + (me ? acMeSr() : "");' in pl
     # Mac detayi (zaten yalniz vurgu + sr idi)
     assert 'class="ac-sr">${esc(t("account.me_sr"))}' in fn_body("function mdNameHtml(side, id, inner)")
     # Profil rol siralamasi penceresi
@@ -73,7 +73,7 @@ def test_every_former_tag_spot_keeps_its_highlight_and_sr_text():
     assert '<h2 class="k2-cap-nm${spIsOwn() ? " ac-me" : ""}">' in hero
     assert '${spIsOwn() ? acMeSr() : ""}</h2>' in hero
     assert ".k2-cap-nm.ac-me { color: var(--brass); }" in CSS
-    for sel in (".board tr.ac-me", ".player-card.ac-me", ".team li.ac-me", ".md-name-btn.ac-me", ".rrp-me"):
+    for sel in (".board tr.ac-me", ".player-card.ac-me", ".mr-pl.ac-me", ".md-name-btn.ac-me", ".rrp-me"):
         assert sel in CSS, sel
 
 

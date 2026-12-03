@@ -2014,23 +2014,7 @@ button.hl-role:hover { border-color: var(--brass-dim); }
      bölünüyordu. Rozet de 13px'te kalınca dört rollü şampiyon tek satırda. */
 }
 
-/* ── Maç geçmişi ── */
-.match-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 12px;
-}
-.match-card.voided { opacity: 0.55; }
-.match-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
+/* ── Maç geçmişi: ortak çipler (maç satırı mr- ve maç detayı kullanır) ── */
 .win-tag {
   font-family: var(--display);
   font-size: 12px;
@@ -2052,56 +2036,276 @@ button.hl-role:hover { border-color: var(--brass-dim); }
   padding: 3px 10px;
   border-radius: 6px;
 }
-.match-teams {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
-/* Hijyen: grid çocuklarının varsayılan min-width:auto'su, içindeki .p-who
-   ellipsis kuralını etkisiz bırakıp sütunu içerik genişliğine göre şişirebilir
-   (klasik grid taşkını). min-width:0 sütunun gerçekten daralmasına izin verir;
-   geniş ekranda zaten yer bol olduğundan görünüm değişmez (fix-2c). */
-.match-teams > .team { min-width: 0; }
-.match-teams .team li { font-size: 14px; }
-.team .delta { font-variant-numeric: tabular-nums; font-size: 13px; }
 .delta.up { color: var(--ok); }
 .delta.down { color: var(--red); }
-.delta.none { color: var(--muted); }
-/* ── Geçmiş kartı K/D/A sütunu (GÖREV 19) — "mc-" öneki ──
-   Ad (.p-who, flex:1 + ellipsis) ile delta arasında SABİT genişlikli soluk
-   sayı: adın kırpılması KDA'yı bozamaz, delta hizası oynamaz. k/d/a'dan biri
-   null ise app.js span'ı HİÇ basmaz (yer tutucu yok). Dar ekran kuralı aşağıda:
-   sabit parça eklediği için mevcut <410px taşmasını büyütmesin diye gizlenir. */
-.team .mc-kda {
-  flex: 0 0 auto;
-  align-self: center;
-  color: var(--muted);
+
+/* ── Maç satırı (arayüz turu 2026-12-04, madde 4) — "mr-" öneki ──
+   Geçmiş + sistem profili birleşik geçmişi (ve sonraki dilimde grup profili)
+   TEK çiziciyi (app.js matchRowHtml) kullanır. Hibrit tasarım: düzen örnek
+   maç listesinden (sonuca göre renkli satır · bilgi · portre · K/D/A · eşyalar ·
+   istatistik · 2×5 oyuncu · aç/kapa), görsel dil mevcut temadan (koyu yüzey,
+   pirinç vurgu, mavi/kırmızı YALNIZ takım/sonuç anlamı). Renkler yeni sabit
+   değil, mevcut değişkenlerden color-mix ile türetilir.
+   Kontrast (≥ 4.5:1, testte hesaplanır): --blue/--red tonlu zeminde düz
+   --blue/--red metin ~3.7:1 kalıyordu → sonuç/ölüm/takım metni beyaza doğru
+   açılmış --mr-blue-txt / --mr-red-txt ile yazılır.
+   Kırılımlar: ≥880px tam satır · <880px oyuncu + istatistik sütunu gizli
+   (açılınca detayda var) · <480px bilgi + portre + KDA tek satır, eşyalar alt
+   satır. 320–1200px'te yatay taşma yok (min-width: 0 + sarma). */
+.mr-list { list-style: none; display: grid; gap: 8px; }
+.mr-row {
+  --mr-blue-txt: color-mix(in srgb, var(--blue) 60%, white);
+  --mr-red-txt: color-mix(in srgb, var(--red) 70%, white);
+  --mr-tone: var(--line);
+  --mr-bg: var(--surface);
+  --mb-slot: 22px;
+  background: var(--mr-bg);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--mr-tone);
+  border-radius: 10px;
+  min-width: 0;
+}
+.mr-row.mr-win {
+  --mr-tone: var(--blue);
+  --mr-bg: color-mix(in srgb, var(--blue) 14%, var(--surface));
+}
+.mr-row.mr-loss {
+  --mr-tone: var(--red);
+  --mr-bg: color-mix(in srgb, var(--red) 14%, var(--surface));
+}
+/* Bekleyen maç: nötr zemin + mevcut kesikli pirinç çerçeve dili (eski kart). */
+.mr-row.mr-pending { border-style: dashed; border-color: var(--brass-dim); }
+.mr-row.mr-open { border-color: var(--brass-dim); border-left-color: var(--mr-tone); }
+.mr-row.mr-pending.mr-open { border-left-color: var(--brass-dim); }
+
+.mr-main {
+  display: grid;
+  grid-template-columns: 92px 56px 80px 128px minmax(0, 1fr) 30px;
+  grid-template-areas:
+    "info champ kda   stats players tog"
+    "info items items stats players tog";
+  column-gap: 10px;
+  row-gap: 6px;
+  align-items: center;
+  padding: 8px 0 8px 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+/* Profil listesi: katılımcı yok → istatistik sütunu kalan yeri alır. */
+.mr-has-pov.mr-no-teams .mr-main {
+  grid-template-columns: 104px 56px 80px minmax(0, 1fr) 30px;
+  grid-template-areas:
+    "info champ kda   stats tog"
+    "info items items stats tog";
+}
+/* Bakış açısı oyuncusu yok → orta bölüm skor satırıdır. */
+.mr-no-pov .mr-main {
+  grid-template-columns: 104px minmax(0, 0.8fr) minmax(0, 1.2fr) 30px;
+  grid-template-areas: "info score players tog";
+}
+.mr-no-pov.mr-no-teams .mr-main {
+  grid-template-columns: 104px minmax(0, 1fr) 30px;
+  grid-template-areas: "info score tog";
+}
+.mr-main > * { min-width: 0; }
+
+/* Bilgi sütunu */
+.mr-info {
+  grid-area: info;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   font-size: 12px;
+  color: var(--muted);
+}
+.mr-res {
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.mr-win .mr-res { color: var(--mr-blue-txt); }
+.mr-loss .mr-res { color: var(--mr-red-txt); }
+.mr-pending .mr-res, .mr-void .mr-res { color: var(--muted); }
+.mr-date, .mr-dur { font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
+.mr-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; max-width: 100%; }
+/* Mevcut çipler (pend-badge / void-badge / rlt-badge) satırda küçülür ve sarar. */
+.mr-chips > span {
+  font-size: 10px;
+  padding: 1px 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.mr-grp {
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--brass);
+  border: 1px solid var(--brass-dim);
+  border-radius: 6px;
+}
+.mr-info .sp-pin { margin-top: 5px; min-height: 26px; padding: 2px 7px; font-size: 11px; max-width: 100%; }
+
+/* Portre + rol rozeti */
+.mr-champ { grid-area: champ; position: relative; width: 48px; height: 48px; justify-self: start; }
+.mr-portrait { display: block; width: 48px; height: 48px; }
+.mr-pos-wrap {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--brass-dim);
+  color: var(--brass);
+  font-family: var(--display);
+  font-size: 8.5px;
+  line-height: 1;
+  overflow: hidden;
+}
+.mr-pos { --pos-ico: 14px; }
+
+/* K / D / A */
+.mr-kda { grid-area: kda; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; }
+.mr-kda-n {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.mr-sl { color: var(--muted); font-weight: 400; margin: 0 3px; }
+.mr-d { color: var(--mr-red-txt); }
+.mr-ratio { font-size: 11.5px; color: var(--muted); }
+.mr-kda .delta { font-size: 12px; font-variant-numeric: tabular-nums; }
+.mr-row .delta.down { color: var(--mr-red-txt); }
+
+/* Eşyalar: BUILD satırının yuvaları (mb-) aynen, tek sıra */
+.mr-items { grid-area: items; }
+.mr-items .mb-items { flex-wrap: nowrap; gap: 2px; }
+.mr-items .mb-none { display: block; }
+/* Boş yuva örnekteki gibi dolu gri kutu: soluk kesikli çizgi koyu tonlu zeminde kayboluyordu. */
+.mr-items .mb-slot.mb-empty { opacity: 1; border: 0; background: color-mix(in srgb, var(--line) 70%, transparent); }
+
+/* İstatistik sütunu */
+.mr-stats {
+  grid-area: stats;
+  display: grid;
+  gap: 1px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  font-size: 11.5px;
+}
+.mr-st { display: flex; gap: 6px; min-width: 0; }
+.mr-st dt { color: var(--muted); flex: 0 0 auto; }
+.mr-st dd { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* Skor satırı (bakış açısı oyuncusu yok) */
+.mr-score { grid-area: score; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.mr-score-n {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* Dar ekranda KDA sütunu GİZLENİR (GÖREV 19 kararı: gizleme serbest, taşmayı
-   büyütmek yasak). Ölçüm (mock, iframe viewport): KDA açıkken kart taşması
-   480px'te 0, 470px'te 2, 430px'te 26, 390px'te 24px; gizleyince tüm bu
-   genişliklerde taban çizgisiyle birebir aynı (390px'te 0, ilk taşma yine
-   320px'te 12px). Eşik bu yüzden 479'dur — <410px davranışı değişmez. */
-@media (max-width: 479px) {
-  .match-teams .mc-kda { display: none; }
-}
-/* ── Maç kartı şampiyon portresi (GÖREV 14 uzantısı) — "mc-" öneki ──
-   Kutunun boyutunu KAPSAYICI verir (dd- sözleşmesi); satır yüksekliğini
-   büyütmemek için 19px'te kalır. Takım rengi çerçevesi YOK: satırın sol
-   kenarındaki mavi/kırmızı şerit tarafı zaten söylüyor.
-   champion null → kutu yer kaplar ama görünmez, adlar hizada kalır.
-   Boş kutunun sınıfı "mc-none"dur, "empty" DEĞİL: global `.empty` kuralı
-   (padding: 40px 0) satırı 88px'e şişiriyordu — bu tuzağa üçüncü düşüş. */
-.mc-champ { flex: 0 0 auto; align-self: center; width: 19px; height: 19px; }
-.mc-champ.mc-none { visibility: hidden; }
+.mr-tk.blue { color: var(--mr-blue-txt); }
+.mr-tk.red { color: var(--mr-red-txt); }
+.mr-score-sep { color: var(--muted); margin: 0 6px; }
+.mr-score .win-tag.blue { color: var(--mr-blue-txt); }
+.mr-score .win-tag.red { color: var(--mr-red-txt); }
 
+/* 2 × 5 oyuncu */
+.mr-players { grid-area: players; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.mr-team { list-style: none; display: grid; gap: 1px; min-width: 0; }
+.mr-pl { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11.5px; line-height: 1.3; color: var(--muted); }
+.mr-pl-ch { flex: 0 0 16px; width: 16px; height: 16px; }
+.mr-pl-nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: inherit;
+  color: inherit;
+}
+button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
+.mr-pl-pov .mr-pl-nm { color: var(--text); font-weight: 700; }
+.mr-pl.ac-me .mr-pl-nm { color: var(--brass); }
+
+/* Aç/kapa: sağdaki tam yükseklikli şerit (gerçek düğme) */
+.mr-toggle {
+  grid-area: tog;
+  align-self: stretch;
+  margin: -8px 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 10px;
+  min-height: 44px;
+  background: color-mix(in srgb, var(--mr-tone) 18%, transparent);
+  border-radius: 0 9px 9px 0;
+  color: var(--muted);
+}
+.mr-toggle:hover, .mr-toggle:focus-visible { color: var(--brass); }
+.mr-chev {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg) translate(-2px, -2px);
+}
+.mr-toggle[aria-expanded="true"] .mr-chev { transform: rotate(-135deg) translate(-2px, -2px); }
+.mr-open .mr-toggle { border-bottom-right-radius: 0; }
+
+/* Açılan detay: maç detay ekranının kendisi (md-/mb-) */
+.mr-detail { border-top: 1px solid var(--line); padding: 12px 10px; min-width: 0; background: var(--bg); border-radius: 0 0 9px 6px; }
+
+/* <880px: oyuncu + istatistik sütunu gizlenir (açılınca detayda zaten var). */
+@media (max-width: 879px) {
+  .mr-players, .mr-stats { display: none; }
+  .mr-has-pov .mr-main,
+  .mr-has-pov.mr-no-teams .mr-main {
+    grid-template-columns: 96px 56px minmax(0, 1fr) 30px;
+    grid-template-areas:
+      "info champ kda   tog"
+      "info items items tog";
+  }
+  .mr-no-pov .mr-main,
+  .mr-no-pov.mr-no-teams .mr-main {
+    grid-template-columns: minmax(0, 104px) minmax(0, 1fr) 30px;
+    grid-template-areas: "info score tog";
+  }
+}
+/* <480px: bilgi + portre + KDA tek satır, eşyalar alt satır (tam genişlik). */
+@media (max-width: 479px) {
+  .mr-row { --mb-slot: 20px; }
+  .mr-main { column-gap: 8px; padding-left: 8px; }
+  .mr-has-pov .mr-main,
+  .mr-has-pov.mr-no-teams .mr-main {
+    grid-template-columns: minmax(0, 1fr) 44px auto 28px;
+    grid-template-areas:
+      "info  champ kda   tog"
+      "items items items tog";
+  }
+  .mr-champ, .mr-portrait { width: 40px; height: 40px; }
+  .mr-kda-n { font-size: 15px; }
+  .mr-sl { margin: 0 2px; }
+  .mr-score-n { font-size: 18px; }
+  .mr-detail { padding: 10px 4px; }
+}
 /* ── Resmî rol simgesi (GÖREV 15) — ORTAK "pos-ico" öneki ──
-   Rol göstergesi metin yerine resmî oyun içi pozisyon SVG'sini gösterir. İki
-   yerde kullanılır: Geçmiş kartı satırı (.pos-tag) ve maç detayı satır başlığı
-   (.md-role) — işaretlemeyi app.js'teki ortak posIconHtml() basar.
+   Rol göstergesi metin yerine resmî oyun içi pozisyon SVG'sini gösterir.
+   Kullanıldığı yerler: maç satırı (.mr-pos), maç detayı satır başlığı
+   (.md-role) ve diğerleri — işaretlemeyi app.js'teki ortak posIconHtml() basar.
    Simge <img> DEĞİL CSS mask'idir: tek renkli SVG böylece currentColor ile,
    yani KAPSAYICININ metin rengiyle boyanır (kartta --muted, maç detayında
    --brass-dim); img olsaydı dosyanın sabit altın rengi paletten bağımsız yanardı.
@@ -2141,28 +2345,6 @@ button.hl-role:hover { border-color: var(--brass-dim); }
   /* Metin YALNIZ simgeli kutunun içinde gizlenir: kural sınıfa bağlıdır, böylece
      pos-ico düşerse etiket kendiliğinden geri gelir. */
   .pos-ico .pos-ico-txt { display: none; }
-  /* Satırın üstündeyken pirinç: kart zaten tıklanabilir, simge de canlanır. */
-  .match-teams .team li:hover .pos-ico { background-color: var(--brass); }
-}
-/* Dar ekranda satır ÜÇ sabit parça taşır (rol · portre · delta) ve ada pay
-   kalmaz. Portrenin maliyeti burada geri kazanılır: rol etiketi min-width'siz
-   ve küçük punto, boşluklar/iç kenar kısılır. Ölçüm (320px, mock, Geçmiş):
-   TR taşma 3px → 0px, EN 14px → 9px; yani portre EKLENDİĞİ HALDE mevcut taşma
-   büyümez, küçülür. Adın gördüğü genişlik de artar (~32px → ~46px). */
-@media (max-width: 420px) {
-  /* Teoman kararı (fix-2c): dar ekranda iki takım sütunu yan yana sığmıyor
-     (sağdaki kırmızı takımın adları karttan taşıyordu) — sütunlar alt alta
-     dizilir; DOM sırası zaten mavi (100) önce, kırmızı (200) sonra basıyor,
-     o yüzden ek bir yeniden sıralamaya gerek yok. */
-  .match-teams { grid-template-columns: 1fr; }
-  .match-teams .team li { gap: 4px; padding-left: 6px; }
-  .match-teams .pos-tag { min-width: 0; font-size: 10px; letter-spacing: 0; }
-  .match-teams .delta { font-size: 12px; }
-  .match-teams .mc-champ { width: 16px; height: 16px; }
-  /* Simge de portreyle aynı ölçüye iner. Değişken YALNIZ simge modunda okunur
-     (metin kutusu --pos-ico'yu kullanmaz), bu yüzden @supports sargısı gerekmez:
-     desteklemeyen tarayıcıda buradaki metin 16px'e kısılmaz. */
-  .match-teams .pos-ico { --pos-ico: 16px; }
 }
 /* fix-2: .btn-void kaldırıldı — herkese açık void düğmesi Geçmiş kartından
    çıktı, eylem yalnız Kontrol Paneli'ndedir (.cp-btn.cp-danger).
@@ -2207,18 +2389,7 @@ button.hl-role:hover { border-color: var(--brass-dim); }
 .re-row select.re-dirty { border-color: var(--brass); }
 .empty { color: var(--muted); text-align: center; padding: 40px 0; }
 
-/* ── Maç detayı (GÖREV 8) — "md-" öneki bu görünüme aittir ──
-   Kart tıklanabilir; klavye girişi başlıktaki .md-open düğmesidir. */
-.match-card { cursor: pointer; }
-.md-open {
-  font: inherit;
-  color: var(--muted);
-  text-align: left;
-  padding: 11px 0;   /* GÖREV 31 dokunma hedefi kalıbı (.name-link) */
-  margin: -11px 0;
-}
-.md-open:hover { color: var(--brass); }
-
+/* ── Maç detayı (GÖREV 8) — "md-" öneki bu görünüme aittir ── */
 .md-head {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -3263,7 +3434,7 @@ main.pa-wide { max-width: 1080px; }
 .rlt-item-name { overflow-wrap: anywhere; }
 .rlt-mission { margin-top: 10px; font-size: 13px; color: var(--muted); }
 
-/* RULET rozeti: Geçmiş kartı başlığı + maç detayı başlığı (win-tag ölçüleri). */
+/* RULET rozeti: maç satırı çipi + maç detayı başlığı (win-tag ölçüleri). */
 .rlt-badge {
   font-family: var(--display);
   font-size: 12px;
@@ -3275,7 +3446,6 @@ main.pa-wide { max-width: 1080px; }
   background: color-mix(in srgb, var(--brass) 20%, transparent);
   color: var(--brass);
 }
-.mh-badges { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Maç detayı: rulet görev bölümü */
 .rlt-sec { margin-top: 22px; }
@@ -3893,7 +4063,7 @@ main.pa-wide { max-width: 1080px; }
 .board tr.ac-me td { background: color-mix(in srgb, var(--brass) 6%, transparent); }
 .board tr.ac-me td:first-child { box-shadow: inset 3px 0 0 var(--brass); }
 .player-card.ac-me { box-shadow: inset 3px 0 0 var(--brass-dim); }
-.team li.ac-me {
+.mr-pl.ac-me {
   background: color-mix(in srgb, var(--brass) 7%, transparent);
   box-shadow: inset 2px 0 0 var(--brass);
 }
@@ -4056,9 +4226,9 @@ main.pa-wide { max-width: 1080px; }
 
 /* ── Sistem profili (GÖREV 39 §6, 2. tur) — sınıflar sp- öneklidir ──
    Görsel dil TÜRETİLMİŞTİR: kaide/bölüm başlıkları grup profilinin k2-
-   sınıflarıdır, rozetler pb- madalyon kartıdır, ince maç kartı Geçmiş kartının
-   (.match-card) yüzeyi + build satırı (.mb-side) + K/D/A/delta parçalarıdır,
-   açılan detay maç detay ekranının kendisidir (md-/mb-). Konsept FONTLARI
+   sınıflarıdır, rozetler pb- madalyon kartıdır, maç geçmişi ortak maç satırıdır
+   (mr-, arayüz turu 2026-12-04), açılan detay maç detay ekranının kendisidir
+   (md-/mb-). Konsept FONTLARI
    burada BİLEREK yoktur (Teoman 2026-08-19: yalnız grup profilinde); yalnız
    rozet kademelerinin kullandığı renk tokenları kopyalanır. */
 #view-sysprofile {
@@ -4156,66 +4326,8 @@ main.pa-wide { max-width: 1080px; }
   margin: 14px 0 8px;
 }
 
-/* İnce maç kartı (Geçmiş kartının yüzeyi) */
-.sp-list { list-style: none; display: grid; gap: 8px; }
-.sp-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--line);
-  border-radius: 10px;
-  min-width: 0;
-}
-.sp-card.won { border-left-color: var(--ok); }
-.sp-card.lost { border-left-color: var(--red); }
-.sp-card.open { border-color: var(--brass-dim); }
-.sp-card-top { display: flex; align-items: center; gap: 6px; padding: 8px 10px 0; min-width: 0; }
-.sp-card-toggle {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  text-align: left;
-  font-size: 12.5px;
-  color: var(--muted);
-  min-height: 32px;
-}
-.sp-card-toggle:hover .sp-card-date { color: var(--text); }
-.sp-res {
-  font-family: var(--display);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-.sp-win { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
-.sp-loss { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
-.sp-card-grp { color: var(--brass); overflow-wrap: anywhere; }
-.sp-card-date { font-variant-numeric: tabular-nums; }
-.sp-chev { margin-left: auto; color: var(--muted); }
-.sp-card-main {
-  --mb-slot: 22px;
-  --mb-champ: 28px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px 10px;
-  cursor: pointer;
-  min-width: 0;
-}
-.sp-card-main .pos-tag { flex: 0 0 auto; }
-.sp-card-main .mb-side { flex: 1 1 auto; }
-.sp-card-main .mc-kda {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.sp-card-main .delta { flex: 0 0 auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* Birleşik geçmiş: satırlar ortak maç satırıdır (mr-); burada yalnız
+   sistem profiline özgü parçalar ("Sabitle" düğmesi, not, "Daha fazla"). */
 .sp-pin {
   flex: 0 0 auto;
   font-size: 11.5px;
@@ -4227,14 +4339,11 @@ main.pa-wide { max-width: 1080px; }
 }
 .sp-pin:hover { color: var(--brass); border-color: var(--brass-dim); }
 .sp-pin.on { color: var(--brass); border-color: var(--brass); }
-.sp-detail { border-top: 1px solid var(--line); padding: 12px 10px; min-width: 0; }
 .sp-note { font-size: 12.5px; color: var(--brass); margin-top: 8px; }
 .sp-note:empty { display: none; }
 .sp-more { display: block; margin: 12px auto 0; }
 @media (max-width: 479px) {
-  .sp-card-main { --mb-slot: 18px; --mb-champ: 24px; flex-wrap: wrap; }
   .sp-nbs { gap: 0 8px; }
-  .sp-detail { padding: 10px 4px; }
 }
 
 /* ── GÖREV 41: onay katmanı (Geçmiş + Yönetim › Onay), başvuru, collector indir ── */
@@ -4251,7 +4360,6 @@ main.pa-wide { max-width: 1080px; }
   white-space: nowrap;
 }
 .pend-badge.rejected { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
-.match-card.pending { border-style: dashed; border-color: var(--brass-dim); }
 /* Yeni açılacak oyuncu işareti (profil bağlantısı yok) */
 .md-new-tag {
   font-family: var(--display);
