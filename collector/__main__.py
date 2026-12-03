@@ -244,8 +244,8 @@ def _need_login_message(config) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Dil, config'de varsa daha --help/banner basılmadan sessizce yüklenir.
-    i18n.resolve_language(allow_prompt=False)
+    # Dil: config'deki LANGUAGE, yoksa tr — hiçbir yerde SORULMAZ (i18n contract §1 REVİZE).
+    i18n.resolve_language()
     effective_argv = list(sys.argv[1:] if argv is None else argv)
     args = _build_parser().parse_args(effective_argv)
 
@@ -257,11 +257,6 @@ def main(argv: list[str] | None = None) -> int:
         code = _maybe_run_gui()
         if code is not None:
             return code
-
-    # Config var ama dil alanı yoksa (i18n öncesi kurulum): ilk soru dil seçimi.
-    # --setup'ta sihirbaz kendi sorar; .env hiç yoksa da ilk soruyu sihirbaz sorar.
-    if not args.setup and stdin_is_interactive():
-        i18n.resolve_language()
 
     _print_banner(args)
 

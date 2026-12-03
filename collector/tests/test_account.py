@@ -28,7 +28,7 @@ import httpx
 import pytest
 
 from collector import account as account_mod
-from collector import gui
+from collector import gui, i18n
 from collector.account import (
     FILE_MAGIC,
     AccountError,
@@ -746,7 +746,7 @@ def test_wizard_without_api_key_question_keeps_an_existing_key(tmp_path, monkeyp
 
     monkeypatch.setattr(wiz, "detect_lol_dir", lambda: (tmp_path, "kayıt defteri"))
     target = tmp_path / ".env"
-    answers = iter(["tr", "", "", "Ali-PC"])
+    answers = iter(["", "", "Ali-PC"])
     prompts = []
 
     def ask(prompt):
@@ -778,62 +778,83 @@ def test_wizard_without_api_key_question_keeps_an_existing_key(tmp_path, monkeyp
 @pytest.mark.parametrize(
     "signed_in,expired,expected",
     [
-        (False, False, (gui.VIEW_LOGIN,)),  # GÖREV 41: eski anahtar olsa da yalnız giriş paneli
-        (True, False, (gui.VIEW_ACCOUNT,)),
-        (True, True, (gui.VIEW_ACCOUNT, gui.VIEW_LOGIN)),
+        (False, False, "need_login"),  # GÖREV 41: eski anahtar olsa da yalnız giriş
+        (True, False, "idle"),
+        (True, True, "expired"),  # oturum düştü: belirgin "yeniden giriş yap" durumu
     ],
 )
-def test_account_view_selection(signed_in, expired, expected):
-    assert gui.account_view(signed_in=signed_in, expired=expired) == expected
+def test_home_headline_follows_the_account_state(signed_in, expired, expected):
+    from collector import gui_model
+
+    head = gui_model.headline("idle", configured=True, signed_in=signed_in, expired=expired,
+                              has_groups=True)
+    assert head.key == expected
+    assert head.settings_action is (expected != "idle")
 
 
-def test_account_panel_lists_groups_with_player_names():
+def test_group_list_shows_player_names_and_admin_mark():
+    from collector import gui_model
+
     session = AccountSession(token=TOKEN, email=EMAIL, groups=groups_of(
         ("main", "Ana grup", ["Ali", "Ali2"]), ("g3", "Pazar", [])))
-    text = gui.format_account_panel(session)
-    assert EMAIL in text and "Ana grup" in text and "Ali, Ali2" in text and "Pazar" in text
-    assert TOKEN not in text
+    session.groups[0].is_admin = True
+    i18n.set_language("tr")
+    items = gui_model.group_items(account_settings(session.groups, "g3"), session)
+    assert [(i.label, i.selected) for i in items] == [("Ana grup", False), ("Pazar", True)]
+    assert items[0].subtitle == "Ali, Ali2 · yönetici"
+    assert "oyuncun yok" in items[1].subtitle
+    assert gui_model.account_name(session) == "Ali"  # seçili grupta oyuncu yok → ilk ad
+    assert TOKEN not in repr(items) and EMAIL not in repr(items)
 
 
 @pytest.mark.skipif(not gui.tkinter_available(), reason="tkinter kurulu değil")
 def test_window_login_flow_and_expiry(config, monkeypatch, store, tmp_path):
+    from collector import gui_model as model
+
     from .test_gui import _withdrawn_root
 
     root = _withdrawn_root()
     if root is None:
         pytest.skip("ekran yok (headless)")
     backend = AccountBackend({"main": [], "g2": []})
+    config.lol_dir.mkdir()
     keyless = dataclasses.replace(config, api_key="")
     monkeypatch.setattr(gui, "load_config", lambda **kw: keyless)
     app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None,
                            account_store=store, account_transport=backend.transport)
     try:
         app.reload_config()
-        assert app.current_view() == (gui.VIEW_LOGIN,)
+        assert app.needs_login() and app.current_headline().key == "need_login"
         assert app.require_config() is None  # giriş yokken iş başlamaz
 
-        app.login_email.insert(0, EMAIL)
-        app.login_password.insert(0, PASSWORD)
-        app.on_login()
-        assert app.login_password.get() == ""  # şifre alanı HEMEN temizlenir
+        assert app.open_setup() and app.page == model.PAGE_SETUP
+        form = app.setup_view
+        form.set_value(model.FIELD_LOL_DIR, str(config.lol_dir))
+        form.set_value(model.FIELD_EMAIL, EMAIL)
+        form.set_value(model.FIELD_PASSWORD, PASSWORD)
+        app.on_setup_save()
+        assert form.values()[model.FIELD_PASSWORD] == ""  # şifre alanı HEMEN temizlenir
         deadline = time.time() + 5
         while not app.signed_in and time.time() < deadline:
             app.pump()
             time.sleep(0.02)
-        assert app.signed_in and app.current_view() == (gui.VIEW_ACCOUNT,)
+        assert app.signed_in and app.page == model.PAGE_HOME  # kurulum → ana sayfa
         assert app.config.auth is app.auth and app.groups.account
-        assert app.group_menu["menu"].index("end") == 1  # iki hesap grubu
+        items = model.group_items(app.groups, app.session)
+        assert [item.id for item in items] == ["main", "g2"]  # iki hesap grubu
         assert not hasattr(app, "group_buttons")  # GÖREV 41: ekle/adlandır/sil kalktı
-        assert "Ana grup" in app.account_var.get()
         assert store.load().token == TOKEN
 
         app.on_select_group("g2")
         assert store.load().selected == "g2"  # seçim şifreli kayıtta kalıcı
 
-        app.auth.mark_expired()  # 401 → dinleyici giriş panelini açar
+        app.auth.mark_expired()  # 401 → ana sayfada "yeniden giriş yap"
         app.pump()
-        assert app.current_view() == (gui.VIEW_ACCOUNT, gui.VIEW_LOGIN)
-        assert app.login_email.get() == EMAIL
+        assert app.current_headline().key == "expired"
+        assert app.status_action_enabled()
+        app.on_settings_from_status()
+        assert app.page == model.PAGE_SETUP and app.needs_login()
+        assert form.values()[model.FIELD_EMAIL] == EMAIL  # e-posta dolu gelir
         log_text = app.log_text.get("1.0", "end")
         assert PASSWORD not in log_text and TOKEN not in log_text
     finally:

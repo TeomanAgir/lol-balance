@@ -33,10 +33,16 @@ a = Analysis(
         # Arayüz gecikmeli import edilir (gui.py fonksiyon gövdelerinde):
         # PyInstaller statik analizde göremez, elle bildirilir.
         "collector.gui",
+        "collector.gui_model",
+        "collector.gui_theme",
+        "collector.gui_views",
         "tkinter",
+        "tkinter.filedialog",
+        "tkinter.font",
         "tkinter.messagebox",
         "tkinter.scrolledtext",
         "tkinter.simpledialog",
+        "tkinter.ttk",
     ],
     hookspath=[],
     hooksconfig={},

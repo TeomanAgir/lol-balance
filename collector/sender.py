@@ -42,7 +42,7 @@ import re
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -121,6 +121,9 @@ class Sender:
         #: Son retin makine-okur kodu (`errors.rejection_code`; tanınmazsa None).
         self.last_code: str | None = None
         self.last_reason: str = ""
+        #: UI CHANGES 7.c: her gönderim sonucunda `(payload, outcome)` ile çağrılır (yerel maç
+        #: geçmişi; `GroupRouter` bağlar). Hatası yutulur — gönderimi asla bozmaz.
+        self.on_result: Callable[[dict[str, Any], SendOutcome], None] | None = None
         self._client = httpx.Client(
             base_url=config.backend_url,
             # Anahtar modu: sabit başlık (bugünkü davranış). Hesap modu: başlıklar istek
@@ -255,7 +258,16 @@ class Sender:
         elif outcome is SendOutcome.REJECTED:
             path = self._write(self._config.outbox_dir / "rejected", payload)
             write_reason(path, self.last_reason)
+        self.notify_result(payload, outcome)
         return outcome
+
+    def notify_result(self, payload: dict[str, Any], outcome: SendOutcome) -> None:
+        if self.on_result is None:
+            return
+        try:
+            self.on_result(payload, outcome)
+        except Exception:  # noqa: BLE001 — geçmiş kaydı gönderimi asla bozmaz
+            log.debug("on_result callback failed (ignored)", exc_info=True)
 
     def flush_outbox(self) -> None:
         """Outbox'taki her dosyayı dener: 2xx → sil, 4xx → rejected/'a taşı,
@@ -276,6 +288,8 @@ class Sender:
                 path.unlink(missing_ok=True)
             elif outcome is SendOutcome.REJECTED:
                 move_to_rejected(path, self.last_reason)
+            if outcome in (SendOutcome.OK, SendOutcome.REJECTED):
+                self.notify_result(payload, outcome)  # bekleyen kaydın geçmişteki durumu güncellenir
             else:
                 break  # backend erişilemez (ya da oturum düştü); kalanları şimdi denemenin anlamı yok
 

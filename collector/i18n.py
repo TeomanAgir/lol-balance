@@ -3,13 +3,10 @@
 Kullanıcıya görünen TÜM print/input metinleri buradaki `msg()` üzerinden akar.
 Log/debug satırları (geliştiriciye dönük) kapsam dışıdır ve İngilizce'dir.
 
-Dil çözümü (contract §1):
-- Config'de (`.env`) `LANGUAGE` alanı varsa sessizce kullanılır.
-- Yoksa, sihirbazın diğer sorularından ÖNCE İngilizce sorulur:
-  ``Select language / Dil secin [tr/en]: `` — geçersiz girişte aynı soru
-  tekrarlanır, yanıt aynı config dosyasına yazılır (mevcut alanların yanına;
-  dosya yeniden yapılandırılmaz).
-- Varsayılan: ``tr``.
+Dil çözümü (contract §1/§3, REVİZE — Teoman, 2026-12-04):
+- Config'de (`.env`) `LANGUAGE` alanı varsa o kullanılır; yoksa ``tr``.
+- Dil HİÇBİR yerde sorulmaz (CLI sihirbazı dahil; sistem diline de bakılmaz).
+  Pencerenin TR/EN düğmesi değiştirir ve `persist_language` ile config'e yazar.
 
 Sözlük kuralları (contract §4): tr/en anahtar kümeleri birebir aynı, boş değer
 yok, `en` değerlerinde Türkçe'ye özgü karakter yok — `tests/test_i18n.py` zorlar.
@@ -19,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from .config import _load_env_file, find_env_file
 
@@ -31,13 +28,8 @@ SUPPORTED_LANGUAGES = ("tr", "en")
 #: Config anahtarı (.env'de mevcut alanların yanına yazılır).
 LANGUAGE_KEY = "LANGUAGE"
 
-#: Contract §1: dil bilinmeden sorulur, bu yüzden tek ve sabit metin.
-LANGUAGE_PROMPT = "Select language / Dil secin [tr/en]: "
-
 MESSAGES: dict[str, dict[str, str]] = {
     "en": {
-        # -- language selection (identical in both languages by design) --
-        "lang.prompt": LANGUAGE_PROMPT,
         # -- CLI banner / modes --
         "cli.banner": "LoL Balance Collector v{version} — {mode}",
         "cli.workdir": "Working folder: {path}",
@@ -140,24 +132,127 @@ MESSAGES: dict[str, dict[str, str]] = {
         # -- window (GOREV 16 phase C) --
         "gui.title": "LoL Balance Collector v{version}",
         "gui.banner": "LoL Balance Collector v{version} started.",
-        "gui.first_run": "No settings file yet - the setup wizard is starting (after it, "
-                         "sign in with your account).",
+        "gui.first_run": "No settings file yet - fill in the setup page and sign in with "
+                         "your account.",
         "gui.unavailable": "The window could not be opened (tkinter is missing), "
                            "starting live mode in the console.",
-        "gui.need_setup": "Settings are incomplete: run 'Settings' first.",
+        "gui.need_setup": "Settings are incomplete: open Settings first.",
         "gui.config_error": "Settings could not be read: {error}",
-        "gui.status_line": "Status: {state}   |   Last match: {match}",
-        "gui.last_match_none": "-",
-        "gui.status.idle": "waiting",
-        "gui.status.stopping": "stopping...",
-        "gui.status.stopped": "stopped",
-        "gui.status.waiting_client": "waiting for the LoL client",
-        "gui.status.connected": "connected to the client",
-        "gui.status.catchup": "catching up (recent matches)",
-        "gui.status.live": "live - watching for matches",
-        "gui.status.reconnecting": "connection lost, reconnecting",
-        "gui.status.backfill": "scanning match history",
-        "gui.status.settings": "setup wizard",
+        # status headline (gui.status.*) + one-line description (gui.desc.*)
+        "gui.status.idle": "Ready - waiting to start",
+        "gui.status.stopping": "Stopping",
+        "gui.status.stopped": "Stopped",
+        "gui.status.waiting_client": "Waiting for LoL",
+        "gui.status.connected": "Connected to LoL",
+        "gui.status.catchup": "Catching up",
+        "gui.status.live": "Live - watching for matches",
+        "gui.status.reconnecting": "Connection lost",
+        "gui.status.backfill": "Scanning match history",
+        "gui.status.settings": "Settings open",
+        "gui.status.need_setup": "Setup needed",
+        "gui.status.need_login": "Sign-in needed",
+        "gui.status.expired": "Sign in again",
+        "gui.status.no_groups": "No groups yet",
+        "gui.desc.idle": "Start live mode and your custom matches are sent automatically "
+                         "when they end.",
+        "gui.desc.stopping": "The live loop is winding down...",
+        "gui.desc.stopped": "Live mode is off. Start it again with the button at the top left.",
+        "gui.desc.waiting_client": "Live mode is on. Open the LoL client - it connects by "
+                                   "itself.",
+        "gui.desc.connected": "Connected to the LoL client.",
+        "gui.desc.catchup": "Scanning the last days for matches played while the collector "
+                            "was closed.",
+        "gui.desc.live": "Play a custom match - it is sent as soon as it ends.",
+        "gui.desc.reconnecting": "The connection to the LoL client was lost, reconnecting...",
+        "gui.desc.backfill": "Recent custom matches are being scanned and sent.",
+        "gui.desc.settings": "The settings page is open.",
+        "gui.desc.first_setup": "Custom matches are being listed; nothing is sent until you "
+                                "confirm.",
+        "gui.desc.key_setup": "Advanced setup with an API key is running.",
+        "gui.desc.sync": "Matches waiting in the outbox are being sent.",
+        "gui.desc.logout": "Signing out of this computer...",
+        "gui.desc.need_setup": "Fill in the LoL folder and your account in Settings.",
+        "gui.desc.need_login": "The collector works with your account. Sign in on the Settings "
+                               "page.",
+        "gui.desc.expired": "Your sign-in is no longer valid. Matches are kept in the outbox "
+                            "and sent after you sign in again.",
+        "gui.desc.no_groups": "Your account has no groups yet - play a match in a group first.",
+        # -- window layout (UI CHANGES 7) --
+        "gui.tab.home": "Home",
+        "gui.tab.matches": "Matches",
+        "gui.tab.log": "Log",
+        "gui.home.status": "Status",
+        "gui.home.recent": "Recent matches",
+        "gui.home.no_matches": "No matches sent from this computer yet.",
+        "gui.home.go_settings": "Open settings",
+        "gui.home.relogin": "Sign in again",
+        "gui.matches.title": "Matches",
+        "gui.matches.note": "Matches sent from this computer (last 50). The status is the one "
+                            "at sending time.",
+        "gui.log.title": "Log",
+        "gui.header.client_open": "client open",
+        "gui.header.client_closed": "client closed",
+        "gui.account.none": "Not signed in",
+        "gui.groups.title": "Groups",
+        "gui.groups.admin": "admin",
+        "gui.conn.title": "Connection",
+        "gui.conn.client": "LoL client",
+        "gui.conn.open": "open",
+        "gui.conn.closed": "closed",
+        "gui.conn.server": "Server",
+        "gui.conn.reachable": "reachable",
+        "gui.conn.unreachable": "unreachable",
+        "gui.conn.need_login": "sign-in needed",
+        "gui.conn.pending": "Waiting to be sent",
+        "gui.conn.pending_count": "{count} matches",
+        "gui.conn.version": "Version",
+        "gui.conn.up_to_date": "{version} - up to date",
+        "gui.conn.new_version": "new version {version} - download",
+        "gui.chip.pending": "Awaiting approval",
+        "gui.chip.approved": "Approved",
+        "gui.chip.rejected": "Rejected",
+        "gui.chip.failed": "Not sent",
+        "gui.chip.sent": "Sent",
+        "gui.card.win": "Victory",
+        "gui.card.loss": "Defeat",
+        "gui.card.unknown": "No result",
+        "gui.card.title": "Custom game - Summoner's Rift",
+        "gui.card.yesterday": "yesterday",
+        "gui.months": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
+        # -- setup page (UI CHANGES 7.b) --
+        "gui.setup.title_first": "First-time setup",
+        "gui.setup.title_relogin": "Sign in again",
+        "gui.setup.intro_first": "Check the LoL folder, then sign in with your site account. "
+                                 "No API key is needed.",
+        "gui.setup.intro": "Change the settings and save. Your password is never saved.",
+        "gui.setup.intro_relogin": "Your sign-in is no longer valid. Sign in again - the running "
+                                   "job keeps going and sends the waiting matches.",
+        "gui.setup.lol_dir": "LoL folder",
+        "gui.setup.browse": "Browse...",
+        "gui.setup.lol_not_found": "The LoL folder could not be found automatically - choose it "
+                                   "with Browse (e.g. C:\\Riot Games\\League of Legends).",
+        "gui.setup.lol_no_marker": "The folder exists but does not look like a LoL folder (no "
+                                   "LeagueClient.exe / lockfile). It is saved anyway.",
+        "gui.setup.client_id": "Device name",
+        "gui.setup.client_id_hint": "Shown on your account page and the collector status page.",
+        "gui.setup.account": "Account",
+        "gui.setup.password_hint": "Not shown, not saved.",
+        "gui.setup.signed_in": "Signed in: {name} ({email})",
+        "gui.setup.save_login": "Save and sign in",
+        "gui.setup.save": "Save",
+        "gui.setup.login": "Sign in",
+        "gui.setup.cancel": "Cancel",
+        "gui.setup.advanced": "Advanced",
+        "gui.setup.backend": "Server address",
+        "gui.setup.key_setup_hint": "Only for starting a NEW group whose members do not have "
+                                    "accounts yet (matches wait for an admin's approval).",
+        "gui.setup.saved": "Settings saved: {path}",
+        "gui.setup.error.url_signed_in": "The server cannot be changed while you are signed in "
+                                         "- sign out first.",
+        "gui.setup.error.email_empty": "Enter your e-mail.",
+        "gui.setup.error.email_invalid": "This does not look like an e-mail address.",
+        "gui.setup.error.password_empty": "Enter your password.",
+        "gui.setup.error.save": "The settings could not be saved ({error}).",
         "gui.btn.live_start": "Start live",
         "gui.btn.live_stop": "Stop live",
         "gui.btn.backfill": "Scan matches",
@@ -176,11 +271,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.summary.backfill": "{scanned} matches scanned, {customs} customs, "
                                 "{sent} sent, {errors} errors",
         "gui.update.banner": "New version {version} is available - Download",
-        "gui.update.button": "Download",
         "gui.update.open_failed": "Could not open the browser ({error}). "
                                   "Download address: {url}",
-        "gui.wizard.title": "Collector setup",
-        "gui.wizard.cancelled": "Setup cancelled, settings were not changed.",
         "gui.close.title": "Close?",
         "gui.close.question": "{job} is still running. Stop it and close the window?",
         # -- multiple groups (GOREV 36) --
@@ -196,7 +288,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "groups.error.first_not_deletable": "The first group cannot be deleted (its key "
                                             "lives in the settings file; change it via "
                                             "Settings). You can rename it.",
-        "gui.groups.label": "Group:",
         "gui.groups.selected": "Selected group: {label}",
         "gui.groups.save_failed": "Group settings could not be saved: {error}",
         "gui.groups.orphan_outbox": "WARNING: {count} pending record(s) belong to a "
@@ -275,13 +366,9 @@ MESSAGES: dict[str, dict[str, str]] = {
                              "is needed; your password is not saved.",
         "gui.login.email": "E-mail:",
         "gui.login.password": "Password:",
-        "gui.login.label": "Device name:",
-        "gui.login.button": "Sign in",
         "gui.login.working": "Signing in...",
-        "gui.account.heading": "Account: {email}",
         "gui.account.groups_none": "No groups yet (play a match in a group first).",
         "gui.account.logout": "Sign out",
-        "gui.account.relogin": "Sign in again",
         "gui.account.logout_title": "Sign out?",
         "gui.account.logout_question": "Sign out of {email} on this computer?",
         "gui.account.logout_pending": "\n\n{count} pending match(es) stay in the outbox "
@@ -394,8 +481,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.result.queued": "{count} kept in the outbox",
     },
     "tr": {
-        # -- dil seçimi (bilerek iki dilde de aynı) --
-        "lang.prompt": LANGUAGE_PROMPT,
         # -- CLI banner / modlar --
         "cli.banner": "LoL Balance Collector v{version} — {mode}",
         "cli.workdir": "Çalışma klasörü: {path}",
@@ -498,24 +583,122 @@ MESSAGES: dict[str, dict[str, str]] = {
         # -- arayüz (GÖREV 16 Faz C) --
         "gui.title": "LoL Balance Collector v{version}",
         "gui.banner": "LoL Balance Collector v{version} başlatıldı.",
-        "gui.first_run": "Henüz ayar dosyası yok — kurulum sihirbazı açılıyor (ardından "
-                         "hesabınla giriş yap).",
+        "gui.first_run": "Henüz ayar dosyası yok — kurulum sayfasını doldurup hesabınla giriş "
+                         "yap.",
         "gui.unavailable": "Pencere açılamadı (tkinter yok), canlı mod konsolda "
                            "başlatılıyor.",
-        "gui.need_setup": "Ayarlar eksik: önce 'Ayarlar'ı çalıştır.",
+        "gui.need_setup": "Ayarlar eksik: önce Ayarlar'ı aç.",
         "gui.config_error": "Ayarlar okunamadı: {error}",
-        "gui.status_line": "Durum: {state}   |   Son maç: {match}",
-        "gui.last_match_none": "—",
-        "gui.status.idle": "bekliyor",
-        "gui.status.stopping": "durduruluyor...",
-        "gui.status.stopped": "durduruldu",
-        "gui.status.waiting_client": "LoL client bekleniyor",
-        "gui.status.connected": "client'a bağlanıldı",
-        "gui.status.catchup": "yetişiliyor (son maçlar)",
-        "gui.status.live": "canlı — maç bekleniyor",
-        "gui.status.reconnecting": "bağlantı koptu, yeniden bağlanılıyor",
-        "gui.status.backfill": "maç geçmişi taranıyor",
-        "gui.status.settings": "kurulum sihirbazı",
+        # durum başlığı (gui.status.*) + tek satır açıklama (gui.desc.*)
+        "gui.status.idle": "Hazır — başlatılmayı bekliyor",
+        "gui.status.stopping": "Durduruluyor",
+        "gui.status.stopped": "Durduruldu",
+        "gui.status.waiting_client": "LoL bekleniyor",
+        "gui.status.connected": "LoL'e bağlanıldı",
+        "gui.status.catchup": "Son maçlara yetişiliyor",
+        "gui.status.live": "Canlı — maç bekleniyor",
+        "gui.status.reconnecting": "Bağlantı koptu",
+        "gui.status.backfill": "Maç geçmişi taranıyor",
+        "gui.status.settings": "Ayarlar açık",
+        "gui.status.need_setup": "Kurulum gerekli",
+        "gui.status.need_login": "Giriş gerekli",
+        "gui.status.expired": "Yeniden giriş yap",
+        "gui.status.no_groups": "Henüz grup yok",
+        "gui.desc.idle": "Canlı modu başlatınca özel maçların bitince kendiliğinden gönderilir.",
+        "gui.desc.stopping": "Canlı döngü kapanıyor...",
+        "gui.desc.stopped": "Canlı mod kapalı. Sol üstteki düğmeyle yeniden başlatabilirsin.",
+        "gui.desc.waiting_client": "Canlı mod açık. LoL client'ını aç — kendiliğinden bağlanır.",
+        "gui.desc.connected": "LoL client'ına bağlanıldı.",
+        "gui.desc.catchup": "Collector kapalıyken oynanan maçlar için son günler taranıyor.",
+        "gui.desc.live": "Özel maç oyna — biter bitmez gönderilir.",
+        "gui.desc.reconnecting": "LoL client bağlantısı koptu, yeniden bağlanılıyor...",
+        "gui.desc.backfill": "Son özel maçlar taranıp gönderiliyor.",
+        "gui.desc.settings": "Ayarlar sayfası açık.",
+        "gui.desc.first_setup": "Özel maçlar listeleniyor; onaylamadan hiçbir şey gönderilmez.",
+        "gui.desc.key_setup": "API anahtarıyla gelişmiş kurulum sürüyor.",
+        "gui.desc.sync": "Outbox'ta bekleyen maçlar gönderiliyor.",
+        "gui.desc.logout": "Bu bilgisayardan çıkış yapılıyor...",
+        "gui.desc.need_setup": "Ayarlar'dan LoL klasörünü ve hesabını gir.",
+        "gui.desc.need_login": "Collector hesabınla çalışır. Ayarlar sayfasından giriş yap.",
+        "gui.desc.expired": "Girişin artık geçerli değil. Maçlar outbox'ta tutuluyor, yeniden "
+                            "giriş yapınca gönderilecek.",
+        "gui.desc.no_groups": "Hesabının henüz grubu yok — önce bir grupta maç oyna.",
+        # -- pencere düzeni (UI CHANGES 7) --
+        "gui.tab.home": "Ana sayfa",
+        "gui.tab.matches": "Maçlar",
+        "gui.tab.log": "Günlük",
+        "gui.home.status": "Durum",
+        "gui.home.recent": "Son maçlar",
+        "gui.home.no_matches": "Bu bilgisayardan henüz maç gönderilmedi.",
+        "gui.home.go_settings": "Ayarlara git",
+        "gui.home.relogin": "Yeniden giriş yap",
+        "gui.matches.title": "Maçlar",
+        "gui.matches.note": "Bu bilgisayardan gönderilen maçlar (son 50). Durum, gönderim "
+                            "anındaki durumdur.",
+        "gui.log.title": "Günlük",
+        "gui.header.client_open": "client açık",
+        "gui.header.client_closed": "client kapalı",
+        "gui.account.none": "Giriş yok",
+        "gui.groups.title": "Gruplar",
+        "gui.groups.admin": "yönetici",
+        "gui.conn.title": "Bağlantı",
+        "gui.conn.client": "LoL client",
+        "gui.conn.open": "açık",
+        "gui.conn.closed": "kapalı",
+        "gui.conn.server": "Sunucu",
+        "gui.conn.reachable": "ulaşılıyor",
+        "gui.conn.unreachable": "ulaşılamıyor",
+        "gui.conn.need_login": "giriş gerekli",
+        "gui.conn.pending": "Gönderilmeyi bekleyen",
+        "gui.conn.pending_count": "{count} maç",
+        "gui.conn.version": "Sürüm",
+        "gui.conn.up_to_date": "{version} · güncel",
+        "gui.conn.new_version": "yeni sürüm {version} — indir",
+        "gui.chip.pending": "Onay bekliyor",
+        "gui.chip.approved": "Onaylandı",
+        "gui.chip.rejected": "Reddedildi",
+        "gui.chip.failed": "Gönderilemedi",
+        "gui.chip.sent": "Gönderildi",
+        "gui.card.win": "Galibiyet",
+        "gui.card.loss": "Mağlubiyet",
+        "gui.card.unknown": "Sonuç yok",
+        "gui.card.title": "Özel maç · Sihirdar Vadisi",
+        "gui.card.yesterday": "dün",
+        "gui.months": "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara",
+        # -- kurulum sayfası (UI CHANGES 7.b) --
+        "gui.setup.title_first": "İlk kurulum",
+        "gui.setup.title_relogin": "Yeniden giriş",
+        "gui.setup.intro_first": "LoL klasörünü kontrol et, sonra site hesabınla giriş yap. API "
+                                 "anahtarı gerekmez.",
+        "gui.setup.intro": "Ayarları değiştirip kaydet. Şifren hiçbir zaman saklanmaz.",
+        "gui.setup.intro_relogin": "Girişin artık geçerli değil. Yeniden giriş yap — çalışan iş "
+                                   "sürer ve bekleyen maçları gönderir.",
+        "gui.setup.lol_dir": "LoL klasörü",
+        "gui.setup.browse": "Gözat...",
+        "gui.setup.lol_not_found": "LoL klasörü otomatik bulunamadı — Gözat ile seç (ör. "
+                                   "C:\\Riot Games\\League of Legends).",
+        "gui.setup.lol_no_marker": "Klasör var ama LoL klasörüne benzemiyor (LeagueClient.exe / "
+                                   "lockfile yok). Yine de kaydedilir.",
+        "gui.setup.client_id": "Cihaz adı",
+        "gui.setup.client_id_hint": "Hesap sayfanda ve collector durum sayfasında görünür.",
+        "gui.setup.account": "Hesap",
+        "gui.setup.password_hint": "Görünmez, saklanmaz.",
+        "gui.setup.signed_in": "Giriş yapıldı: {name} ({email})",
+        "gui.setup.save_login": "Kaydet ve giriş yap",
+        "gui.setup.save": "Kaydet",
+        "gui.setup.login": "Giriş yap",
+        "gui.setup.cancel": "Vazgeç",
+        "gui.setup.advanced": "Gelişmiş",
+        "gui.setup.backend": "Sunucu adresi",
+        "gui.setup.key_setup_hint": "Yalnız üyelerinin henüz hesabı olmayan YENİ bir grubu "
+                                    "başlatmak için (maçlar yönetici onayı bekler).",
+        "gui.setup.saved": "Ayarlar kaydedildi: {path}",
+        "gui.setup.error.url_signed_in": "Giriş yapılmışken sunucu değiştirilemez — önce çıkış "
+                                         "yap.",
+        "gui.setup.error.email_empty": "E-postanı gir.",
+        "gui.setup.error.email_invalid": "Bu bir e-posta adresine benzemiyor.",
+        "gui.setup.error.password_empty": "Şifreni gir.",
+        "gui.setup.error.save": "Ayarlar kaydedilemedi ({error}).",
         "gui.btn.live_start": "Canlı Başlat",
         "gui.btn.live_stop": "Canlı Durdur",
         "gui.btn.backfill": "Maçları Tara",
@@ -534,10 +717,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.summary.backfill": "{scanned} maç tarandı, {customs} custom, "
                                 "{sent} gönderildi, {errors} hata",
         "gui.update.banner": "Yeni sürüm {version} çıktı — İndir",
-        "gui.update.button": "İndir",
         "gui.update.open_failed": "Tarayıcı açılamadı ({error}). İndirme adresi: {url}",
-        "gui.wizard.title": "Collector kurulumu",
-        "gui.wizard.cancelled": "Kurulum iptal edildi, ayarlar değişmedi.",
         "gui.close.title": "Kapatılsın mı?",
         "gui.close.question": "{job} hâlâ çalışıyor. Durdurulup pencere kapatılsın mı?",
         # -- çoklu grup (GÖREV 36) --
@@ -553,7 +733,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "groups.error.first_not_deletable": "İlk grup silinemez (anahtarı ayar dosyasında; "
                                             "Ayarlar'dan değiştirilir). Adını "
                                             "değiştirebilirsin.",
-        "gui.groups.label": "Grup:",
         "gui.groups.selected": "Seçili grup: {label}",
         "gui.groups.save_failed": "Grup ayarları kaydedilemedi: {error}",
         "gui.groups.orphan_outbox": "UYARI: silinmiş bir grubun ({group_id}) {count} "
@@ -631,13 +810,9 @@ MESSAGES: dict[str, dict[str, str]] = {
                              "şifren saklanmaz.",
         "gui.login.email": "E-posta:",
         "gui.login.password": "Şifre:",
-        "gui.login.label": "Cihaz adı:",
-        "gui.login.button": "Giriş yap",
         "gui.login.working": "Giriş yapılıyor...",
-        "gui.account.heading": "Hesap: {email}",
         "gui.account.groups_none": "Henüz grubun yok (önce bir grupta maç oyna).",
-        "gui.account.logout": "Çıkış",
-        "gui.account.relogin": "Yeniden giriş",
+        "gui.account.logout": "Çıkış yap",
         "gui.account.logout_title": "Çıkış yapılsın mı?",
         "gui.account.logout_question": "Bu bilgisayarda {email} hesabından çıkılsın mı?",
         "gui.account.logout_pending": "\n\n{count} bekleyen maç outbox'ta kalır, yeniden "
@@ -823,45 +998,9 @@ def persist_language(lang: str, env_path: Path) -> None:
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def prompt_language(input_fn: Optional[Callable[[str], str]] = None) -> str:
-    """Contract §1'deki İngilizce soru; tr/en dışındaki her girişte tekrar sorar.
-
-    Girdi tükenirse (EOF) sonsuz döngüye girmemek için varsayılan dil döner.
-    `input_fn` verilmezse `input` ÇAĞRI anında çözülür (geç bağlama) — böylece
-    testler `builtins.input`'u monkeypatch'leyebilir, import sırası fark etmez.
-    """
-    read = input_fn if input_fn is not None else input
-    while True:
-        try:
-            answer = read(LANGUAGE_PROMPT)
-        except EOFError:
-            return DEFAULT_LANGUAGE
-        normalized = (answer or "").strip().lower()
-        if normalized in SUPPORTED_LANGUAGES:
-            return normalized
-
-
-def resolve_language(
-    env_path: Optional[Path] = None,
-    input_fn: Optional[Callable[[str], str]] = None,
-    *,
-    allow_prompt: bool = True,
-) -> str:
-    """Dil çözümü: config'deki `LANGUAGE` → yoksa (izin varsa) prompt + persist.
-
-    - Config dosyasında geçerli bir `LANGUAGE` varsa sessizce kullanılır.
-    - Dosya var ama alan yoksa ve `allow_prompt` ise soru sorulur, yanıt aynı
-      dosyaya yazılır.
-    - Dosya hiç yoksa geçerli dil (varsayılan `tr`) korunur — ilk `.env`'i
-      sihirbaz yazar ve dil sorusunu ilk soru olarak kendisi sorar.
-    """
+def resolve_language(env_path: Optional[Path] = None) -> str:
+    """Dil çözümü (contract §1/§3, REVİZE 2026-12-04): config'deki `LANGUAGE` → yoksa `tr`.
+    Soru SORULMAZ; config dosyasına da bir şey yazılmaz."""
     path = env_path if env_path is not None else find_env_file()
-    if path is not None and path.is_file():
-        existing = language_from_env_file(path)
-        if existing:
-            return set_language(existing)
-        if allow_prompt:
-            lang = set_language(prompt_language(input_fn))
-            persist_language(lang, path)
-            return lang
-    return get_language()
+    existing = language_from_env_file(path) if path is not None and path.is_file() else None
+    return set_language(existing or DEFAULT_LANGUAGE)

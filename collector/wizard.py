@@ -1,8 +1,7 @@
 """İlk açılış sihirbazı (GÖREV 5) + backend erişim doğrulaması.
 
-`.env` yoksa (frozen'da exe'nin yanında) kullanıcıya önce dil (GÖREV 6,
-contract §1: sihirbazın İLK sorusu İngilizce dil seçimidir; config'de
-`LANGUAGE` varsa sorulmaz), sonra üç şey sorulur:
+`.env` yoksa (frozen'da exe'nin yanında) şunlar sorulur (dil SORULMAZ — i18n contract §1
+REVİZE 2026-12-04: config'deki `LANGUAGE`, yoksa `tr`; `.env`'e o yazılır):
 
 1. BACKEND_URL — varsayılan canlı adres, Enter = kabul.
 2. API_KEY — zorunlu, boş geçilemez.
@@ -33,11 +32,11 @@ import httpx
 
 from .config import app_dir, hostname_client_id, normalize_client_id
 from .i18n import (
+    DEFAULT_LANGUAGE,
     LANGUAGE_KEY,
     get_language,
     language_from_env_file,
     msg,
-    prompt_language,
     set_language,
 )
 
@@ -279,11 +278,87 @@ def _ask(prompt: str, input_fn: Reader) -> str:
         return ""
 
 
+# --------------------------------------------------------------------------- #
+# Ortak doğrulama + kaydetme (UI CHANGES 7.b): CLI sihirbazı VE pencere içi kurulum formu
+# aynı fonksiyonları çağırır — kural tek yerdedir.
+# --------------------------------------------------------------------------- #
+
+
+def normalize_backend_url(raw: Optional[str]) -> tuple[str, bool]:
+    """Boş → varsayılan adres; sondaki `/` atılır; şema yoksa `https://` eklenir.
+    `(adres, şema_eklendi_mi)` döner."""
+    url = (raw or "").strip().rstrip("/") or DEFAULT_BACKEND_URL
+    if not url.startswith(("http://", "https://")):
+        return "https://" + url, True
+    return url, False
+
+
+@dataclass(frozen=True)
+class LolDirCheck:
+    """LoL klasörü doğrulaması. `error` doluysa değer KABUL EDİLMEZ; `warning` doluysa
+    kabul edilir ama kullanıcı uyarılır (klasör var, işaret dosyası yok)."""
+
+    path: Optional[Path]
+    error: Optional[str] = None  # i18n anahtarı
+    warning: Optional[str] = None  # i18n anahtarı
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
+def check_lol_dir(raw: Optional[str]) -> LolDirCheck:
+    text = (raw or "").strip().strip('"')
+    if not text:
+        return LolDirCheck(None, error="wizard.lol_dir_empty")
+    candidate = Path(text)
+    if looks_like_lol_dir(candidate):
+        return LolDirCheck(candidate)
+    if candidate.is_dir():
+        return LolDirCheck(candidate, warning="wizard.lol_dir_no_marker")
+    return LolDirCheck(candidate, error="wizard.lol_dir_missing")
+
+
+def client_id_or_default(raw: Optional[str]) -> str:
+    """Cihaz kimliği: trim + 64'e kırpma; boşsa hostname (GÖREV 13)."""
+    return normalize_client_id(raw) or hostname_client_id()
+
+
+def existing_settings(env_path: Optional[Path]) -> dict[str, str]:
+    """Var olan `.env` değerleri (form ön-doldurma); dosya yoksa boş sözlük."""
+    if env_path is None:
+        return {}
+    from .config import _load_env_file  # döngüsüz: config i18n'i yalnız geç import eder
+
+    return _load_env_file(env_path)
+
+
+def save_settings(
+    target: Path,
+    *,
+    backend_url: str,
+    lol_dir: str,
+    client_id: str,
+    api_key: Optional[str] = None,
+) -> Path:
+    """`.env`'i yazar. `api_key=None` → dosyadaki mevcut anahtar KORUNUR (hesap modu;
+    anahtar sorulmaz). Dil satırı geçerli dildir."""
+    if api_key is None:
+        api_key = (existing_settings(target).get("API_KEY") or "").strip()
+    values = {
+        "BACKEND_URL": backend_url,
+        "API_KEY": api_key,
+        "LOL_DIR": lol_dir,
+        CLIENT_ID_KEY: client_id,
+        LANGUAGE_KEY: get_language(),
+    }
+    return write_env(target, values)
+
+
 def _ask_backend_url(input_fn: Reader, print_fn: Printer) -> str:
     answer = _ask(msg("wizard.ask_backend_url", default=DEFAULT_BACKEND_URL), input_fn)
-    url = (answer or DEFAULT_BACKEND_URL).strip().rstrip("/")
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
+    url, scheme_added = normalize_backend_url(answer)
+    if scheme_added:
         print_fn(msg("wizard.scheme_added", url=url))
     return url
 
@@ -313,17 +388,13 @@ def _ask_lol_dir(input_fn: Reader, print_fn: Printer, max_tries: int = 5) -> str
         print_fn(msg("wizard.lol_dir_not_found"))
 
     for _ in range(max_tries):
-        raw = _ask(msg("wizard.ask_lol_dir"), input_fn)
-        if not raw:
-            print_fn(msg("wizard.lol_dir_empty"))
+        checked = check_lol_dir(_ask(msg("wizard.ask_lol_dir"), input_fn))
+        if checked.error:
+            print_fn(msg(checked.error, path=checked.path))
             continue
-        candidate = Path(raw.strip().strip('"'))
-        if looks_like_lol_dir(candidate):
-            return str(candidate)
-        if candidate.is_dir():
-            print_fn(msg("wizard.lol_dir_no_marker"))
-            return str(candidate)
-        print_fn(msg("wizard.lol_dir_missing", path=candidate))
+        if checked.warning:
+            print_fn(msg(checked.warning))
+        return str(checked.path)
     raise SystemExit(msg("wizard.lol_dir_aborted"))
 
 
@@ -333,10 +404,7 @@ def _ask_client_id(input_fn: Reader, print_fn: Printer) -> str:
     Boş/yalnız-boşluk yanıt hostname'e düşer; değer trim'lenip 64'e kırpılır.
     """
     default = hostname_client_id()
-    answer = normalize_client_id(_ask(msg("wizard.ask_client_id", default=default), input_fn))
-    if not answer:
-        return default
-    return answer
+    return client_id_or_default(_ask(msg("wizard.ask_client_id", default=default), input_fn))
 
 
 def render_env(values: dict[str, str]) -> str:
@@ -391,13 +459,9 @@ def run_wizard(
 
     kept_api_key = "" if ask_api_key else (_load_env_file(target).get("API_KEY") or "").strip()
 
-    # Contract §1: sihirbazın İLK sorusu İngilizce dil seçimidir; hedef config'de
-    # LANGUAGE zaten varsa sessizce kullanılır ve soru tekrar sorulmaz.
+    # Contract §1 (REVİZE 2026-12-04): dil SORULMAZ — hedef config'deki LANGUAGE, yoksa tr.
     existing_lang = language_from_env_file(target) if target.is_file() else None
-    if existing_lang:
-        set_language(existing_lang)
-    else:
-        set_language(prompt_language(input_fn))
+    set_language(existing_lang or DEFAULT_LANGUAGE)
 
     print_fn("")
     print_fn("=" * 62)
@@ -412,14 +476,9 @@ def run_wizard(
     lol_dir = _ask_lol_dir(input_fn, print_fn)
     client_id = _ask_client_id(input_fn, print_fn)
 
-    values = {
-        "BACKEND_URL": backend_url,
-        "API_KEY": api_key,
-        "LOL_DIR": lol_dir,
-        CLIENT_ID_KEY: client_id,
-        LANGUAGE_KEY: get_language(),
-    }
-    write_env(target, values)
+    save_settings(
+        target, backend_url=backend_url, lol_dir=lol_dir, client_id=client_id, api_key=api_key
+    )
 
     masked = api_key[:3] + "*" * max(0, len(api_key) - 3)
     print_fn("")

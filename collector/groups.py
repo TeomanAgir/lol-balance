@@ -52,6 +52,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 
 import httpx
 
+from . import history
 from .config import Config
 from .i18n import msg
 from .roster import KnownRoster, fetch_players, load_seed_roster, roster_from_players
@@ -448,6 +449,27 @@ class GroupRouter:
         self._legacy_warned: Optional[int] = None
         #: Son gönderimin durumu (`Sender.last_status` ile aynı anlam).
         self.last_status: Optional[str] = None
+        # UI CHANGES 7.c: hesap modunda her gönderim sonucu yerel maç geçmişine işlenir
+        # (pencere ve CLI aynı yoldan; kimlik bilgisi yazılmaz — bkz. history.py).
+        if self.settings.account:
+            for profile in self.settings.profiles:
+                self._senders[profile.id].on_result = self._history_recorder(profile)
+
+    def _history_recorder(self, profile: GroupProfile) -> Callable[[dict[str, Any], SendOutcome], None]:
+        sender = self._senders[profile.id]
+
+        def record(payload: dict[str, Any], outcome: SendOutcome) -> None:
+            linked = getattr(getattr(self.config, "auth", None), "linked_puuids", None) or ()
+            entry = history.entry_from_payload(
+                payload,
+                group=profile.group or profile.id,
+                group_label=profile.label,
+                status=history.outcome_status(outcome.value, sender.last_status),
+                linked_puuids=linked,
+            )
+            history.record(getattr(self.config, "history_path", None), entry)
+
+        return record
 
     # --- erişim ---
 
@@ -625,6 +647,8 @@ class GroupRouter:
                 path.unlink(missing_ok=True)
             elif outcome is SendOutcome.REJECTED:
                 move_to_rejected(path, sender.last_reason)
+            if outcome in (SendOutcome.OK, SendOutcome.REJECTED):
+                sender.notify_result(payload, outcome)
             else:
                 break  # sunucu erişilemez / oturum düştü / üyelik yok: kalanlar sonra
         if unroutable and unroutable != self._legacy_warned:

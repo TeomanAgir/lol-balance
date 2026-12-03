@@ -15,3 +15,7 @@ groups.json.tmp
 # GÖREV 39 — şifreli cihaz token'ı (DPAPI; asla commit'lenmez)
 account.dat
 account.dat.tmp
+
+# UI CHANGES 7 — yerel maç geçmişi (kişisel kullanım verisi; commit'lenmez)
+history.json
+history.json.tmp

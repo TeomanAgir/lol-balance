@@ -116,6 +116,8 @@ class Config:
     seed_roster_path: Path = field(default_factory=lambda: app_dir() / "seed_roster.json")
     #: GÖREV 36: ek grup profilleri + etiketler + seçili grup (bkz. groups.py).
     groups_path: Path = field(default_factory=lambda: app_dir() / "groups.json")
+    #: UI CHANGES 7.c: pencerenin "Son maçlar" kaynağı (kimlik bilgisi içermez; history.py).
+    history_path: Path = field(default_factory=lambda: app_dir() / "history.json")
     #: GÖREV 39: hesapla giriş. `auth` doluysa (hesap modu) TÜM backend istekleri
     #: `Authorization: Bearer` + `X-Group: <group_name>` ile atılır, `X-API-Key` HİÇ
     #: gönderilmez. `auth` paylaşılan, değişebilir bir oturum nesnesidir (account.AuthState):
