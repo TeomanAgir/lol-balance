@@ -1,11 +1,23 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-03 (orkestratör, GÖREV 41 başladı)
+Son güncelleme: 2026-12-03 (orkestratör, GÖREV 41 canlıda; collector tarama düzeltmesi PR'da)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-03)
 "İlk baş backend'i sağlamlaştırmadan UI kısmına girmeyeceğiz." Arayüzde yalnız sistemin
 çalışması için gereken, mevcut konsepte uygun ekranlar yapılır; UI/UX toparlama turu BEKLİYOR.
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda."
+
+## 2026-12-03: collector — 10 oyunculu olmayan özel maç taramayı kesiyordu (branch `fix/collector-4v4-tarama`)
+- Teoman 0.5.0 deneme exe'sini çalıştırdı, tarama hata verdi. Kök neden: son 14 gündeki bir 4v4
+  özel maç `MatchPayload` doğrulamasında `ValidationError` attı; çağıranlar yalnız
+  `NormalizeError` yakaladığı için tarama yarıda kesildi ve bulunan geçerli maçlar gönderilmedi.
+  Hata 0.4.0'da da vardı (normalizer/models o sürümden beri aynı) — yeni değil, şimdi yakalandı.
+- Düzeltme: maç başına yalıtım + 10 oyuncu dışı maç temiz atlama (`context/20-collector.md`
+  "Tarama dayanıklılığı"). Collector testleri 642 → 648.
+- Orkestratör doğrulaması: aynı akış kaynaktan, gerçek LoL client'ına karşı, gönderimler araya
+  girilerek koşuldu — önce: çöküş; sonra: 4v4 atlandı, 3 geçerli maç gönderim aşamasına ulaştı.
+- GÖREV 41 PR #96 merge edildi ve CANLIDA (aşağıdaki "PR bekliyor" başlığı tarihseldir).
+  `v0.5.0` etiketi bu düzeltme main'e girdikten SONRA atılır.
 
 ## 2026-12-03: GÖREV 41 — yönetim katmanı — YAZILDI, PR bekliyor (branch `feat/g41-yonetim`)
 - Spec: `docs/admin_contract.md` (ONAYLI; kararlar CHANGE_REQUESTS 2026-12-03).
