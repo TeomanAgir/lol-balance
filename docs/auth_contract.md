@@ -326,7 +326,9 @@ PUT /profiles/me/showcase   {badges: [{group, badge}], pinned_match: {group, mat
     `(kills + assists) / max(1, deaths)`; K/D/A'dan biri `null` ise maç bu süzgeçle eşleşmez.
   - `sort=newest|oldest|kda_desc|kda_asc|duration_desc|duration_asc` (varsayılan `newest`).
     Eşitlikte ikincil sıra her zaman `played_at` azalan + grup + maç id'dir (deterministik);
-    KDA sıralarında oranı hesaplanamayan maçlar sona düşer.
+    KDA sıralarında oranı hesaplanamayan, süre sıralarında `duration_s`'i `null` olan maçlar
+    (iki yönde de) sona düşer. `result`, `position`, `sort` değerleri tam eşleşir (büyük/küçük
+    harf duyarlı); `champion` 1–64 karakter.
   Süzgeçler VE'lenir. Geçersiz değer `422`. İmleç opaktır ve üretildiği süzgeç + sıralamaya
   bağlıdır: başka süzgeç/sıralamayla gönderilen imleç `422`. Yanıta `total` eklenir: geçerli
   süzgeçle eşleşen toplam maç sayısı (sayfadan bağımsız; UI "N maç" yazısı için).
