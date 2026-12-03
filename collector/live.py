@@ -21,6 +21,7 @@ from .config import Config
 from .lcu import LcuClient
 from .normalizer import (
     NormalizeError,
+    NotFiveVFiveError,
     champion_map_from_summary,
     is_custom,
     is_summoners_rift,
@@ -164,6 +165,10 @@ class LiveRunner:
                 return False
             try:
                 payload = normalize_eog(eog, self._now(), self._get_champion_map())
+            except NotFiveVFiveError as exc:
+                log.info("Not a 10-player match, skipping: %s (players=%d)", game_id, exc.player_count)
+                self._process(game_id, eog, None)
+                return False
             except NormalizeError as exc:
                 log.error("Could not normalize: %s", exc)
                 self._process(game_id, eog, None)
@@ -201,6 +206,11 @@ class LiveRunner:
             return False
         try:
             payload = normalize_match_history_game(game, self._get_champion_map())
+        except NotFiveVFiveError as exc:
+            log.info("Not a 10-player match (fallback), skipping: %s (players=%d)",
+                     game_id, exc.player_count)
+            self._process(game_id, game, None)
+            return False
         except NormalizeError as exc:
             log.error("Could not normalize (fallback): %s", exc)
             self._process(game_id, game, None)

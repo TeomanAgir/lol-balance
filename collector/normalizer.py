@@ -13,12 +13,35 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from pydantic import ValidationError
+
 from .models import VALID_POSITIONS, MatchPayload, Participant, Stats
 from .role_infer import infer_positions, position_for
 
 
 class NormalizeError(Exception):
     """Ham payload contract'a çevrilemiyor (eksik/bozuk alan)."""
+
+
+class NotFiveVFiveError(NormalizeError):
+    """Maç 10 oyunculu değil (ör. 4v4 özel maç): hata değil, kapsam dışı — çağıran
+    sessizce atlar. `NormalizeError` alt sınıfıdır; ayrı yakalanmazsa hata sayılır."""
+
+    def __init__(self, game_id: Any, player_count: int):
+        super().__init__(f"not a 10-player match (gameId={game_id}, players={player_count})")
+        self.game_id = game_id
+        self.player_count = player_count
+
+
+def _build_payload(game_id: Any, **fields: Any) -> MatchPayload:
+    """MatchPayload kurar; 10 oyuncu dışı → NotFiveVFiveError, diğer şema ihlali → NormalizeError."""
+    count = len(fields.get("participants") or [])
+    if count != 10:
+        raise NotFiveVFiveError(game_id, count)
+    try:
+        return MatchPayload(**fields)
+    except ValidationError as exc:
+        raise NormalizeError(f"payload failed schema validation (gameId={game_id}): {exc}") from exc
 
 
 # stat adı → ham payload'da denenecek anahtarlar (sıra: legacy EOG, match-history camelCase)
@@ -407,7 +430,8 @@ def normalize_eog(
     if winner_team not in (100, 200):
         raise NormalizeError(f"Could not determine the winning team (gameId={game_id})")
 
-    return MatchPayload(
+    return _build_payload(
+        game_id,
         source_game_id=str(game_id),
         played_at=to_utc_z(eog_end_datetime(raw) or captured_at),
         duration_s=_duration_seconds(duration_raw),
@@ -520,7 +544,8 @@ def normalize_match_history_game(
         raise NormalizeError(f"Could not determine match time (gameId={game_id})")
     played_at = to_utc_z(created + timedelta(seconds=duration_s))
 
-    return MatchPayload(
+    return _build_payload(
+        game_id,
         source_game_id=str(game_id),
         played_at=played_at,
         duration_s=duration_s,

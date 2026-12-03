@@ -35,6 +35,7 @@ from .groups import GroupRouter
 from .lcu import LcuClient
 from .normalizer import (
     NormalizeError,
+    NotFiveVFiveError,
     champion_map_from_summary,
     game_creation_datetime,
     is_custom,
@@ -67,6 +68,7 @@ class BackfillStats:
     skipped_roster: int = 0
     skipped_remake: int = 0
     skipped_non_sr: int = 0  # custom ama Sihirdar Vadisi değil (ARAM/URF vb.)
+    skipped_not_5v5: int = 0  # SR custom ama 10 oyunculu değil (ör. 4v4): kapsam dışı, hata değil
     errors: list[str] = field(default_factory=list)
     #: GÖREV 36: grup kimliği → gönderilen maç (yalnız GroupRouter ile dolar).
     sent_by_group: dict[str, int] = field(default_factory=dict)
@@ -139,6 +141,28 @@ def _iter_sr_customs(
             yield game_id, full
 
 
+def _normalize_isolated(
+    full: dict[str, Any], game_id: Any, champion_map: Optional[dict[int, str]], stats: BackfillStats
+) -> Optional[Any]:
+    """Maç başına yalıtılmış normalizasyon: None döner = bu maç atlandı, tarama sürer.
+
+    10 oyunculu olmayan maç kapsam dışıdır (`skipped_not_5v5`, hata sayılmaz);
+    diğer her başarısızlık gerçek bir beklenmedik durumdur (`stats.errors`).
+    """
+    try:
+        return normalize_match_history_game(full, champion_map)
+    except NotFiveVFiveError as exc:
+        stats.skipped_not_5v5 += 1
+        log.info("Not a 10-player match, skipping: %s (players=%d)", game_id, exc.player_count)
+    except NormalizeError as exc:
+        stats.errors.append(f"{game_id}: {exc}")
+        log.error("Could not normalize (%s): %s", game_id, exc)
+    except Exception as exc:  # noqa: BLE001 — tek maç taramayı ASLA kesmez
+        stats.errors.append(f"{game_id}: unexpected error ({exc})")
+        log.exception("Unexpected error while normalizing (%s)", game_id)
+    return None
+
+
 def run_backfill(
     config: Config,
     lcu: LcuClient,
@@ -170,6 +194,12 @@ def run_backfill(
     candidates: list[tuple[Any, Optional[str]]] = []
 
     for game_id, full in _iter_sr_customs(lcu, puuid, stats, since):
+        # Kapsam dışı (ör. 4v4) maç roster filtresine takılmadan, tek tutarlı sayaçla atlanır.
+        players = len(full.get("participants") or [])
+        if players != 10:
+            stats.skipped_not_5v5 += 1
+            log.info("Not a 10-player match, skipping: %s (players=%d)", game_id, players)
+            continue
         pairs = mh_identity_pairs(full)
         if router is not None:
             target: Optional[str] = router.route_pairs(pairs, rosters)
@@ -189,11 +219,8 @@ def run_backfill(
             log.info("Remake skipped (%s): no winner and duration < 300 s", game_id)
             continue
 
-        try:
-            payload = normalize_match_history_game(full, champion_map)
-        except NormalizeError as exc:
-            stats.errors.append(f"{game_id}: {exc}")
-            log.error("Could not normalize (%s): %s", game_id, exc)
+        payload = _normalize_isolated(full, game_id, champion_map, stats)
+        if payload is None:
             continue
 
         archive_raw(config, str(game_id), full)
@@ -214,9 +241,9 @@ def run_backfill(
     log.info(
         "Backfill finished: %d matches scanned, %d custom, %d sent, "
         "%d blocked by roster filter, %d remakes skipped, "
-        "%d non-Summoner's-Rift skipped, %d errors",
+        "%d non-Summoner's-Rift skipped, %d non-10-player skipped, %d errors",
         stats.scanned, stats.customs, stats.sent, stats.skipped_roster,
-        stats.skipped_remake, stats.skipped_non_sr, len(stats.errors),
+        stats.skipped_remake, stats.skipped_non_sr, stats.skipped_not_5v5, len(stats.errors),
     )
     return stats
 
@@ -280,11 +307,8 @@ def scan_first_setup(
         if mh_is_remake(full):
             stats.skipped_remake += 1
             continue
-        try:
-            payload = normalize_match_history_game(full, champion_map)
-        except NormalizeError as exc:
-            stats.errors.append(f"{game_id}: {exc}")
-            log.error("Could not normalize (%s): %s", game_id, exc)
+        payload = _normalize_isolated(full, game_id, champion_map, stats)
+        if payload is None:
             continue
         body = payload.model_dump()
         participants = sorted(
@@ -307,9 +331,9 @@ def scan_first_setup(
     result.candidates.sort(key=lambda c: c.played_at, reverse=True)
     log.info(
         "First-setup scan finished: %d matches scanned, %d listed, %d remakes skipped, "
-        "%d non-Summoner's-Rift skipped, %d errors (nothing sent)",
+        "%d non-Summoner's-Rift skipped, %d non-10-player skipped, %d errors (nothing sent)",
         stats.scanned, len(result.candidates), stats.skipped_remake,
-        stats.skipped_non_sr, len(stats.errors),
+        stats.skipped_non_sr, stats.skipped_not_5v5, len(stats.errors),
     )
     return result
 
