@@ -6,7 +6,8 @@ metninde taşınır; güncel parametrelerden farklı bir özet girişte doğrula
 
 Bellek: scrypt ~128·r·N bayt kullanır (N=2^15, r=8 → 32 MiB). Pod limiti
 512 MiB olduğu için eşzamanlı özet sayısı bir semaforla sınırlanır
-(MAX_CONCURRENT × ~32 MiB). `hashlib.scrypt`'in varsayılan `maxmem`'i
+(MAX_CONCURRENT × ~32 MiB); yuva bekleyen kuyruk da sınırlıdır (MAX_QUEUE,
+QUEUE_TIMEOUT_S → PasswordHashBusy / 503). `hashlib.scrypt`'in varsayılan `maxmem`'i
 (32 MiB) bu parametrelere YETMEZ; sınır açıkça verilir.
 
 Şifre, tuz ve özet LOG'A YAZILMAZ.
@@ -32,6 +33,25 @@ DKLEN = 32
 MAX_CONCURRENT = 4
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
 
+# Şifre özeti kuyruğu (auth_contract §3 "Şifre özeti kuyruğu", GÖREV 40): yuva
+# bekleyen istek sayısı ve bekleme süresi de sınırlıdır. Senkron uçlar anyio'nun
+# iş parçacığı havuzunda (varsayılan 40) koşar; süresiz bekleyenler havuzu
+# doldurup BÜTÜN uygulamayı durdurabilirdi. Sınır dolunca PasswordHashBusy →
+# HTTP 503 + Retry-After (main.create_app). Değerler çağrı anında okunur
+# (testler monkeypatch'ler).
+MAX_QUEUE = 8
+QUEUE_TIMEOUT_S = 5.0
+BUSY_RETRY_AFTER_S = 2
+BUSY_DETAIL = "Sunucu şu an yoğun; lütfen birkaç saniye sonra tekrar deneyin."
+
+_queue_lock = threading.Lock()
+_waiting = 0
+
+
+class PasswordHashBusy(Exception):
+    """Özet yuvaları dolu ve kuyruk dolu/bekleme süresi aşıldı (→ 503).
+    Başarısız kimlik denemesi SAYILMAZ (auth_contract §3)."""
+
 # Şifresiz hesap (create-sysadmin, auth_contract §5.2) için özet yerine konan
 # işaret: hiçbir şifreyle doğrulanmaz; şifre sıfırlama bağlantısıyla belirlenir.
 UNUSABLE_PASSWORD = "!"
@@ -50,8 +70,28 @@ def _maxmem(log2n: int, r: int, p: int) -> int:
     return 2 * 128 * r * ((1 << log2n) + p + 2) + (1 << 20)
 
 
+def _acquire_slot() -> None:
+    """Özet yuvası al; boş yuva yoksa sınırlı kuyrukta sınırlı süre bekle.
+    Alınamazsa PasswordHashBusy (yuva ALINMAMIŞ olur)."""
+    global _waiting
+    if _slots.acquire(blocking=False):
+        return
+    with _queue_lock:
+        if _waiting >= MAX_QUEUE:
+            raise PasswordHashBusy
+        _waiting += 1
+    try:
+        acquired = _slots.acquire(timeout=QUEUE_TIMEOUT_S)
+    finally:
+        with _queue_lock:
+            _waiting -= 1
+    if not acquired:
+        raise PasswordHashBusy
+
+
 def _derive(password: str, salt: bytes, log2n: int, r: int, p: int, dklen: int) -> bytes:
-    with _slots:
+    _acquire_slot()
+    try:
         return hashlib.scrypt(
             password.encode("utf-8"),
             salt=salt,
@@ -61,6 +101,8 @@ def _derive(password: str, salt: bytes, log2n: int, r: int, p: int, dklen: int) 
             dklen=dklen,
             maxmem=_maxmem(log2n, r, p),
         )
+    finally:
+        _slots.release()
 
 
 def _b64(data: bytes) -> str:
@@ -100,11 +142,18 @@ def _dummy() -> str:
     """Hesap bulunmadığında/özet kullanılamadığında AYNI maliyette iş yapmak
     için güncel parametreli sabit bir özet (zamanlama farkı sızmasın)."""
     global _dummy_hash
+    current = (SCRYPT_LOG2_N, SCRYPT_R, SCRYPT_P)
     with _dummy_lock:
-        current = (SCRYPT_LOG2_N, SCRYPT_R, SCRYPT_P)
-        if _dummy_hash is None or _parse(_dummy_hash)[:3] != current:
-            _dummy_hash = hash_password(secrets.token_urlsafe(16))
-        return _dummy_hash
+        cached = _dummy_hash
+    if cached is not None and _parse(cached)[:3] == current:
+        return cached
+    # Özet kilit DIŞINDA üretilir (GÖREV 40): kilit beklemesi özet kuyruğunun
+    # sınırını (MAX_QUEUE/QUEUE_TIMEOUT_S) delmesin. Yarışta iki iş parçacığı
+    # ayrı sahte özet üretebilir — zararsız, sonuncusu kalır.
+    fresh = hash_password(secrets.token_urlsafe(16))
+    with _dummy_lock:
+        _dummy_hash = fresh
+    return fresh
 
 
 def verify_password(password: str, stored: Optional[str]) -> tuple[bool, bool]:

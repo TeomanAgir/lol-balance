@@ -24,9 +24,8 @@ from ..config import Settings
 WEB_SESSION_TTL = timedelta(days=30)
 DEVICE_SESSION_TTL = timedelta(days=180)
 INVITE_TTL = timedelta(days=14)
-# auth_contract sıfırlama bağlantısının ömrünü TANIMLAMIYOR; karar (rapor
-# edildi): e-postayla, elle (/sys) ve create-sysadmin ile üretilen bağlantılar
-# için tek değer.
+# auth_contract §3 "Sıfırlama bağlantısının ömrü": 24 saat — e-postayla, elle
+# (/sys) ve create-sysadmin ile üretilen bağlantılar için tek değer.
 RESET_TTL = timedelta(hours=24)
 
 SESSION_TTL = {"web": WEB_SESSION_TTL, "device": DEVICE_SESSION_TTL}

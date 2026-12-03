@@ -90,3 +90,13 @@ Anahtar değerleri yalnız k8s secret'ında / yerel `.env`'de yaşar, repoya yaz
   denemeden sonra uç `429` + `Retry-After` döner. Başarılı doğrulama sayacı sıfırlar.
   Sayaç süreç belleğindedir (tek replica); sabitler `app/deps.py` modül seviyesindedir
   ve testler monkeypatch ile kısaltabilir.
+- **Hesap hız sınırı + eşzamanlılık (GÖREV 39/40, auth_contract §3):** hesap uçları
+  aynı mekanizmayı AYRI sayaçla kullanır (`AUTH_FAIL_*`; başarı sayacı sıfırlamaz).
+  Kontrol + yer ayırma atomiktir (`deps.limited_attempt`, uçlarda
+  `auth_deps.auth_attempt`): süren denemeler pencereye sayılır, aynı IP'nin eşzamanlı
+  istekleri sınırı aşamaz; ayırma her çıkış yolunda bırakılır. Sayaç belleği sınırlıdır
+  (boşalan kayıt silinir, `RATE_LIMIT_MAX_KEYS`). Şifre özeti kuyruğu da sınırlıdır
+  (`services/passwords.py` `MAX_QUEUE`, `QUEUE_TIMEOUT_S`): dolunca `503` +
+  `Retry-After`, deneme sayılmaz.
+- **API belgeleri:** `/docs`, `/redoc`, `/openapi.json` varsayılan kapalıdır (404);
+  yerelde `API_DOCS=1` ile açılır.

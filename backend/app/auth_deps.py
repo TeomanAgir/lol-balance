@@ -14,12 +14,13 @@ Sonraki dilim (grup çözümleme, §4) oturum için `require_session` /
 """
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import threading
-import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import TYPE_CHECKING, Iterator, Optional
 
 from fastapi import Depends, HTTPException, Request, Response
 
@@ -27,6 +28,11 @@ from .config import Settings, get_settings
 from .db import CONTROL_MIGRATIONS_DIR, connect, run_migrations
 from .services import accounts
 from .services.mailer import Mailer, SmtpMailer
+
+if TYPE_CHECKING:
+    from .deps import AttemptOutcome
+
+logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "lb_session"
 XRW_HEADER = "X-Requested-With"
@@ -149,7 +155,14 @@ def optional_session(
                 status_code=403,
                 detail="İstek doğrulanamadı: X-Requested-With başlığı eksik veya hatalı.",
             )
-        accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"])
+        try:
+            accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"])
+        except sqlite3.OperationalError as exc:
+            # GÖREV 40: "son görülme" yazımı (ör. database is locked) isteği
+            # BOZMAZ — oturum geçerlidir, kayan süre bir sonraki istekte
+            # uzar. Log'a token/özet/e-posta YAZILMAZ; yalnız hata sınıfı.
+            logger.warning("Session last-seen update skipped (session_id=%s): %s",
+                           row["session_id"], type(exc).__name__)
         puuids = tuple(accounts.linked_puuids(conn, row["account_id"]))
     finally:
         conn.close()
@@ -183,25 +196,26 @@ def require_sysadmin(session: AuthSession = Depends(require_session)) -> AuthSes
 
 # ── Hız sınırı (auth_contract §3) ──────────────────────────────────────────
 
-def auth_rate_guard(request: Request) -> str:
-    """Pencere doluysa 429 + Retry-After (kimlik bilgisi HİÇ sınanmaz);
-    değilse istemci IP'sini döner. Admin sayacından AYRI sayaç."""
+@contextmanager
+def auth_attempt(request: Request) -> Iterator["AttemptOutcome"]:
+    """Hesap uçlarının hız sınırlı kimlik sınaması (admin sayacından AYRI sayaç).
+
+        with auth_attempt(request) as attempt:
+            ...
+            if not ok:
+                attempt.fail()          # sayaca yazılır + ~250 ms gecikme
+                raise HTTPException(...)
+
+    Pencere doluysa (başarısız + SÜREN denemeler ≥ limit) 429 + Retry-After;
+    kimlik bilgisi HİÇ sınanmaz. Kontrol + yer ayırma atomiktir; ayırma her
+    çıkış yolunda (HTTPException, 503 "sunucu yoğun", beklenmeyen hata)
+    bırakılır. Başarı ya da `fail()` çağrılmadan biten deneme hak TÜKETMEZ ve
+    sayacı SIFIRLAMAZ (GÖREV 40)."""
     from . import deps  # döngüsel içe aktarmayı önlemek için yerel (deps → auth_deps)
 
-    ip = deps._client_ip(request)
-    retry_after = deps.auth_limiter.retry_after(ip)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Çok fazla başarısız deneme; {retry_after} saniye sonra tekrar deneyin.",
-            headers={"Retry-After": str(retry_after)},
-        )
-    return ip
-
-
-def auth_failure(ip: str) -> None:
-    """Başarısız deneme: sayaca yaz + sabit gecikme (~250 ms)."""
-    from . import deps
-
-    deps.auth_limiter.record_failure(ip)
-    time.sleep(deps.AUTH_FAIL_DELAY_S)
+    with deps.limited_attempt(
+        deps.auth_limiter, deps._client_ip(request),
+        delay_s=lambda: deps.AUTH_FAIL_DELAY_S,
+        detail=lambda s: f"Çok fazla başarısız deneme; {s} saniye sonra tekrar deneyin.",
+    ) as attempt:
+        yield attempt

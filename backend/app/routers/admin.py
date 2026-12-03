@@ -1,7 +1,10 @@
 """POST /admin/replay + GET /admin/ping (api_contract §5).
 
 İkisi de `X-Admin-Key` ister (fix-2): giriş noktası web UI'daki Kontrol
-Paneli'dir. Global `X-API-Key` zorunluluğu (main.py) ayrıca sürer.
+Paneli'dir. Admin anahtarı grup çözümlemesinin ÜSTÜNE biner (auth_contract §4,
+GÖREV 39): önce oturum + `X-Group` + üyelik (main.py global `require_group`),
+sonra `X-Admin-Key`. `X-API-Key` bu uçlarda tek başına geçmez (yalnız
+`deps.API_KEY_ROUTES`'taki altı collector ucunda).
 """
 from __future__ import annotations
 

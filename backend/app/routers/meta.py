@@ -1,8 +1,9 @@
 """META/counter verisi uçları (GÖREV 34; api_contract §5 + §8 "Meta verisi").
 
-- `GET /meta/tiers`, `GET /meta/counters`: yalnız `X-API-Key` (main.py global
-  dependency); `Cache-Control: no-cache`; veri yoksa 404.
-- `/admin/meta/*`: `X-Admin-Key` de ister (admin.py deseni, fix-2/fix-3).
+- `GET /meta/tiers`, `GET /meta/counters`: oturum + `X-Group` (main.py global
+  `require_group`, auth_contract §4; `X-API-Key` burada tek başına GEÇMEZ);
+  `Cache-Control: no-cache`; veri yoksa 404.
+- `/admin/meta/*`: ayrıca `X-Admin-Key` ister (admin.py deseni, fix-2/fix-3).
 
 Rating/replay/ingest ile HİÇBİR ilişkisi yoktur; yalnız `meta_snapshots`.
 

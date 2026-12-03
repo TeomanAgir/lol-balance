@@ -120,6 +120,40 @@ def make_roster_payload(
     }
 
 
+class _NoFsyncSqlite:
+    """`app.db`'nin gördüğü sqlite3 modülü: her bağlantıda `synchronous=OFF`.
+
+    GÖREV 40 teşhisi: backend süitinin süresine baskın olan şey Python değil,
+    SQLite'ın her commit'teki fsync'iydi — Docker Desktop'ın diskinde (overlay)
+    fsync pahalı ve diskteki kirli veriye göre değişken; GÖREV 39 test başına
+    commit sayısını artırınca (control.db + migration + oturum satırı, hesap
+    testleri) tam koşu ~2.8 dk'dan ~5.2 dk'ya çıktı (/tmp tmpfs'teyken ~55 sn).
+    Testler çökme/elektrik kesintisi dayanıklılığı sınamaz; transaction
+    anlamı (atomiklik, geri alma, kilitler) synchronous'tan bağımsızdır.
+    Üretim kodu DEĞİŞMEZ: yalnız testlerde `app.db.sqlite3` bu sarmalayıcıyla
+    değiştirilir (diğer modüller `from .db import connect` ile aynı
+    fonksiyonu kullandığı için hepsi kapsanır)."""
+
+    def __getattr__(self, name):
+        return getattr(sqlite3, name)
+
+    @staticmethod
+    def connect(*args, **kwargs):
+        conn = sqlite3.connect(*args, **kwargs)
+        conn.execute("PRAGMA synchronous=OFF")
+        return conn
+
+
+@pytest.fixture(autouse=True, scope="session")
+def sqlite_no_fsync():
+    from app import db as app_db
+
+    original = app_db.sqlite3
+    app_db.sqlite3 = _NoFsyncSqlite()
+    yield
+    app_db.sqlite3 = original
+
+
 @pytest.fixture(autouse=True)
 def admin_rate_limit_reset(monkeypatch):
     """Admin hız sınırı (api_contract "Hız sınırı", fix-3) test izolasyonu.
