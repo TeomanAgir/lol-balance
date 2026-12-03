@@ -15,7 +15,7 @@ from ..schemas import (
     PositionsUpdateResponse,
     RouletteUnlinkResponse,
 )
-from ..services import audit
+from ..services import audit, submissions
 from ..services.items import dump_items, load_items, validate_items
 from ..services.membership import profile_ids
 from ..services.rating_history import historical_score, match_perf_prefixes
@@ -149,6 +149,7 @@ def _serialize_match(
 @router.get("/matches")
 def list_matches(
     limit: int = Query(default=20, ge=1, le=200),
+    include_pending: bool = Query(default=False),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> list[dict]:
@@ -159,9 +160,21 @@ def list_matches(
     ).fetchall()
     # profile_id eşlemesi istek başına BİR kez çözülür (N+1 yok).
     profiles = profile_ids(conn, settings)
-    return [
+    items = [
         _serialize_match(conn, m, settings.engine_version, profiles) for m in matches
     ]
+    if not include_pending:
+        # Parametre yokken yanıt GÖREV 41 öncesiyle birebir aynı (eski
+        # collector'lar bu ucu çağırır).
+        return items
+    # admin_contract §4.4: BEKLEYEN gönderimler (önizlemeden; id null, status
+    # "pending", submission_id) played_at sırasına harmanlanır. Aynı played_at'te
+    # bekleyen önce; toplam yine `limit` ile kesilir.
+    keyed = [((m["played_at"], 0, m["id"]), m) for m in items]
+    keyed += [((sub["played_at"], 1, sub["id"]), submissions.render(sub))
+              for sub in submissions.list_by_state(conn, "pending", limit)]
+    keyed.sort(key=lambda kv: kv[0], reverse=True)
+    return [item for _, item in keyed[:limit]]
 
 
 @router.get("/matches/{match_id}")

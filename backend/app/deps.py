@@ -377,13 +377,21 @@ def require_group_admin(
     `require_group` oturumsuz anahtarı orada 401 ile keser."""
     if session is None:  # savunma; pratikte require_group zaten 401 verir
         raise HTTPException(status_code=401, detail="Oturum gerekli; lütfen giriş yapın.")
-    if session.is_sysadmin:
-        return AdminContext(session, group)
-    conn = connect(settings.control_db_path)  # oturum var → control.db var
-    try:
-        ok = admin_svc.is_group_admin(conn, group.public_name, session.account_id)
-    finally:
-        conn.close()
-    if not ok:
+    if not session_is_group_admin(session, group, settings):
         raise HTTPException(status_code=403, detail=admin_svc.NOT_GROUP_ADMIN)
     return AdminContext(session, group)
+
+
+def session_is_group_admin(session: Optional[AuthSession], group: Group,
+                           settings: Settings) -> bool:
+    """Rol sorusu (hata fırlatmadan): süper yönetici ya da grupta
+    `group_admins` satırı. Oturumsuz (anahtar yolu) → False."""
+    if session is None:
+        return False
+    if session.is_sysadmin:
+        return True
+    conn = connect(settings.control_db_path)  # oturum var → control.db var
+    try:
+        return admin_svc.is_group_admin(conn, group.public_name, session.account_id)
+    finally:
+        conn.close()

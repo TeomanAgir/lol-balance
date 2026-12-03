@@ -32,6 +32,7 @@ from .routers import (
     players,
     profiles,
     roulette,
+    submissions,
     sysadmin,
 )
 
@@ -175,7 +176,7 @@ def create_app() -> FastAPI:
     for router in (ingest.router, players.router, matches.router,
                    balance.router, admin.router, highlights.router,
                    nemesis.router, health.router, roulette.router,
-                   badges.router, meta.router):
+                   badges.router, meta.router, submissions.router):
         app.include_router(router, prefix="/api/v1", dependencies=api_deps)
 
     # GÖREV 39 (auth_contract §5.1/§5.2): hesap uçları X-API-Key İSTEMEZ;

@@ -203,7 +203,11 @@ GET  /admin/submissions?state=pending|rejected        (admin)
            senders: [{puuid, display_name, profile_id|null, sent_at}],
            new_players: [{riot_id, display_name}], preview: {…detay…}}]
 PUT  /admin/submissions/{id}/positions                (admin) — gövde PUT /matches/{id}/positions
-                                         ile AYNI; yalnız pending/rejected'ta; yeni önizlemeyi döner
+                                         ile AYNI biçim; anahtar katılımcının MEVCUT oyuncu
+                                         id'si YA DA puuid'idir (yeni açılacak oyuncunun id'si
+                                         olmadığı için puuid ile düzeltilir; eşleşmeyen anahtar
+                                         422). Düzeltmeler birikir. Yalnız pending/rejected'ta;
+                                         yeni önizlemeyi döner
 POST /admin/submissions/{id}/approve                  (admin) → {match_id, status: "approved"}
                                          (pending ya da rejected'tan; approved'da 409)
 POST /admin/submissions/{id}/reject                   (admin) → 204 (yalnız pending'den;
@@ -219,6 +223,14 @@ POST /admin/submissions/{id}/reject                   (admin) → 204 (yalnız p
 - **Ret:** `state = rejected`, `decided_at`. `ingest_events` satırı KALIR. Aynı maç yeniden
   gönderilirse duplicate'tir (`status: "rejected"`), kendiliğinden canlanmaz.
 - Onaylanmış maçın geri alınması bugünkü void/unvoid'dir (değişmedi).
+- **Ayrıntılar (backend raporu, orkestratör onayı):** denetim sırası önce 422 gövde kuralları,
+  sonra 403 (engel, "maçta olmalı"). Hesabın maçta birden çok `puuid`'i varsa hepsi gönderen
+  yazılır. `senders` admin olmayana `null` döner. Listeler `played_at` azalan (eşitlikte id
+  azalan); aynı `played_at`'te bekleyen gönderim işlenmiş maçtan önce gelir. Otomatik onay
+  hata verirse gönderim `pending` kalır ve hata döner. Önizlemede `roulette` `null`'dır (rulet
+  eşleşmesi onay anında kurulur); mevcut oyuncunun adı onaydaki tazelemeden ÖNCEKİ adıdır.
+- **Bilinen sınır:** replay sıra anahtarı `(played_at, id)`'dir; `played_at`'i BİREBİR aynı iki
+  maçta `id`'yi onay sırası belirler. Farklı `played_at`'lerde onay sırası sonucu değiştirmez.
 
 ### 4.6 Görünürlük (Teoman)
 - `pending`: grubun HER üyesi Geçmiş'te "onay bekliyor" olarak görür (liste + detay).

@@ -109,6 +109,15 @@ def has_access_ban(conn: sqlite3.Connection, account_id: int) -> bool:
     ).fetchone() is not None
 
 
+def has_submit_block(conn: sqlite3.Connection, account_id: int) -> bool:
+    """§4.1(a): etkin, genel `submit` YA DA `access` engeli → maç gönderemez."""
+    return conn.execute(
+        "SELECT 1 FROM bans WHERE account_id = ? AND kind IN ('submit', 'access')"
+        " AND group_name IS NULL AND lifted_at IS NULL LIMIT 1",
+        (account_id,),
+    ).fetchone() is not None
+
+
 def insert_ban(conn: sqlite3.Connection, account_id: int, kind: str, reason: str,
                created_by: int) -> int:
     """Commit çağıranındır; ön koşulları (409/422) çağıran denetler."""
