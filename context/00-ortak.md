@@ -74,7 +74,9 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
   cd /work/backend && pytest tests -q -p no:cacheprovider --color=no'
   ```
   Tek dosya/tek test için son satırı daralt (`pytest tests/test_x.py -q`). Tam backend koşusu
-  ~4 dk. Çıktıyı dosyaya yönlendirip sonunu oku (sayım tuzağı aşağıda). `--exclude=.env` ŞART:
+  ~1 dk (GÖREV 40'tan beri: testlerde SQLite fsync'i kapalı — `conftest.sqlite_no_fsync`;
+  öncesinde Docker Desktop diskinde ~5 dk sürüyordu). Çıktıyı dosyaya yönlendirip sonunu oku
+  (sayım tuzağı aşağıda). `--exclude=.env` ŞART:
   gitignore'lu yerel `backend/.env` kopyalanırsa CI'da olmayan `API_KEY` testlere sızar ve
   CI'da düşen hatayı yerelde gizler (GÖREV 39'da yaşandı).
 
@@ -90,8 +92,9 @@ oturum, davet, grup çözümleme, sistem profili) · karar günlüğü `docs/CHA
 - Kod yorumları/log'lar mevcut dosyanın diline uyar (çoğunlukla TR yorum, EN log).
 - Deterministiklik esastır: eşitlik kırılımları contract'ta tanımlanır; testler
   bit-bit eşitlik kanıtlayabilmelidir (replay == incremental gibi).
-- Test tabanları (2026-12-01, GÖREV 39 sonrası): rating 179 · backend 759 · collector 584
-  · webui 174 (`pytest webui/tests`, backend venv'iyle). (Önceki taban 2026-08-20:
+- Test tabanları (2026-12-03, GÖREV 40 sonrası): rating 179 · backend 805 · collector 584
+  · webui 174 (`pytest webui/tests`, backend venv'iyle). (GÖREV 39 sonrası backend 759 idi.
+  Önceki taban 2026-08-20:
   167 / 473 / 475+4 / 118; GÖREV 30-33 ile rating 179 / backend 480 / webui 118 olmuştu.)
   Worker, taban sayıyı DÜŞÜRMEDEN teslim eder ve önce/sonra sayısını raporlar.
   **Sayım tuzağı:** pytest çıktısını `tail`/`head` ile boruya sokma — renkli ilerleme

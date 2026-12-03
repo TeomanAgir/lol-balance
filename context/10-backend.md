@@ -49,7 +49,7 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 - Modül seviyesi önbellek/kilit grup verisi TUTAMAZ (bugün tutan yok; meta kilidi/önbelleği
   ortak veri olduğu için global). Testler: `tests/test_multi_group.py`.
 
-## Hesaplar (GÖREV 39 — `docs/auth_contract.md`, SÜRÜYOR)
+## Hesaplar (GÖREV 39 + 40 — `docs/auth_contract.md`, CANLIDA 2026-12-03)
 - Hesap verisi grup dosyalarında DEĞİL, `DB_PATH` dizinindeki `control.db`'de; migration'ları
   `backend/migrations_control/`. Grup DB'leri hesaplara referans vermez; bağ `players.puuid`
   değeriyle okuma anında kurulur. Replay/ingest/rating kodu `control.db`'ye DOKUNMAZ.
@@ -64,6 +64,22 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
   yöneticisi Bearer + `X-Group: main`), `acct_helpers.py`, `test_accounts_*.py`,
   `test_group_resolution.py`. Taban 736 (2026-12-01); tam koşu Docker'da ~4 dk.
 - `routers/profiles.py`: sistem profili (auth_contract §6) — kartlar, birleşik maç geçmişi, maç detayı, vitrin; mevcut servisleri çağırır, grup DB'lerine yazmaz. Taban 759.
+- **GÖREV 40 (sağlamlaştırma) — yeni kimlik sınaması yazarken UYULACAK kalıplar:**
+  - Hız sınırı: `auth_rate_guard`/`auth_failure` KALKTI. Her kimlik sınaması
+    `with auth_deps.auth_attempt(request) as attempt:` içinde yapılır; başarısızlıkta
+    `attempt.fail()` + `raise`. Kontrol + yer ayırma atomiktir (`deps.FailureLimiter.acquire/
+    release`, `deps.limited_attempt`); admin anahtarı da aynı kalıbı kullanır (başarıda sıfırlar).
+  - Şifre özeti: `passwords._derive` sınırlı kuyrukta bekler; dolunca `PasswordHashBusy` →
+    `main.py` handler'ı 503 + `Retry-After`. Yavaş özet HER ZAMAN transaction'dan ÖNCE üretilir
+    (kuyruk doluyken token tüketilmesin / yarım yazma olmasın).
+  - Oturum geçerliliği TEK koşul parçasından okunur: `accounts.LIVE_SESSION_SQL` +
+    `live_session_params()` (web'de 180 gün mutlak ömür). Oturum sorgusu yazan bunu kullanır.
+  - Davet satırı `display_name` + `riot_id` anlık görüntüsü taşır (migration_control 0002);
+    önizleme canlı grup verisini OKUMAZ.
+  - Kayıt temizliği: `auth_deps.maybe_cleanup` (açılışta + günde en fazla bir; hata yutulur).
+  - `/docs`, `/redoc`, `/openapi.json` varsayılan kapalı (`API_DOCS=1` açar).
+  - Testler: `test_auth_hardening.py` (eşzamanlılık — Event/Barrier kapıları, uykuya dayalı
+    değil), `test_accounts_rules.py`. Taban 805; tam koşu Docker'da ~1 dk.
 
 ## Değişmezler (worker bunları BOZAMAZ)
 1. `ingest_events` immutable; rating her an replay ile yeniden üretilebilir.
