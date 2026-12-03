@@ -77,13 +77,15 @@
     <!-- Kontrol Paneli (fix-2): satır herkese görünür, İÇERİK şifre ister. -->
     <button class="sb-item"        data-view="control"     type="button" data-i18n="common.tab_control"></button>
 
-    <!-- Hesap bölümü (GÖREV 39). "Davetler" yalnız sistem yöneticisine görünür
-         (app.js is_sysadmin'e göre açar). -->
+    <!-- Hesap bölümü (GÖREV 39). "Süper yönetici paneli" (GÖREV 41) yalnız süper
+         yöneticiye görünür (app.js is_sysadmin'e göre açar); ayrı sayfadır
+         (superadmin/), görünüm değildir — data-view TAŞIMAZ. Davetler ekranı
+         GÖREV 41'de panele taşındı. -->
     <div class="sb-gap" aria-hidden="true"></div>
     <div class="sb-group" data-i18n="common.nav_group_account"></div>
     <button class="sb-item"        data-view="sysprofile"  type="button" data-i18n="common.tab_sysprofile"></button>
     <button class="sb-item"        data-view="account"     type="button" data-i18n="common.tab_account"></button>
-    <button class="sb-item"        data-view="invites"     type="button" data-i18n="common.tab_invites" hidden></button>
+    <a id="sb-superadmin" class="sb-item sb-link" href="superadmin/" data-i18n="common.tab_superadmin" hidden></a>
   </nav>
   <div class="sb-bottom">
     <!-- Dil düğmesi hedef dili gösterir: tr sözlüğünde "EN", en sözlüğünde "TR" —
@@ -411,15 +413,6 @@
   <section id="view-account" class="view" hidden>
     <p class="view-hint" data-i18n="account.hint"></p>
     <div id="account-body"></div>
-  </section>
-
-  <!-- ═══ Davetler (GÖREV 39, auth_contract §5.2) — yalnız sistem yöneticisi ═══
-       Grup seç → oyuncu tablosu (kayıtlı / davetli / uygun / uygun değil) →
-       tek ya da toplu davet. Üretilen bağlantılar BİR KEZ gösterilir (token
-       sunucuda saklanmaz). E-posta adresleri YALNIZ bu ekranda görünür. -->
-  <section id="view-invites" class="view" hidden>
-    <p class="view-hint" data-i18n="invites.hint"></p>
-    <div id="invites-body"></div>
   </section>
 
   <!-- ═══ Sistem profili (GÖREV 39 §6, 2. tur; sp- öneki) ═══

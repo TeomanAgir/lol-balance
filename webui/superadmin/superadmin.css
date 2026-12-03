@@ -1,0 +1,144 @@
+/* superadmin.css — Süper yönetici paneline özgü kurallar (GÖREV 41).
+   Görsel dil ana uygulamanın style.css'idir (önce o yüklenir): renk/tipografi
+   değişkenleri, sb- kabuğu, cp-/ac- bileşenleri, toast, modal. Burada yalnız
+   panelin eksik parçaları vardır; sınıflar sa- öneklidir (global ad alanı dersi). */
+
+/* Kabuk: sol panelde bölüm bağlantıları <a> (style.css a.sb-item); içerik masaüstünde geniş. */
+.sa-kicker { padding-top: 0; color: var(--brass); }
+.sa-who {
+  padding: 8px 18px 0;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sa-main { max-width: 1120px; }
+.sa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.sa-title {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.sa-h2 { margin: 18px 0 10px; }
+.sa-h3 {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.sa-btn-link { display: block; text-align: center; text-decoration: none; padding: 12px; border-radius: 10px; }
+.sa-empty { padding: 18px 0; }
+.sa-load-err { padding: 12px 0; }
+.sa-muted { color: var(--muted); }
+.sa-name { font-weight: 600; overflow-wrap: anywhere; }
+.sa-sub { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.sa-sub-in { font-size: 12px; color: var(--muted); }
+.sa-line { display: block; overflow-wrap: anywhere; }
+.sa-line + .sa-line { margin-top: 4px; }
+.sa-warnnum { color: var(--brass); }
+.sa-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sa-detail { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.sa-action { font-weight: 600; }
+.sa-mt { margin-top: 6px; }
+.sa-grow { flex: 1 1 200px; min-width: 0; }
+.sa-full { width: 100%; }
+.sa-stat-link { text-decoration: none; color: var(--muted); }
+.sa-stat-link:hover { border-color: var(--brass-dim); }
+.sa-stats-sm { margin-bottom: 0; }
+
+/* Engel etiketi: kırmızı çerçeve (ana uygulamanın .ac-st dili) */
+.sa-st-ban { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.sa-row-banned td { background: color-mix(in srgb, var(--red) 5%, transparent); }
+.sa-ban { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.sa-btn-sm { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+.cp-btn.sa-btn-danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
+.cp-btn.sa-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 12%, transparent); }
+
+/* Tablo: .board'un başlık dili; dar ekranda kap yatay kayar. */
+.sa-tablewrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.sa-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sa-table th {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.sa-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.sa-table tbody tr:last-child td { border-bottom: none; }
+.sa-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.sa-table-users td { min-width: 120px; }
+.sa-table-audit td:first-child { white-space: nowrap; }
+.sa-col-acts { width: 1%; }
+.sa-acts { display: flex; flex-wrap: wrap; gap: 6px; min-width: 150px; }
+/* Dar ekranda satır karta döner: her hücre kendi başlığını (data-label) taşır. */
+@media (max-width: 720px) {
+  .sa-tablewrap { border: none; background: none; overflow: visible; }
+  .sa-table, .sa-table tbody, .sa-table tr, .sa-table td { display: block; width: 100%; }
+  .sa-table thead { display: none; }
+  .sa-table tr {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .sa-table td { border: none; padding: 4px 0; min-width: 0; }
+  .sa-table td::before {
+    content: attr(data-label);
+    display: block;
+    font-family: var(--display);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .sa-table td:empty { display: none; }
+  .sa-table .num { text-align: left; }
+  .sa-col-acts { width: auto; }
+}
+
+/* Ortamlar: grup kartları (ana uygulamanın .ac-sec yüzeyi) */
+.sa-cards { display: grid; gap: 12px; }
+@media (min-width: 1000px) { .sa-cards { grid-template-columns: 1fr 1fr; align-items: start; } }
+.sa-card { margin-bottom: 0; }
+.sa-card-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.sa-card-head .sa-sub { display: inline; }
+.sa-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Engelleme: başvuru kartı (Kontrol Paneli .cp-row dili) */
+.sa-tabs { margin-bottom: 12px; }
+.sa-req-body { display: grid; gap: 8px; font-size: 14px; }
+.sa-req-body .ac-lbl { display: block; margin-bottom: 2px; }
+.sa-more { display: flex; justify-content: center; margin-top: 12px; }
+
+/* Sayfa içi onay kutusu (.modal yüzeyi; içinde form alanları) */
+.sa-dialog { max-width: 460px; display: grid; gap: 10px; max-height: calc(100dvh - 40px); overflow-y: auto; }
+.sa-dialog .sa-dialog-body { display: grid; gap: 8px; }
+.sa-dialog .sa-dialog-body p { margin: 0; overflow-wrap: anywhere; }
+.sa-dialog .sa-dialog-body input[type="radio"] { width: 18px; height: 18px; margin: 1px 0 0; padding: 0; }
+.sa-dialog-act { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.sa-fieldset { border: none; display: grid; gap: 8px; }
+.sa-fieldset legend { margin-bottom: 6px; }
+.sa-radio input:disabled + span { opacity: 0.55; }
+.sa-textarea { resize: vertical; min-height: 84px; font-size: 15px; }

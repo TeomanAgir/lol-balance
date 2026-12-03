@@ -453,7 +453,7 @@
     if (e.key === "Escape") { sbCloseNav(true); return; }
     if (e.key !== "Tab") return;
     // Basit odak tuzağı: Tab sırası çekmecedeki düğmeler arasında döner.
-    const focusables = sbNav.querySelectorAll("button:not([disabled])");
+    const focusables = sbNav.querySelectorAll("button:not([disabled]), a[href]:not([hidden])");
     if (!focusables.length) return;
     const first = focusables[0], last = focusables[focusables.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -474,7 +474,7 @@
     matchdetail: loadMatchDetail, health: loadHealth, meta: loadMeta,
     faq: loadFaq, faqdetail: loadFaqDetail, pick: loadPick, matchup: loadMatchup,
     control: loadControl,
-    account: loadAccount, invites: loadInvites, sysprofile: loadSysProfile,
+    account: loadAccount, sysprofile: loadSysProfile,
   };
   // Sekmesi olmayan "detay" görünümleri (GÖREV 1: profil, GÖREV 4: harita) hangi sekmeyi
   // aktif tutar. İkisi de birden çok yerden açılır → geldiği görünümün sekmesi yanar,
@@ -541,7 +541,9 @@
   // (yeni zincir sıfırdan kurulur, bayat kare geri düğmesine karışmaz).
   // Mobil çekmece seçimden sonra kapanır (masaüstünde sbCloseNav no-op).
   // "Sistem profilim" (GÖREV 39) ortak giriş noktasından geçer: hep KENDİ profilim.
-  document.querySelectorAll(".sb-item").forEach(tb =>
+  // data-view taşımayan .sb-item (GÖREV 41: süper yönetici paneli bağlantısı)
+  // görünüm değil, düz sayfa bağlantısıdır → burada dinlenmez.
+  document.querySelectorAll(".sb-item[data-view]").forEach(tb =>
     tb.addEventListener("click", () => {
       clearBack();
       if (tb.dataset.view === "sysprofile") openSystemProfile(state.me ? state.me.profile_id : null, true);
@@ -5531,6 +5533,16 @@
       openProfile(Number(op[1]), "leaderboard");
       return;
     }
+    // Süper yönetici panelinden geçiş (GÖREV 41): "#yonetim" Kontrol Paneli'ni
+    // (grup, panelin localStorage'a yazdığı ADDIR — yukarıdaki doğrulamadan
+    // geçti), "#profil=<id>" sistem profilini açar. Hash hemen silinir.
+    const sa = /^#(?:yonetim|profil=(\d+))$/.exec(location.hash);
+    if (sa) {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch { /* kısıtlı ortam */ }
+      if (sa[1]) openSystemProfile(Number(sa[1]), true);
+      else showView("control");
+      return;
+    }
     // Deep-link: adres #faq ya da #faq/<slug> ise doğrudan o SSS görünümü açılır.
     if (!faqRouteFromHash()) showView("balance");
   }
@@ -5547,7 +5559,7 @@
     });
     sel.value = state.group;
     $("#ac-groupbox").hidden = names.length < 2;   // tek grupta seçim gösterilmez
-    $('.sb-item[data-view="invites"]').hidden = !state.me.is_sysadmin;
+    $("#sb-superadmin").hidden = !state.me.is_sysadmin;
   }
   $("#ac-group").addEventListener("change", (e) => {
     if (e.target.value && e.target.value !== state.group) reloadForGroupChange(e.target.value);
@@ -5589,7 +5601,6 @@
     catch { /* çerez yine silinmiş sayılır; ekran girişe döner */ }
     state.me = null;
     state.adminKey = "";
-    inv.links = [];
     acShow("login", { notice: t("auth.logged_out") });
   }
   $("#btn-logout").addEventListener("click", () => { sbCloseNav(); acLogout(); });
@@ -6510,305 +6521,6 @@
       }
       await accLoadSessions();
     }
-  });
-
-  // ── Davetler (yalnız sistem yöneticisi; §5.2) ─────────────────
-  // Üretilen bağlantılar yalnız BU sayfanın belleğinde yaşar (token sunucuda
-  // saklanmaz, yeniden gösterilemez). Depoya yazılmaz; "Kapat" ya da sayfa
-  // yenilemesiyle kaybolur — kopyalanmamış bağlantı varken çıkışta uyarılır.
-  const inv = { groups: [], group: null, players: null, q: "", links: [], err: "", seq: 0, drafts: {} };
-
-  window.addEventListener("beforeunload", (e) => {
-    if (!inv.links.length) return;
-    e.preventDefault();
-    e.returnValue = "";
-  });
-
-  const invStatus = (p) => (p.account ? "registered" : p.invite ? "invited"
-    : p.eligible ? "eligible" : "ineligible");
-  const invBulkCount = () => (inv.players || []).filter(p => invStatus(p) === "eligible").length;
-  const invGroupLabel = () => {
-    const g = inv.groups.find(x => x.name === inv.group);
-    return g ? g.label || g.name : inv.group || "";
-  };
-  // PUBLIC_URL yoksa backend göreli bağlantı döner ("/#davet=…"); kopyalanan
-  // metin WhatsApp'ta tıklanabilsin diye adres mutlak yapılır.
-  const invAbsUrl = (u) => { try { return new URL(u, location.origin).href; } catch { return String(u); } };
-
-  function invMatches(p) {
-    const q = inv.q.trim().toLocaleLowerCase(uiLocale());
-    if (!q) return true;
-    return [p.display_name, p.riot_id, p.account && p.account.email, p.invite && p.invite.email]
-      .some(v => v && String(v).toLocaleLowerCase(uiLocale()).includes(q));
-  }
-
-  function invRowHtml(p) {
-    const st = invStatus(p);
-    const pid = Number(p.player_id);
-    const chip = {
-      registered: ["ac-st-reg", t("invites.st_registered")],
-      invited: ["ac-st-inv", t("invites.st_invited", { date: fmtDate(p.invite && p.invite.expires_at) })],
-      eligible: ["ac-st-ok", t("invites.st_eligible")],
-      ineligible: ["ac-st-no", t("invites.st_ineligible")],
-    }[st];
-    let sub = "", act = "";
-    if (st === "registered") {
-      sub = esc(p.account.email || "");
-      act = `<button type="button" class="cp-btn" data-inv="reset" data-pid="${pid}">${esc(t("invites.reset_btn"))}</button>`;
-    } else if (st === "invited") {
-      sub = p.invite.email ? esc(t("invites.invite_email", { email: p.invite.email })) : "";
-      act = `<button type="button" class="cp-btn" data-inv="reinvite" data-pid="${pid}">${esc(t("invites.reinvite_btn"))}</button>` +
-        `<button type="button" class="cp-btn cp-danger" data-inv="revoke" data-pid="${pid}">${esc(t("invites.revoke_btn"))}</button>`;
-    } else if (st === "eligible") {
-      act = `<input type="email" class="cp-search ac-inv-email" data-pid="${pid}" autocomplete="off"` +
-        ` maxlength="254" value="${esc(inv.drafts[pid] || "")}"` +
-        ` placeholder="${esc(t("invites.email_placeholder"))}" aria-label="${esc(t("invites.email_aria", { name: p.display_name }))}">` +
-        `<button type="button" class="cp-btn cm-primary" data-inv="invite" data-pid="${pid}">${esc(t("invites.invite_btn"))}</button>`;
-    } else {
-      sub = `<span class="ac-reason">${esc(p.ineligible_reason || "")}</span>`;
-    }
-    return `<li class="ac-prow ac-prow-${st}">
-        <div class="ac-prow-main">
-          <span class="ac-prow-nm">${esc(p.display_name)}</span>
-          ${p.riot_id ? `<span class="ac-prow-riot">${esc(p.riot_id)}</span>` : ""}
-          <span class="ac-st ${chip[0]}">${esc(chip[1])}</span>
-        </div>
-        ${sub ? `<div class="ac-prow-sub">${sub}</div>` : ""}
-        ${act ? `<div class="ac-prow-act">${act}</div>` : ""}
-      </li>`;
-  }
-
-  function invLinksHtml() {
-    if (!inv.links.length) return "";
-    const kindText = (l) => t(l.kind === "reset" ? "invites.kind_reset" : "invites.kind_invite");
-    const mailText = (l) => !l.email ? ""
-      : t(l.email_sent ? "invites.mail_sent" : "invites.mail_failed", { email: l.email });
-    return `<section class="ac-links" aria-labelledby="inv-links-title">
-        <h2 id="inv-links-title" class="ac-sec-title">${esc(t("invites.links_title", { n: inv.links.length }))}</h2>
-        <p class="ac-warn">${esc(t("invites.links_once"))}</p>
-        <ul class="ac-link-list">${inv.links.map((l, i) =>
-          `<li class="ac-link-row">
-             <div class="ac-link-head"><b>${esc(l.name)}</b>
-               <span class="ac-st">${esc(kindText(l))}</span>
-               <span class="ac-link-exp">${esc(t("invites.link_expires", { date: fmtDate(l.expires_at) }))}</span></div>
-             ${l.email ? `<div class="ac-prow-sub">${esc(mailText(l))}</div>` : ""}
-             <div class="ac-link-line"><code class="ac-url">${esc(l.url)}</code>
-               <button type="button" class="cp-btn" data-inv="copy" data-i="${i}">${esc(t("invites.copy_btn"))}</button></div>
-           </li>`).join("")}</ul>
-        <div class="ac-links-act">
-          ${inv.links.length > 1 ? `<button type="button" class="cp-btn cm-primary" data-inv="copy-all">${esc(t("invites.copy_all_btn"))}</button>` : ""}
-          <button type="button" class="cp-btn" data-inv="links-close">${esc(t("invites.links_close_btn"))}</button>
-        </div>
-      </section>`;
-  }
-
-  function invRenderList() {
-    const list = $("#inv-list");
-    if (!list) return;
-    const bulk = $("#inv-bulk");
-    if (inv.err) {
-      list.innerHTML = `<li class="ac-err" role="alert">${esc(inv.err)}</li>`;
-      $("#inv-count").textContent = "";
-      bulk.disabled = true;
-      return;
-    }
-    if (!inv.players) {
-      list.innerHTML = `<li class="ac-desc">${esc(t("common.loading"))}</li>`;
-      $("#inv-count").textContent = "";
-      bulk.disabled = true;
-      return;
-    }
-    const rows = inv.players.filter(invMatches);
-    const n = invBulkCount();
-    bulk.textContent = t("invites.bulk_btn", { n });
-    bulk.disabled = n === 0;
-    $("#inv-count").textContent = t("invites.count", { shown: rows.length, total: inv.players.length });
-    list.innerHTML = rows.length ? rows.map(invRowHtml).join("")
-      : `<li class="ac-desc">${esc(t(inv.players.length ? "invites.no_match" : "invites.no_players"))}</li>`;
-  }
-
-  function invRenderLinks() {
-    const box = $("#inv-links");
-    if (box) box.innerHTML = invLinksHtml();
-  }
-
-  function invRender() {
-    const box = $("#invites-body");
-    const opts = inv.groups.map(g =>
-      `<option value="${esc(g.name)}"${g.name === inv.group ? " selected" : ""}>` +
-      `${esc(t("invites.group_option", { label: g.label || g.name, reg: g.registered, n: g.players }))}</option>`).join("");
-    box.innerHTML =
-      `<div class="ac-inv-top">
-         <label class="ac-lbl" for="inv-group">${esc(t("invites.group_label"))}</label>
-         <select id="inv-group" class="cp-filter ac-inv-sel">${opts}</select>
-       </div>
-       <div id="inv-links"></div>
-       <div class="cp-head ac-inv-tools">
-         <input id="inv-q" class="cp-search" type="search" autocomplete="off" value="${esc(inv.q)}"
-                placeholder="${esc(t("invites.search_placeholder"))}" aria-label="${esc(t("invites.search_placeholder"))}">
-         <span id="inv-count" class="cp-count" role="status"></span>
-         <button id="inv-bulk" type="button" class="cp-btn cm-primary" data-inv="bulk" disabled></button>
-       </div>
-       <ul id="inv-list" class="ac-plist"></ul>`;
-    invRenderLinks();
-    invRenderList();
-  }
-
-  async function invLoadPlayers() {
-    const seq = ++inv.seq;
-    inv.players = null;
-    inv.err = "";
-    invRenderList();
-    if (!inv.group) { inv.players = []; invRenderList(); return; }
-    try {
-      const rows = await api(`/sys/groups/${encodeURIComponent(inv.group)}/players`);
-      if (seq !== inv.seq) return;
-      inv.players = Array.isArray(rows) ? rows : [];
-    } catch (e) {
-      if (seq !== inv.seq) return;
-      inv.err = e.message;
-    }
-    if (currentView === "invites") invRenderList();
-  }
-
-  async function loadInvites() {
-    const box = $("#invites-body");
-    if (!state.me || !state.me.is_sysadmin) {
-      box.innerHTML = `<p class="empty">${esc(t("invites.forbidden"))}</p>`;
-      return;
-    }
-    box.innerHTML = `<p class="empty">${esc(t("common.loading"))}</p>`;
-    try {
-      inv.groups = await api("/sys/groups");
-    } catch (e) {
-      box.innerHTML = `<p class="empty">${esc(e.message)}</p>`;
-      throw e;
-    }
-    if (!inv.groups.some(g => g.name === inv.group)) {
-      inv.group = inv.groups.some(g => g.name === state.group) ? state.group
-        : (inv.groups[0] ? inv.groups[0].name : null);
-    }
-    invRender();
-    await invLoadPlayers();
-  }
-
-  function invAddLink(l) {
-    inv.links.push(Object.assign({}, l, { url: invAbsUrl(l.url) }));
-    invRenderLinks();
-  }
-
-  async function invCopy(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Panoya yazma izni yoksa (http, eski tarayıcı) gizli textarea yedeği.
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.className = "ac-copy-buf";
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try { ok = document.execCommand("copy"); } catch { ok = false; }
-      ta.remove();
-      return ok;
-    }
-  }
-
-  async function invAct(btn, run) {
-    const all = $("#invites-body").querySelectorAll("button, input, select");
-    all.forEach(el => { el.disabled = true; });
-    try {
-      await run();
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      all.forEach(el => { if (el.isConnected) el.disabled = false; });
-      if (currentView === "invites") invRenderList();
-    }
-  }
-
-  $("#invites-body").addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-inv]");
-    if (!btn || btn.disabled) return;
-    const act = btn.dataset.inv;
-    const p = (inv.players || []).find(x => x.player_id === Number(btn.dataset.pid));
-    if (act === "copy") {
-      const l = inv.links[Number(btn.dataset.i)];
-      if (!l) return;
-      const ok = await invCopy(l.url);
-      toast(t(ok ? "invites.copied" : "invites.copy_failed"), ok ? "ok" : "warn");
-    } else if (act === "copy-all") {
-      // WhatsApp'a yapıştırmaya uygun düz metin: satır başına "Ad: bağlantı".
-      const text = inv.links.map(l => `${l.name}: ${l.url}`).join("\n");
-      const ok = await invCopy(text);
-      toast(t(ok ? "invites.copied_all" : "invites.copy_failed"), ok ? "ok" : "warn");
-    } else if (act === "links-close") {
-      if (!confirm(t("invites.links_close_confirm"))) return;
-      inv.links = [];
-      invRenderLinks();
-    } else if (act === "bulk") {
-      const n = invBulkCount();
-      if (!n || !confirm(t("invites.bulk_confirm", { n, group: invGroupLabel() }))) return;
-      await invAct(btn, async () => {
-        const rows = await api("/sys/invites/bulk", { method: "POST", body: { group: inv.group } });
-        (rows || []).forEach(r => invAddLink({
-          kind: "invite", name: r.display_name, url: r.url, expires_at: r.expires_at,
-        }));
-        toast(t("invites.bulk_done", { n: (rows || []).length }), "ok");
-        await invLoadPlayers();
-      });
-    } else if (act === "invite" && p) {
-      const input = $("#invites-body").querySelector(`.ac-inv-email[data-pid="${p.player_id}"]`);
-      const email = input ? input.value.trim() : "";
-      if (email && !AC_EMAIL_RE.test(email)) { toast(t("auth.err_email"), "warn"); return; }
-      await invAct(btn, async () => {
-        await invCreate(p, email);
-        delete inv.drafts[p.player_id];
-      });
-    } else if (act === "reinvite" && p && p.invite) {
-      if (!confirm(t("invites.reinvite_confirm", { name: p.display_name }))) return;
-      await invAct(btn, () => invCreate(p, p.invite.email || ""));
-    } else if (act === "revoke" && p && p.invite) {
-      if (!confirm(t("invites.revoke_confirm", { name: p.display_name }))) return;
-      await invAct(btn, async () => {
-        await api(`/sys/invites/${Number(p.invite.id)}`, { method: "DELETE" });
-        toast(t("invites.revoke_done"), "ok");
-        await invLoadPlayers();
-      });
-    } else if (act === "reset" && p && p.account) {
-      if (!confirm(t("invites.reset_confirm", { name: p.display_name }))) return;
-      await invAct(btn, async () => {
-        const r = await api(`/sys/accounts/${Number(p.account.profile_id)}/reset-link`, { method: "POST" });
-        invAddLink({ kind: "reset", name: p.display_name, url: r.url, expires_at: r.expires_at });
-        toast(t("invites.reset_done"), "ok");
-      });
-    }
-  });
-
-  async function invCreate(p, email) {
-    const body = { group: inv.group, player_id: p.player_id };
-    if (email) body.email = email;
-    const r = await api("/sys/invites", { method: "POST", body });
-    invAddLink({
-      kind: "invite", name: p.display_name, url: r.url, expires_at: r.expires_at,
-      email: email || null, email_sent: !!r.email_sent,
-    });
-    toast(t("invites.invite_done", { name: p.display_name }), "ok");
-    await invLoadPlayers();
-  }
-
-  $("#invites-body").addEventListener("input", (e) => {
-    const el = e.target;
-    if (el.id === "inv-q") { inv.q = el.value; invRenderList(); }
-    else if (el.classList.contains("ac-inv-email")) inv.drafts[Number(el.dataset.pid)] = el.value;
-  });
-  $("#invites-body").addEventListener("change", (e) => {
-    if (e.target.id !== "inv-group") return;
-    inv.group = e.target.value;
-    inv.drafts = {};
-    invLoadPlayers();
   });
 
   // ── Dil (GÖREV 6) ─────────────────────────────────────────────

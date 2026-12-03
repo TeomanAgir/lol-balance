@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0a1018">
+<meta name="robots" content="noindex">
+<!-- Süper yönetici paneli (GÖREV 41, admin_contract §9.2). Ana uygulamayla AYNI
+     hesap ve çerez oturumu; görsel dil ana uygulamanın style.css'idir (sb- kabuğu,
+     cp-/ac- bileşenleri, toast, modal). Panele özgü kurallar superadmin.css'te
+     ve sa- öneklidir. Görünen metin i18n sözlüklerinden gelir (ortak sözlük,
+     ortak dil tercihi). -->
+<title data-i18n="sa.app_title">LoL Balance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="superadmin.css">
+</head>
+<body>
+
+<!-- Oturumsuz ekranlar: giriş · yetkisiz · yükleniyor · hata (core.js kurar) -->
+<div id="sa-screen" class="ac-screen">
+  <div class="ac-wrap">
+    <div class="ac-brand">LoL <span>Balance</span></div>
+    <div id="sa-screen-body" class="ac-card" aria-live="polite"></div>
+    <div class="ac-foot">
+      <button id="sa-screen-lang" class="sb-kb sb-lang" type="button"
+              data-i18n="common.lang_btn" data-i18n-title="common.lang_btn_title"></button>
+    </div>
+  </div>
+</div>
+
+<div id="sa-app" class="sb-app" hidden>
+  <aside id="sb-nav" class="sb-nav" data-i18n-aria-label="sa.nav_aria">
+    <div class="sb-brand">LoL <span>Balance</span></div>
+    <div class="sb-group sa-kicker" data-i18n="sa.kicker"></div>
+    <!-- Bölüm bağlantıları kayıt sırasıyla core.js'te kurulur (renderNav) -->
+    <nav id="sa-nav-list" class="sb-list"></nav>
+    <div class="sb-gap" aria-hidden="true"></div>
+    <a class="sb-item" href="../" data-i18n="sa.back_to_site"></a>
+    <div class="sb-bottom">
+      <button id="sa-lang" class="sb-kb sb-lang" type="button"
+              data-i18n="common.lang_btn" data-i18n-title="common.lang_btn_title"></button>
+      <button id="sa-logout" class="sb-kb" type="button" data-i18n="account.logout_btn"></button>
+    </div>
+    <p id="sa-who" class="sa-who"></p>
+  </aside>
+  <div id="sb-scrim" class="sb-scrim" aria-hidden="true"></div>
+
+  <div class="sb-content">
+    <header class="sb-topbar">
+      <button id="sb-burger" class="sb-burger" type="button" aria-expanded="false"
+              aria-controls="sb-nav" data-i18n-aria-label="common.menu_btn">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <span class="sb-tb-brand">LoL <span>Balance</span></span>
+    </header>
+    <main id="sa-main" class="sa-main">
+      <div class="sa-head">
+        <h1 id="sa-title" class="sa-title"></h1>
+        <button id="sa-refresh" class="cp-btn" type="button" data-i18n="sa.refresh"></button>
+      </div>
+      <p id="sa-hint" class="view-hint" hidden></p>
+      <div id="sa-sections"></div>
+    </main>
+  </div>
+</div>
+
+<!-- Sayfa içi onay kutusu (core.js dialog) — yerel onay kutuları kullanılmaz -->
+<div id="sa-dialog" class="modal-backdrop" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script>window.APP_CONFIG = { USE_MOCK: false, API_BASE: "/api/v1" }; // USE_MOCK: true -> ../mock_api.js (lokal gelistirme)</script>
+<script src="../mock_api.js"></script>
+<script src="../i18n/tr.js"></script>
+<script src="../i18n/en.js"></script>
+<script src="../i18n/core.js"></script>
+<script src="core.js"></script>
+<!-- Bölümler: yeni bölüm = yeni dosya + buraya TEK satır (gezinme sırası bu sıradır) -->
+<script src="sections/overview.js"></script>
+<script src="sections/groups.js"></script>
+<script src="sections/users.js"></script>
+<script src="sections/bans.js"></script>
+<script src="sections/invites.js"></script>
+<script src="sections/activity.js"></script>
+</body>
+</html>

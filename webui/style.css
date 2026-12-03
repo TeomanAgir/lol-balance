@@ -96,6 +96,8 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   transition: color 0.12s, background-color 0.12s;
 }
 .sb-item:hover { color: var(--text); }
+/* GÖREV 41: sayfa bağlantısı olan öğe (süper yönetici paneli) düğmeyle aynı görünür */
+a.sb-item { text-decoration: none; }
 .sb-item.active {
   color: var(--brass);
   border-left-color: var(--brass);
@@ -4347,7 +4349,8 @@ main.pa-wide { max-width: 1080px; }
 .ac-check input { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; accent-color: var(--brass); }
 .ac-del { padding-top: 4px; }
 
-/* Davetler (yalnız sistem yöneticisi) */
+/* Davetler — GÖREV 41'den beri süper yönetici panelinde (superadmin/sections/
+   invites.js); panel bu dosyayı paylaştığı için kurallar burada kalır. */
 .ac-inv-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
 .ac-inv-top .ac-lbl { margin-bottom: 0; }
 .ac-inv-sel { flex: 1 1 220px; min-width: 0; }
