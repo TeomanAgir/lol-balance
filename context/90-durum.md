@@ -9,22 +9,23 @@ açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum
    (branch `feat/ui-tur-1`, aşağıda).
 2. Madde 4-5-6 (ortak maç satırı; grup içi profilde maç geçmişi + banner + simge düğme; sistem
    profili geçmişinde süzme/sıralama) — YAZILDI, taslak PR (branch `feat/ui-tur-2`, `ui-tur-1`
-   üstüne), aşağıda. GÖRSEL DOĞRULAMA EKSİK.
+   üstüne), aşağıda. Doğrulandı, PR #99.
 4. Madde 7 (collector arayüzü): Teoman beş taslaktan 2.'yi ("Client") seçti; yeni pencere,
    tek sayfa kurulum formu, dil düğmesi ayrı dalda yazıldı (`feat/collector-arayuz`, main
    tabanlı). i18n_contract §1/§3 o dalda revize edildi (dil sorulmaz).
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
 
-## 2026-12-04: arayüz turu 2. dilim — YAZILDI, taslak PR (branch `feat/ui-tur-2`)
+## 2026-12-04: arayüz turu 2. dilim — YAZILDI, PR #99 bekliyor (branch `feat/ui-tur-2`)
 - Ortak maç satırı `mr-` (ayrıntı `context/30-webui.md`), Geçmiş satır içi açılmaya geçti.
 - Yeni/ genişleyen uçlar: `GET /players/{id}/matches`, `GET /profiles/{id}/matches` süzme +
   sıralama + `total` + `participants` (ayrıntı `context/10-backend.md`; contract ekleri
   CHANGE_REQUESTS 2026-12-04 Ek 1-2).
 - Testler: backend 901 → 1000, webui 223 → 257 (orkestratör tam koşuları).
-- **EKSİK DOĞRULAMA:** Teoman o sırada tam ekran oyundaydı; açılan pencereler oyunu simge
-  durumuna düşürdüğü için tarayıcı kontrolleri durduruldu. Yapılmayanlar: dar ekran taşma
-  ölçümleri (320–1200px), ≤480px banner, süzgeç çubuğunun dar görünümü, gerçek backend'e karşı
-  E2E. Madde 4 satırı ve 5-6'nın geniş ekran akışları mock ile görüldü. PR bu yüzden TASLAK.
+- Orkestratör doğrulaması (Teoman uygun olduğunu söyleyince tamamlandı): mock ile 320/360/480/
+  720/880/1200px'te Geçmiş (kapalı + açık satır), grup profili ve sistem profilinde yatay taşma
+  0; gerçek backend'e karşı (Docker, yerel DB kopyası, `create-sysadmin` + oyuncu bağı) Geçmiş,
+  grup profili geçmişi (sayfalar arası tekrar yok), sistem profili süzme + sıralama + `total`,
+  imleç–süzgeç uyuşmazlığı 422, konsol hatasız.
 - **DERS:** Teoman bilgisayardayken pencere/tarayıcı açan doğrulama (Chrome otomasyonu, tkinter
   penceresi, ekran görüntüsü) odağı çalar. Worker brief'lerine "pencere açma" kuralı yaz;
   görsel kontrolü Teoman'a sorup uygun zamanda orkestratör yapar.
