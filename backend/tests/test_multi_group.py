@@ -3,7 +3,7 @@
 Kapsam (kabul ölçütleri):
   a) İzolasyon: A'ya ingest edilen maç/oyuncu B'nin okuma uçlarında görünmez.
   b) source_game_id UNIQUE grup başınadır.
-  c) Admin anahtarı yalnız isteğin grubununkiyle geçer; tanımsızsa 503.
+  c) Admin yetkisi grup başınadır (GÖREV 41: rol; önceden admin anahtarı).
   d) /admin/replay yalnız çağıranın grubunu etkiler.
   e) Meta ORTAKTIR: ana grubun DB'sindeki meta_snapshots kullanılır.
   f) Yapılandırma: 401, yinelenen anahtar, boş değer, geçersiz <AD>.
@@ -32,12 +32,14 @@ from app.services import meta_source, meta_store
 
 B_KEY = "group-b-test-key"
 B_ADMIN = "group-b-admin-test-key"
-C_KEY = "group-c-test-key"  # admin anahtarı TANIMSIZ grup
+C_KEY = "group-c-test-key"
 
 SESSION = {"Authorization": f"Bearer {SYSADMIN_TOKEN}"}
-A = {**SESSION, "X-Group": "main", "X-Admin-Key": ADMIN_KEY}
-B = {**SESSION, "X-Group": "b", "X-Admin-Key": B_ADMIN}
+A = {**SESSION, "X-Group": "main"}
+B = {**SESSION, "X-Group": "b"}
 C = {**SESSION, "X-Group": "c"}
+# GÖREV 41: B'nin admini (b-puuid-0 → B'de oyuncu; ana grupta da oynar).
+B_ADMIN_TOKEN = "mg-b-admin-token"
 # Collector'ın anahtar yolu (yalnız altı uçta tek başına geçerli).
 A_KEY = {"X-API-Key": API_KEY}
 
@@ -197,50 +199,36 @@ def test_b_same_source_game_id_per_group(mg):
     assert _ingest(mg, C, p)["duplicate"] is False
 
 
-# ── c) Admin anahtarı grup başına ────────────────────────────────────────
+# ── c) Admin yetkisi grup başına (GÖREV 41: rol) ─────────────────────────
 
 
-def test_c_admin_key_bound_to_group(mg):
+def _b_admin(mg) -> dict:
+    """Hem A hem B'de oyuncusu olan hesap; yalnız B'nin admini yapılır."""
+    from app.config import get_settings
+
+    shared = make_role_payload("C-shared")
+    _ingest(mg, A, shared)
+    payload = make_role_payload("C-shared-b")
+    _ingest(mg, B, payload)
+    account = install_session(get_settings().control_db_path, B_ADMIN_TOKEN,
+                              sysadmin=False, puuids=("puuid-01",))
+    r = mg.put(f"/api/v1/sys/groups/b/admins/{account}", headers=SESSION)
+    assert r.status_code == 204, r.text
+    return {"Authorization": f"Bearer {B_ADMIN_TOKEN}"}
+
+
+def test_c_admin_role_bound_to_group(mg):
     ping = "/api/v1/admin/ping"
-    assert mg.get(ping, headers=A).status_code == 204
-    assert mg.get(ping, headers=B).status_code == 204
-    # Çapraz eşleşme: A'nın admini + B grubu (X-Group) → 403 (ve tersi).
-    assert mg.get(ping, headers={**B, "X-Admin-Key": ADMIN_KEY}).status_code == 403
-    assert mg.get(ping, headers={**A, "X-Admin-Key": B_ADMIN}).status_code == 403
-    # Admin anahtarı tanımsız grup → 503 (hangi admin anahtarı verilirse verilsin).
-    for admin in (ADMIN_KEY, B_ADMIN, None):
-        h = C | ({"X-Admin-Key": admin} if admin else {})
-        r = mg.get(ping, headers=h)
-        assert r.status_code == 503
-        assert "GROUP_C_ADMIN_KEY" in r.json()["detail"]
-    # Bilinmeyen API anahtarı → 401, admin anahtarı doğru olsa bile.
+    h = _b_admin(mg)
+    assert mg.get(ping, headers={**h, "X-Group": "b"}).status_code == 204
+    # Çapraz: B'nin admini A'da (üye olduğu hâlde) admin değildir.
+    assert mg.get(ping, headers={**h, "X-Group": "main"}).status_code == 403
+    # Admin anahtarı tanımsız grup artık 503 vermez: süper yönetici her yerde geçer.
+    for headers in (A, B, C):
+        assert mg.get(ping, headers=headers).status_code == 204
+    # Bilinmeyen API anahtarı → 401, eski admin anahtarı verilse bile.
     r = mg.get(ping, headers={"X-API-Key": "nope", "X-Admin-Key": ADMIN_KEY})
     assert r.status_code == 401
-
-
-def test_c_main_group_detail_unchanged(monkeypatch, tmp_path):
-    """Ana grubun 503 mesajı tek gruplu kurulumla birebir aynı."""
-    with _app(monkeypatch, tmp_path, DEFAULT_GROUPS, drop=("ADMIN_KEY",)) as c:
-        r = c.get("/api/v1/admin/ping", headers={**SESSION, "X-Group": "main"})
-        assert r.status_code == 503
-        assert r.json()["detail"] == (
-            "Yönetim anahtarı sunucuda yapılandırılmamış (ADMIN_KEY); "
-            "idari uçlar kapalı."
-        )
-        # B'nin admin yüzeyi ana grubun eksik anahtarından etkilenmez.
-        assert c.get("/api/v1/admin/ping", headers=B).status_code == 204
-
-
-def test_c_rate_limit_shared_across_groups(mg, monkeypatch):
-    """Hız sınırı sayacı IP başına, gruplar arası ORTAK (contract)."""
-    from app import deps
-
-    monkeypatch.setattr(deps, "ADMIN_FAIL_LIMIT", 3)
-    for _ in range(3):
-        r = mg.get("/api/v1/admin/ping", headers={**B, "X-Admin-Key": "x"})
-        assert r.status_code == 403
-    r = mg.get("/api/v1/admin/ping", headers=A)
-    assert r.status_code == 429
 
 
 # ── d) Replay yalnız çağıranın grubunu etkiler ───────────────────────────
@@ -344,14 +332,13 @@ def test_e_meta_activate_from_extra_group_visible_in_main(meta_mg, db_dir):
     assert _q(db_dir / "group_b.db", "SELECT COUNT(*) FROM meta_snapshots") == [(0,)]
 
 
-def test_e_meta_admin_uses_callers_own_admin_key(meta_mg):
-    # B grubu + A'nın admin anahtarı → 403; C (admin tanımsız) → 503.
-    r = meta_mg.post("/api/v1/admin/meta/refresh", json={},
-                     headers={**B, "X-Admin-Key": ADMIN_KEY})
+def test_e_meta_admin_checked_in_callers_own_group(meta_mg):
+    # B'nin admini B'den meta yönetir; A'dan (admin olmadığı grup) 403.
+    h = _b_admin(meta_mg)
+    r = meta_mg.get("/api/v1/admin/meta/status", headers={**h, "X-Group": "main"})
     assert r.status_code == 403
-    r = meta_mg.post("/api/v1/admin/meta/refresh", json={},
-                     headers={**C, "X-Admin-Key": ADMIN_KEY})
-    assert r.status_code == 503
+    r = meta_mg.get("/api/v1/admin/meta/status", headers={**h, "X-Group": "b"})
+    assert r.status_code == 200
     # Herkese açık GET'ler admin istemez, ama bilinmeyen anahtar 401.
     assert meta_mg.get("/api/v1/meta/tiers", headers=C).status_code == 200
     assert meta_mg.get("/api/v1/meta/tiers", headers={"X-API-Key": "x"}).status_code == 401
@@ -404,7 +391,7 @@ def test_f_empty_and_invalid_groups_ignored(monkeypatch, tmp_path, caplog):
         "GROUP_BLANK_API_KEY": "   ",
         "GROUP_BAD_NAME_API_KEY": "bad-key",          # alt çizgili <AD>
         "GROUP_" + "X" * 33 + "_API_KEY": "long-key",  # 33 karakter
-        "GROUP_ORPHAN_ADMIN_KEY": "orphan-admin",      # API anahtarsız admin
+        "GROUP_ORPHAN_ADMIN_KEY": "orphan-admin",      # GÖREV 41: okunmaz, uyarı da yok
         "GROUP_OK1_API_KEY": "ok-key",
     })
     get_settings.cache_clear()
@@ -417,7 +404,7 @@ def test_f_empty_and_invalid_groups_ignored(monkeypatch, tmp_path, caplog):
         assert s.resolve_group("ok-key").db_path == str(tmp_path / "data" / "group_ok1.db")
         msgs = " ".join(r.getMessage() for r in caplog.records)
         for name in ("GROUP_EMPTY_API_KEY", "GROUP_BLANK_API_KEY",
-                     "GROUP_BAD_NAME_API_KEY", "GROUP_ORPHAN_ADMIN_KEY"):
+                     "GROUP_BAD_NAME_API_KEY"):
             assert name in msgs, name
         # Log'a anahtar DEĞERİ yazılmaz.
         assert "bad-key" not in msgs and "orphan-admin" not in msgs

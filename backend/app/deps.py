@@ -1,14 +1,14 @@
 """Ortak FastAPI dependency'leri: grup çözümleme (oturum + X-Group; geçiş dönemi
-X-API-Key), DB bağlantısı ve X-Admin-Key doğrulaması."""
+X-API-Key, grup başına şalterli), DB bağlantısı ve grup admini rolü (GÖREV 41)."""
 from __future__ import annotations
 
 import math
-import secrets
 import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Callable, Iterator, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -16,24 +16,16 @@ from fastapi import Depends, Header, HTTPException, Request
 from .auth_deps import AuthSession, optional_session
 from .config import Group, Settings, get_settings
 from .db import connect
+from .services import admin as admin_svc
 from .services import membership
 
-# ── Admin hız sınırı (api_contract "Hız sınırı", fix-3) ──────────────────
-# Amaç: `GET /admin/ping` sınırsız bir şifre oracle'ı olmasın. İki katman:
-#   1) her BAŞARISIZ doğrulamada sabit gecikme (sızıntısız; anahtara/uzunluğa
-#      bağlı değil, bu yüzden zamanlama bilgisi vermez),
-#   2) IP başına kayan pencerede N denemeden sonra 429 + Retry-After.
-# Sayaç SÜREÇ BELLEĞİNDEDİR (tek replica; kalıcılık/paylaşım contract'ta
-# gerekmiyor). Sabitler modül seviyesindedir ve fonksiyon her çağrıda global'i
-# okur — testler monkeypatch ile gecikmeyi/pencereyi kısaltabilsin diye.
-ADMIN_FAIL_DELAY_S = 0.25
-ADMIN_FAIL_WINDOW_S = 60.0
-ADMIN_FAIL_LIMIT = 10
+# GÖREV 41 (admin_contract §3): `X-Admin-Key` ve admin anahtarı hız sınırı
+# KALKTI — idari uçların yetkisi grup admini ROLÜNDEN gelir
+# (`require_group_admin`); header yok sayılır.
 
 # Hesap uçlarının hız sınırı (auth_contract §3, GÖREV 39/40): giriş, cihaz
 # girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama, şifre
-# değiştirme ve hesap silme. Admin sayacıyla AYNI mekanizma (FailureLimiter),
-# AYRI sayaç; farkı: başarı sayacı SIFIRLAMAZ. Modül sabitleri yine çağrı
+# değiştirme ve hesap silme. Başarı sayacı SIFIRLAMAZ. Modül sabitleri çağrı
 # anında okunur.
 AUTH_FAIL_DELAY_S = 0.25
 AUTH_FAIL_WINDOW_S = 60.0
@@ -236,16 +228,8 @@ def limited_attempt(limiter: "FailureLimiter", ip: str, *, delay_s: Callable[[],
             time.sleep(delay_s())
 
 
-# Admin sayacı başarıda SIFIRLAR (api_contract "Hız sınırı", fix-3); hesap
-# sayacı sıfırlamaz (auth_contract §3).
-_admin_limiter = FailureLimiter(lambda: ADMIN_FAIL_WINDOW_S, lambda: ADMIN_FAIL_LIMIT,
-                                reset_on_success=True)
+# Hesap sayacı başarıda sıfırlamaz (auth_contract §3).
 auth_limiter = FailureLimiter(lambda: AUTH_FAIL_WINDOW_S, lambda: AUTH_FAIL_LIMIT)
-
-
-def reset_admin_rate_limit() -> None:
-    """Tüm hız sınırı sayaçlarını sıfırlar (testler; süreç içi bakım)."""
-    _admin_limiter.reset()
 
 
 def reset_auth_rate_limit() -> None:
@@ -266,19 +250,22 @@ def _client_ip(request: Optional[Request]) -> str:
     return request.client.host
 
 
-# auth_contract §4 (GÖREV 39): `X-API-Key` GEÇİŞ DÖNEMİNDE yalnız collector'ın
-# kullandığı bu altı uçta TEK BAŞINA geçerlidir. Anahtar = (metot, rota şablonu);
-# şablon `/api/v1` öneki OLMADAN yazılır (FastAPI sürümüne göre eşleşen rotanın
-# `path`'i öneki taşıyabilir ya da taşımayabilir; ikisi de normalize edilir).
+# auth_contract §4 (GÖREV 39) + admin_contract §5 (GÖREV 41): `X-API-Key` GEÇİŞ
+# DÖNEMİNDE yalnız collector'ın kullandığı bu DÖRT uçta TEK BAŞINA geçerlidir
+# (ve yalnız grubun şalteri açıksa). `PUT /matches/{id}/positions|items`
+# anahtarla ARTIK ÇALIŞMAZ (admin rolüne geçti). Anahtar = (metot, rota
+# şablonu); şablon `/api/v1` öneki OLMADAN yazılır (FastAPI sürümüne göre
+# eşleşen rotanın `path`'i öneki taşıyabilir ya da taşımayabilir; ikisi de
+# normalize edilir).
 API_PREFIX = "/api/v1"
 API_KEY_ROUTES = frozenset({
     ("POST", "/ingest/match"),
     ("POST", "/health/heartbeat"),
     ("GET", "/players"),
     ("GET", "/matches"),
-    ("PUT", "/matches/{match_id}/positions"),
-    ("PUT", "/matches/{match_id}/items"),
 })
+
+KEY_CLOSED = "Bu grupta API anahtarı kapalı; hesabınızla giriş yapın."
 
 
 def _route_allows_api_key(request: Request) -> bool:
@@ -298,21 +285,27 @@ def require_group(
     session: Optional[AuthSession] = Depends(optional_session),
     settings: Settings = Depends(get_settings),
 ) -> Group:
-    """İsteğin grubu — TEK çözüm noktası (auth_contract §4).
+    """İsteğin grubu — TEK çözüm noktası (auth_contract §4, admin_contract §5).
 
     1. `X-API-Key` gönderildiyse geçerli olmalıdır (eşleşmezse 401, oturum
        olsa bile: geçersiz kimlik bilgisi taşıyan istek kabul edilmez).
+       Grubun şalteri KAPALIYSA anahtar o grupta hiçbir uçta geçerli değildir
+       (401) — oturumla birlikte gönderilse de.
     2. Oturum YOKSA: anahtar yalnız `API_KEY_ROUTES` uçlarında grubu belirler;
        diğer uçlarda (ya da anahtar yoksa) 401.
     3. Oturum VARSA (çerez ya da Bearer) grup `X-Group`'tan gelir: eksik 400,
        bilinmeyen 404, üye değil 403. Sistem yöneticisi her grubun üyesidir.
     FastAPI dependency önbelleği sayesinde aynı istekte get_db / get_meta_db /
-    require_admin_key bu sonucu yeniden kullanır.
+    require_group_admin bu sonucu yeniden kullanır.
     """
     if x_api_key is not None:
         key_group = settings.resolve_group(x_api_key)
         if key_group is None:
             raise HTTPException(status_code=401, detail="API anahtarı eksik veya hatalı.")
+        # Şalter (admin_contract §5): satır yoksa ya da control.db hiç yoksa
+        # AÇIK; okuma control.db'yi oluşturmaz.
+        if not admin_svc.key_ingest_open(settings, key_group.public_name):
+            raise HTTPException(status_code=401, detail=KEY_CLOSED)
         if session is None:
             if _route_allows_api_key(request):
                 return key_group
@@ -355,78 +348,42 @@ def get_meta_db(
         conn.close()
 
 
-def require_admin_key(
-    request: Request,
-    x_admin_key: Optional[str] = Header(default=None),
+@dataclass(frozen=True)
+class AdminContext:
+    """`require_group_admin` sonucu: yetkili hesabın oturumu + isteğin grubu
+    (denetim günlüğünün aktörü ve grubu buradan gelir)."""
+    session: AuthSession
+    group: Group
+
+    @property
+    def actor_id(self) -> int:
+        return self.session.account_id
+
+    @property
+    def group_name(self) -> str:
+        return self.group.public_name
+
+
+def require_group_admin(
     group: Group = Depends(require_group),
-) -> None:
-    """İdari uçların EK katmanı (api_contract "Admin anahtarı", fix-2/fix-3).
+    session: Optional[AuthSession] = Depends(optional_session),
+    settings: Settings = Depends(get_settings),
+) -> AdminContext:
+    """Grup admini rolü (admin_contract §3): oturum + `X-Group` + üyelik
+    (`require_group`) + (o grupta `group_admins` satırı YA DA süper yönetici).
+    Aksi 403. `X-Admin-Key` YOK SAYILIR.
 
-    Grup çözümlemenin (GÖREV 39: oturum + X-Group + üyelik) YERİNE geçmez,
-    ÜSTÜNE biner (auth_contract §4): önce oturum + üyelik, sonra admin anahtarı;
-    anahtar yalnız isteğin grubununkiyle karşılaştırılır.
-    Korunan uçların tam listesi contract'tadır; `PUT /matches/{id}/positions`
-    ve `PUT /matches/{id}/items` bilinçli olarak KAPSAM DIŞIDIR (collector
-    backfill'leri arkadaşların PC'sinden çağırır).
-
-    Sıra: yapılandırma hataları (503) → hız sınırı (429) → doğrulama (403).
-    Yapılandırma hatası sayaca YAZILMAZ; sorun istemcinin denemesinde değil.
-    """
-    # GÖREV 35: admin anahtarı YALNIZ isteğin grubununkiyle karşılaştırılır —
-    # bir grubun admin anahtarı başka grubun API anahtarıyla ASLA geçmez.
-    admin_key = group.admin_key
-    admin_env = group.admin_env
-    if not admin_key:
-        # 503 — 403 DEĞİL, çünkü sorun istemcinin gönderdiği değerde değil
-        # sunucu yapılandırmasındadır.
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"Yönetim anahtarı sunucuda yapılandırılmamış ({admin_env}); "
-                "idari uçlar kapalı."
-            ),
-        )
-    if not admin_key.isascii():
-        # api_contract "ADMIN_KEY yalnız ASCII olabilir" (fix-3): HTTP
-        # header'ları latin-1 ile taşınır ve tarayıcı fetch'i kod birimi > 255
-        # olan karakterde TypeError atar — ASCII olmayan anahtar DOĞRU girilse
-        # bile doğrulanamaz ve panel sessizce kilitli kalırdı. Uygulama
-        # başlamaya devam eder; kapanan yalnız idari yüzeydir. Mesaj teşhis
-        # edicidir: yapılandıran sorunu okuyup düzeltebilmelidir.
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"Yönetim anahtarı ({admin_env}) ASCII olmayan karakter içeriyor "
-                "(ör. ş, ğ, ı). HTTP header'ları latin-1 ile taşındığı için "
-                f"böyle bir anahtar doğru girilse bile doğrulanamaz. {admin_env} "
-                "yalnız ASCII karakterlerden oluşmalıdır; idari uçlar bu "
-                "düzeltilene kadar kapalı."
-            ),
-        )
-
-    # 429, anahtarı HİÇ karşılaştırmaz (oracle değildir) ve sayaca yeni deneme
-    # eklemez — pencere doğal olarak boşalır. Gecikme uygulanmaz: sınırın
-    # kendisi zaten kaba kuvveti yavaşlatıyor. Kontrol + yer ayırma atomiktir
-    # (GÖREV 40, limited_attempt): eşzamanlı istekler sınırı aşamaz.
-    with limited_attempt(
-        _admin_limiter, _client_ip(request),
-        delay_s=lambda: ADMIN_FAIL_DELAY_S,
-        detail=lambda s: (
-            f"Çok fazla başarısız yönetim anahtarı denemesi; {s} saniye sonra tekrar deneyin."
-        ),
-    ) as attempt:
-        # Sabit zamanlı karşılaştırma: anahtar uzunluğu/öneki zamanlamadan
-        # sızmasın. Byte'a çevrilir çünkü compare_digest str üzerinde YALNIZ
-        # ASCII kabul eder: sunucudaki anahtarın ASCII olduğu yukarıda garanti
-        # edilir ama GELEN header latin-1 çözüldüğü için ASCII dışı karakter
-        # taşıyabilir (o durumda str karşılaştırması TypeError atardı).
-        if x_admin_key is None or not secrets.compare_digest(
-            x_admin_key.encode("utf-8"), admin_key.encode("utf-8")
-        ):
-            attempt.fail()
-            raise HTTPException(
-                status_code=403, detail="Yönetim anahtarı eksik veya hatalı."
-            )
-        # Başarılı doğrulama sayacı SIFIRLAR (api_contract; limiter
-        # reset_on_success): panel şifresini yanlış yazıp sonra doğru giren
-        # kullanıcı kilitli kalmaz.
+    Anahtar yolu buraya ulaşamaz: idari uçlar `API_KEY_ROUTES`'ta değildir,
+    `require_group` oturumsuz anahtarı orada 401 ile keser."""
+    if session is None:  # savunma; pratikte require_group zaten 401 verir
+        raise HTTPException(status_code=401, detail="Oturum gerekli; lütfen giriş yapın.")
+    if session.is_sysadmin:
+        return AdminContext(session, group)
+    conn = connect(settings.control_db_path)  # oturum var → control.db var
+    try:
+        ok = admin_svc.is_group_admin(conn, group.public_name, session.account_id)
+    finally:
+        conn.close()
+    if not ok:
+        raise HTTPException(status_code=403, detail=admin_svc.NOT_GROUP_ADMIN)
+    return AdminContext(session, group)

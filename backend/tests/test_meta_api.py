@@ -9,7 +9,7 @@ Kapsam:
      + force; 502 yolunda sıfır yazma; kilit 409; tek etkin satır; saklama 5;
      ≤10 dk ham yanıt önbelleği; trigger/updated/created_at.
   4. activate idempotent / 404; history sırası.
-  5. Admin anahtarı 403/503 (test_admin_key.py deseni).
+  5. Admin yetkisi: grup admini rolü (GÖREV 41; admin olmayan üye 403).
   6. Rating tablolarına hiç dokunmaz (ingest sonrası tarihçe bit-bit aynı).
 Ağ YOK: `meta_source.fetch_json` monkeypatch'lenir.
 """
@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, make_role_payload, session_headers
+from conftest import ADMIN_KEY, API_KEY, install_session, make_role_payload, session_headers
 
 from app.services import meta_source, meta_store
 from app.services.meta_source import DDRAGON_CHAMPION, DDRAGON_VERSIONS, LANES
@@ -749,20 +749,21 @@ ADMIN_META_ENDPOINTS = [
 ]
 
 
-def test_admin_meta_503_when_key_not_configured(db_path, monkeypatch, webui_dir, net):
-    with _client(db_path, monkeypatch, webui_dir, admin_key=None) as c:
-        for method, path in ADMIN_META_ENDPOINTS:
-            r = c.request(method, path)
-            assert r.status_code == 503, f"{method} {path}: {r.status_code}"
-            assert "ADMIN_KEY" in r.json()["detail"]
+def test_admin_meta_403_for_non_admin_member(db_path, monkeypatch, webui_dir, net, db):
+    """GÖREV 41: admin olmayan üye 403 (eski X-Admin-Key header'ı yok sayılır);
+    hiçbir snapshot yazılmaz, ağa çıkılmaz."""
+    from app.config import get_settings
 
-
-def test_admin_meta_403_without_or_wrong_header(db_path, monkeypatch, webui_dir, net, db):
     with _client(db_path, monkeypatch, webui_dir, attach_admin=False) as c:
+        r = c.post("/api/v1/ingest/match", json=make_role_payload(source_game_id="meta-m"))
+        assert r.status_code == 201
+        install_session(get_settings().control_db_path, "meta-member", sysadmin=False,
+                        puuids=("puuid-01",))
+        member = {"Authorization": "Bearer meta-member", "X-Group": "main"}
         for method, path in ADMIN_META_ENDPOINTS:
-            r = c.request(method, path)
+            r = c.request(method, path, headers=member)
             assert r.status_code == 403, f"{method} {path}: {r.status_code}"
-            r = c.request(method, path, headers={"X-Admin-Key": "yanlis"})
+            r = c.request(method, path, headers={**member, "X-Admin-Key": ADMIN_KEY})
             assert r.status_code == 403, f"{method} {path}: {r.status_code}"
     assert _rows(db) == []
     assert net.count("https://lol-api-champion.op.gg/") == 0

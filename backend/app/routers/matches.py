@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from rating import ROLES, Engine
 
 from ..config import Settings, get_settings
-from ..deps import get_db, require_admin_key
+from ..deps import AdminContext, get_db, require_group_admin
 from ..schemas import (
     ItemsUpdate,
     ItemsUpdateResponse,
@@ -15,6 +15,7 @@ from ..schemas import (
     PositionsUpdateResponse,
     RouletteUnlinkResponse,
 )
+from ..services import audit
 from ..services.items import dump_items, load_items, validate_items
 from ..services.membership import profile_ids
 from ..services.rating_history import historical_score, match_perf_prefixes
@@ -182,18 +183,17 @@ def get_match(
                             profile_ids(conn, settings))
 
 
-@router.post(
-    "/matches/{match_id}/void", dependencies=[Depends(require_admin_key)]
-)
+@router.post("/matches/{match_id}/void")
 def void_match(
     match_id: int,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """Maçı rating dışına alır (api_contract §3).
 
-    fix-2: `X-Admin-Key` İSTER — herkese açık void kaldırıldı, düğme yalnız
-    web UI'ın Kontrol Paneli'ndedir. Simetriği `/unvoid`'tir.
+    Grup admini rolü İSTER (GÖREV 41, admin_contract §3; önceden
+    `X-Admin-Key`). Simetriği `/unvoid`'tir.
     Durum kuralları: bilinmeyen id 404, `roulette` maç 409, zaten `void` 422.
     """
     row = conn.execute(
@@ -232,6 +232,8 @@ def void_match(
         role_matches_replayed = replay_roles(
             conn, settings.engine_version, join_transaction=True
         )
+    audit.record(settings, "match.void", actor_id=admin.actor_id,
+                 group=admin.group_name, target=f"match:{match_id}")
     return {
         "match_id": match_id,
         "status": "void",
@@ -241,11 +243,10 @@ def void_match(
     }
 
 
-@router.post(
-    "/matches/{match_id}/unvoid", dependencies=[Depends(require_admin_key)]
-)
+@router.post("/matches/{match_id}/unvoid")
 def unvoid_match(
     match_id: int,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -280,6 +281,8 @@ def unvoid_match(
         role_matches_replayed = replay_roles(
             conn, settings.engine_version, join_transaction=True
         )
+    audit.record(settings, "match.unvoid", actor_id=admin.actor_id,
+                 group=admin.group_name, target=f"match:{match_id}")
     return {
         "match_id": match_id,
         "status": "valid",
@@ -289,12 +292,10 @@ def unvoid_match(
     }
 
 
-@router.post(
-    "/matches/{match_id}/roulette/unlink",
-    dependencies=[Depends(require_admin_key)],
-)
+@router.post("/matches/{match_id}/roulette/unlink")
 def unlink_roulette(
     match_id: int,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RouletteUnlinkResponse:
@@ -304,8 +305,8 @@ def unlink_roulette(
     (maç rating'e girer — sıra-dışı ingest replay'iyle aynı mekanizma).
     Ters yönde manuel bağlama (valid → roulette) YOKTUR.
 
-    fix-3: `X-Admin-Key` İSTER — maçı rating'e sokan bir durum değişimidir,
-    void/unvoid ile aynı sınıftadır (api_contract "Korunan uçların TAM listesi").
+    Grup admini rolü İSTER (GÖREV 41; önceden fix-3 `X-Admin-Key`) — maçı
+    rating'e sokan bir durum değişimidir, void/unvoid ile aynı sınıftadır.
     """
     row = conn.execute(
         "SELECT id, status FROM matches WHERE id = ?", (match_id,)
@@ -330,6 +331,8 @@ def unlink_roulette(
         role_matches_replayed = replay_roles(
             conn, settings.engine_version, join_transaction=True
         )
+    audit.record(settings, "match.roulette_unlink", actor_id=admin.actor_id,
+                 group=admin.group_name, target=f"match:{match_id}")
     return RouletteUnlinkResponse(
         status="valid",
         matches_replayed=matches_replayed,
@@ -351,12 +354,14 @@ def _match_participant_ids(conn: sqlite3.Connection, match_id: int) -> set[int]:
 def update_items(
     match_id: int,
     body: ItemsUpdate,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> ItemsUpdateResponse:
     """Katılımcı envanterlerini yazar (api_contract §3, GÖREV 14).
 
-    Collector `backfill-items` ham arşivden çağırır; ham arşiv OTORİTEDİR, bu
-    yüzden mevcut değerin ÜZERİNE yazılır. `items_json` küratörlü alandır
+    GÖREV 41 (admin_contract §3): grup admini rolü İSTER; API anahtarıyla
+    ARTIK ÇALIŞMAZ. Mevcut değerin ÜZERİNE yazılır. `items_json` küratörlü alandır
     (position deseni): ham `ingest_events` DEĞİŞMEZ. Rating'e etkisi yoktur —
     hiçbir replay tetiklenmez.
     """
@@ -398,6 +403,9 @@ def update_items(
             )
             updated += cur.rowcount
 
+    audit.record(settings, "match.items", actor_id=admin.actor_id,
+                 group=admin.group_name, target=f"match:{match_id}",
+                 detail={"player_ids": [pid for pid, _ in updates], "updated": updated})
     return ItemsUpdateResponse(updated=updated)
 
 
@@ -405,10 +413,14 @@ def update_items(
 def update_positions(
     match_id: int,
     body: PositionsUpdate,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> PositionsUpdateResponse:
     """Katılımcı rollerini günceller (api_contract §3).
+
+    GÖREV 41 (admin_contract §3): grup admini rolü İSTER (rol gibi basit
+    veriyi yalnız admin düzeltir); API anahtarıyla ARTIK ÇALIŞMAZ.
 
     `match_participants.position` küratörlü alandır (db_schema ilke 5): ham
     `ingest_events` DEĞİŞMEZ. Yalnız rol evreni replay edilir; ana rating
@@ -460,6 +472,10 @@ def update_positions(
 
     # Rol düzeltmesi rol evreninde replay tetikler; ana evren ETKİLENMEZ.
     role_matches_replayed = replay_roles(conn, settings.engine_version)
+    audit.record(settings, "match.positions", actor_id=admin.actor_id,
+                 group=admin.group_name, target=f"match:{match_id}",
+                 detail={"positions": {str(pid): pos for pid, pos in updates},
+                         "updated": updated})
     return PositionsUpdateResponse(
         updated=updated, role_matches_replayed=role_matches_replayed
     )

@@ -14,8 +14,10 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 API_KEY = "test-key"
-# İdari uçların ikinci anahtarı (api_contract "Admin anahtarı", fix-2).
-# Test sabitidir; gerçek ADMIN_KEY yalnız k8s secret'ında yaşar.
+# Eski idari anahtar (fix-2). GÖREV 41'den beri backend `ADMIN_KEY` env'ini
+# OKUMAZ ve `X-Admin-Key` header'ını yok sayar; varsayılan istemci env'i yine
+# tanımlar ki "tanımlı kalması zararsızdır" (admin_contract §3) her testte
+# kanıtlansın. Test sabitidir.
 ADMIN_KEY = "test-admin-key"
 
 # ingest_contract.md "Request body" örneğindeki participant — birebir.
@@ -154,24 +156,6 @@ def sqlite_no_fsync():
     app_db.sqlite3 = original
 
 
-@pytest.fixture(autouse=True)
-def admin_rate_limit_reset(monkeypatch):
-    """Admin hız sınırı (api_contract "Hız sınırı", fix-3) test izolasyonu.
-
-    Sayaç SÜREÇ BELLEĞİNDEDİR: testler arasında sızarsa yanlış anahtar sınayan
-    testler 403 yerine 429 görürdü. Ayrıca başarısız denemedeki sabit gecikme
-    sıfırlanır — süre ayarlanabilir olduğu için (modül sabiti) süite yavaşlık
-    getirmez. Gecikmenin/limitin KENDİSİNİ sınayan testler değerleri kendisi
-    ayarlar.
-    """
-    from app import deps
-
-    deps.reset_admin_rate_limit()
-    monkeypatch.setattr(deps, "ADMIN_FAIL_DELAY_S", 0.0)
-    yield
-    deps.reset_admin_rate_limit()
-
-
 # GÖREV 39 (auth_contract §4): grup uçları oturum + X-Group ister. Testlerin
 # varsayılan kimliği: sistem yöneticisi bayraklı bir hesabın CİHAZ oturumu
 # (Bearer; çerez/X-Requested-With gerekmez). Sistem yöneticisi her grubun
@@ -229,7 +213,7 @@ def no_dotenv(monkeypatch):
 
     `get_settings()` her çağrıda `load_dotenv(backend/.env)` çalıştırır ve
     ortamda OLMAYAN değişkenleri dosyadan doldurur: test bir değişkeni bilerek
-    sildiğinde (ör. ADMIN_KEY yok → 503, PUBLIC_URL yok → göreli bağlantı)
+    sildiğinde (ör. PUBLIC_URL yok → göreli bağlantı)
     yerel .env onu geri getirir, CI'da (dosya yok) sonuç farklı olurdu. Ortam
     yalnız testin kendi monkeypatch'iyle kurulur."""
     from app import config
@@ -262,14 +246,13 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def client(db_path, monkeypatch):
-    """Varsayılan istemci: oturum (sistem yöneticisi, Bearer) + `X-Group: main`
-    + admin anahtarı (GÖREV 39: grup uçları oturum ister; X-API-Key yalnız
-    collector'ın altı ucunda tek başına geçer).
+    """Varsayılan istemci: oturum (süper yönetici, Bearer) + `X-Group: main`
+    (GÖREV 39: grup uçları oturum ister; X-API-Key yalnız collector'ın dört
+    ucunda tek başına geçer).
 
-    İdari uçlar (void/unvoid/replay/ping) `X-Admin-Key` ister; testlerin
-    geri kalanı bu ucu "yetkili" kullandığı için header istemciye takılıdır.
-    Yetki DAVRANIŞINI sınayan testler kendi istemcilerini kurar
-    (`test_admin_key.py`: anahtarsız ortam, yanlış anahtar).
+    GÖREV 41: süper yönetici her grubun örtük adminidir — idari uçlar bu
+    istemciyle doğrudan çalışır. Rol DAVRANIŞINI sınayan testler kendi
+    oturumlarını kurar (`test_admin_roles.py`).
     """
     monkeypatch.setenv("API_KEY", API_KEY)
     monkeypatch.setenv("ADMIN_KEY", ADMIN_KEY)
@@ -284,7 +267,7 @@ def client(db_path, monkeypatch):
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as c:
-        c.headers.update({**session_headers(), "X-Admin-Key": ADMIN_KEY})
+        c.headers.update(session_headers())
         yield c
     get_settings.cache_clear()
 

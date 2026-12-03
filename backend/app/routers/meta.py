@@ -3,12 +3,12 @@
 - `GET /meta/tiers`, `GET /meta/counters`: oturum + `X-Group` (main.py global
   `require_group`, auth_contract §4; `X-API-Key` burada tek başına GEÇMEZ);
   `Cache-Control: no-cache`; veri yoksa 404.
-- `/admin/meta/*`: ayrıca `X-Admin-Key` ister (admin.py deseni, fix-2/fix-3).
+- `/admin/meta/*`: ayrıca grup admini rolü ister (GÖREV 41, admin_contract §3).
 
 Rating/replay/ingest ile HİÇBİR ilişkisi yoktur; yalnız `meta_snapshots`.
 
 Çoklu grup (GÖREV 35): meta ORTAKTIR — bütün uçlar `get_meta_db` ile ANA grubun
-dosyasını açar; admin doğrulaması yine çağıranın kendi grubunun anahtarıyladır.
+dosyasını açar; admin rolü yine çağıranın kendi grubunda denetlenir.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from ..config import Settings, get_settings
-from ..deps import get_meta_db, require_admin_key
+from ..deps import AdminContext, get_meta_db, require_group_admin
 from ..schemas import (
     MetaActivateOut,
     MetaCountersOut,
@@ -27,7 +27,7 @@ from ..schemas import (
     MetaStatusOut,
     MetaTiersOut,
 )
-from ..services import meta_store
+from ..services import audit, meta_store
 
 router = APIRouter()
 
@@ -66,7 +66,7 @@ def get_meta_counters(
     return MetaCountersOut(**_document("counters", conn, settings, response))
 
 
-@router.get("/admin/meta/status", dependencies=[Depends(require_admin_key)])
+@router.get("/admin/meta/status", dependencies=[Depends(require_group_admin)])
 def admin_meta_status(
     conn: sqlite3.Connection = Depends(get_meta_db),
     settings: Settings = Depends(get_settings),
@@ -74,9 +74,10 @@ def admin_meta_status(
     return MetaStatusOut(**meta_store.status(conn, settings))
 
 
-@router.post("/admin/meta/refresh", dependencies=[Depends(require_admin_key)])
+@router.post("/admin/meta/refresh")
 def admin_meta_refresh(
     body: MetaRefreshIn | None = None,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_meta_db),
     settings: Settings = Depends(get_settings),
 ) -> MetaRefreshOut:
@@ -85,20 +86,29 @@ def admin_meta_refresh(
         conn, settings, dry_run=body.dry_run, force=body.force,
         region=body.region, tier=body.tier,
     )
+    snapshot_id = result.get("snapshot_id")
+    audit.record(settings, "meta.refresh", actor_id=admin.actor_id, group=admin.group_name,
+                 target=f"meta_snapshot:{snapshot_id}" if snapshot_id is not None else None,
+                 detail={"dry_run": body.dry_run, "force": body.force, "region": body.region,
+                         "tier": body.tier, "written": result.get("written")})
     return MetaRefreshOut(**result)
 
 
-@router.get("/admin/meta/history", dependencies=[Depends(require_admin_key)])
+@router.get("/admin/meta/history", dependencies=[Depends(require_group_admin)])
 def admin_meta_history(
     conn: sqlite3.Connection = Depends(get_meta_db),
 ) -> MetaHistoryOut:
     return MetaHistoryOut(**meta_store.history(conn))
 
 
-@router.post("/admin/meta/activate/{snapshot_id}",
-             dependencies=[Depends(require_admin_key)])
+@router.post("/admin/meta/activate/{snapshot_id}")
 def admin_meta_activate(
     snapshot_id: int,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_meta_db),
+    settings: Settings = Depends(get_settings),
 ) -> MetaActivateOut:
-    return MetaActivateOut(**meta_store.activate(conn, snapshot_id))
+    result = MetaActivateOut(**meta_store.activate(conn, snapshot_id))
+    audit.record(settings, "meta.activate", actor_id=admin.actor_id, group=admin.group_name,
+                 target=f"meta_snapshot:{snapshot_id}")
+    return result

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi import FastAPI, Response
-from conftest import ADMIN_KEY, API_KEY, make_payload, session_headers
+from conftest import API_KEY, install_session, make_payload
 
 VARY = ["cookie", "authorization", "x-group", "x-api-key"]
 
@@ -43,39 +43,15 @@ def test_401_has_headers(client):
 
 
 def test_admin_403_has_headers(client):
-    r = client.get("/api/v1/admin/ping", headers={"X-Admin-Key": "yanlis"})
-    assert r.status_code == 403
-    _assert_isolated(r)
-
-
-def test_admin_429_has_headers(client, monkeypatch):
-    from app import deps
-
-    monkeypatch.setattr(deps, "ADMIN_FAIL_LIMIT", 1)
-    client.get("/api/v1/admin/ping", headers={"X-Admin-Key": "yanlis"})
-    r = client.get("/api/v1/admin/ping", headers={"X-Admin-Key": "yanlis"})
-    assert r.status_code == 429
-    _assert_isolated(r)
-
-
-def test_admin_503_has_headers(db_path, monkeypatch):
-    monkeypatch.setenv("API_KEY", API_KEY)
-    monkeypatch.delenv("ADMIN_KEY", raising=False)
-    monkeypatch.setenv("DB_PATH", str(db_path))
-    monkeypatch.setenv("WEBUI_DIR", str(db_path.parent / "_no_webui_"))
-    from fastapi.testclient import TestClient
-
+    """Admin olmayan üyenin 403'ü de yalıtım başlıklarını taşır (GÖREV 41: rol)."""
     from app.config import get_settings
-    from app.main import create_app
 
-    get_settings.cache_clear()
-    with TestClient(create_app()) as c:
-        r = c.get(
-            "/api/v1/admin/ping",
-            headers={**session_headers(), "X-Admin-Key": ADMIN_KEY},
-        )
-    get_settings.cache_clear()
-    assert r.status_code == 503
+    install_session(get_settings().control_db_path, "cache-member", sysadmin=False,
+                    puuids=("puuid-01",))
+    client.post("/api/v1/ingest/match", json=make_payload())
+    r = client.get("/api/v1/admin/ping",
+                   headers={"Authorization": "Bearer cache-member", "X-Group": "main"})
+    assert r.status_code == 403
     _assert_isolated(r)
 
 

@@ -81,7 +81,8 @@ def test_me_shape_and_email_only_here(env, tmp_path):
         "is_sysadmin": True,
         "links": [{"puuid": "abc-123-...", "riot_id": "Teoman#TR1"}],
         "groups": [{"name": "main", "label": "main", "player_id": 1,
-                    "display_name": me["groups"][0]["display_name"]}],
+                    "display_name": me["groups"][0]["display_name"],
+                    "is_admin": True}],   # GÖREV 41: süper yönetici hep admin
     }
 
 
@@ -316,24 +317,6 @@ def test_rate_limit_429_after_10_failures_with_retry_after(env, monkeypatch):
                     json={"email": ADMIN_EMAIL}).status_code == 429
     assert env.post("/api/v1/auth/device-login",
                     json={"email": ADMIN_EMAIL, "password": PW, "label": "x"}).status_code == 429
-
-
-def test_auth_and_admin_counters_are_separate(env, monkeypatch):
-    from app import deps
-
-    monkeypatch.setattr(deps, "AUTH_FAIL_LIMIT", 2)
-    for _ in range(2):
-        env.post("/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": "yanlis-1"})
-    assert env.post("/api/v1/auth/login",
-                    json={"email": ADMIN_EMAIL, "password": PW}).status_code == 429
-    # Admin sayacı etkilenmez: yanlış admin anahtarı 403 (429 değil).
-    r = env.get("/api/v1/admin/ping", headers={"X-Group": "main", "X-Admin-Key": "yanlis"})
-    assert r.status_code == 403
-    deps.reset_auth_rate_limit()
-    monkeypatch.setattr(deps, "ADMIN_FAIL_LIMIT", 1)
-    r = env.get("/api/v1/admin/ping", headers={"X-Group": "main", "X-Admin-Key": "yanlis"})
-    assert r.status_code == 429
-    login(env, ADMIN_EMAIL)  # admin sınırı hesap girişini kilitlemez
 
 
 def test_rate_limit_window_expires(env, monkeypatch):

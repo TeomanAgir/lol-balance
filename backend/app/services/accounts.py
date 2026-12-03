@@ -108,13 +108,25 @@ def create_session(conn: sqlite3.Connection, account_id: int, kind: str,
     return token, expires
 
 
+# GÖREV 41 (admin_contract §6): hesabın etkin, GENEL (`group_name` NULL)
+# `access` engeli — `a` takma adlı accounts için. Parametresizdir.
+ACCESS_BAN_SQL = (
+    "EXISTS (SELECT 1 FROM bans b WHERE b.account_id = a.id AND b.kind = 'access'"
+    " AND b.group_name IS NULL AND b.lifted_at IS NULL)"
+)
+
 # Geçerli oturum koşulu (s takma adlı sessions için): iptal edilmemiş, süresi
-# dolmamış ve web ise mutlak ömrü aşmamış. Parametreler: (şimdi, web kesim anı)
-# — `live_session_params()` üretir. Mevcut satırlar da (created_at üzerinden,
-# şema değişmeden) aynı kurala girer.
+# dolmamış, web ise mutlak ömrü aşmamış VE hesabın etkin `access` engeli yok
+# (GÖREV 41: engelli hesabın bütün web + cihaz oturumları geçersiz sayılır;
+# satırlar iptal EDİLMEZ — engel kalkınca süresi dolmamış oturumlar yeniden
+# geçerlidir). Parametreler: (şimdi, web kesim anı) — `live_session_params()`
+# üretir. Mevcut satırlar da (created_at üzerinden, şema değişmeden) aynı
+# kurala girer.
 LIVE_SESSION_SQL = (
     "s.revoked_at IS NULL AND s.expires_at > ?"
     " AND (s.kind <> 'web' OR s.created_at > ?)"
+    " AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.account_id = s.account_id"
+    " AND b.kind = 'access' AND b.group_name IS NULL AND b.lifted_at IS NULL)"
 )
 
 
