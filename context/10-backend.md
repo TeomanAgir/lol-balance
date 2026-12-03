@@ -115,3 +115,12 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 ## Çalıştırma
 `backend\.venv\Scripts\python.exe -m uvicorn app.main:app` (cwd: backend/), env:
 `API_KEY`, `DB_PATH`. Prod imajı `backend/Dockerfile`; deploy CI'da SSH ile (worker ilgilenmez).
+
+## Arayüz turu uçları (2026-12-04)
+- `GET /health/collectors` → `require_group_admin` (heartbeat herkese açık kalır).
+- `GET /players/{id}/matches` (`routers/players.py`): öğeler `matches._serialize_match` ile (şekil
+  kopyalanmaz); imleç base64url `[played_at, match_id]`.
+- `GET /profiles/{id}/matches` (`routers/profiles.py`): süzme + sıralama + `total` + `participants`
+  + `winner_team`. Süzme/sıralama/`LIMIT` grup başına SQL'de, gruplar Python'da aynı
+  karşılaştırıcıyla birleştirilir; KDA oranı TEK yerde (`KDA_RATIO_SQL`). Parametresiz çağrının
+  imleci eski biçimdedir (geriye uyum); süzgeçli imleç sıralama + süzgeç parmak izi taşır.
