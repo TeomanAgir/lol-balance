@@ -173,14 +173,18 @@ def _control_links(settings: Settings) -> dict[str, int]:
         conn.close()
 
 
-def profile_ids(conn: sqlite3.Connection, settings: Settings) -> dict[int, int]:
+def profile_ids(conn: sqlite3.Connection, settings: Settings,
+                links: Optional[dict[str, int]] = None) -> dict[int, int]:
     """Grubun oyuncu id'si → bağlı hesabın profile_id'si (auth_contract §5.3).
 
     İstek başına TEK toplu okuma: control.db'den bütün bağlar + grup DB'sinden
     puuid'li oyuncular (N+1 yok). Bağlı olmayan oyuncu sözlükte YOKTUR
     (`.get(pid)` → None = "henüz kayıt olmadı"). Grup DB'sine yazılmaz.
+    `links` verilirse control.db yeniden okunmaz (birden çok grubu tek istekte
+    çözen çağıranlar için: bağlar istek başına bir kez okunur).
     """
-    links = _control_links(settings)
+    if links is None:
+        links = _control_links(settings)
     if not links:
         return {}
     out: dict[int, int] = {}

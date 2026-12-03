@@ -1,9 +1,13 @@
 """Oyuncu endpoint'leri + leaderboard (api_contract §2, §5)."""
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import sqlite3
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from rating import ROLES, Engine, Rating
 
 from ..config import Settings, get_settings
@@ -36,6 +40,8 @@ from ..services.role_ratings import (
     role_match_counts,
     role_perf_averages,
 )
+
+from .matches import _serialize_match
 
 router = APIRouter()
 
@@ -167,6 +173,67 @@ def player_profile_stats(
         raise HTTPException(404, detail=f"Oyuncu bulunamadı: {player_id}.")
     # auth_contract §5.3: üst seviyede; `player` bloğunun şekli değişmez.
     return {**stats, "profile_id": profile_ids(conn, settings).get(player_id)}
+
+
+def _encode_match_cursor(played_at: str, match_id: int) -> str:
+    # Sistem profili geçmişiyle (`profiles._encode_cursor`) aynı kodlama:
+    # base64url(JSON dizi); anahtar burada (played_at, maç id).
+    raw = json.dumps([played_at, match_id], separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_match_cursor(cursor: str) -> tuple[str, int]:
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        played_at, match_id = json.loads(raw)
+        if not (isinstance(played_at, str) and isinstance(match_id, int)
+                and not isinstance(match_id, bool)):
+            raise ValueError
+    except (ValueError, TypeError, binascii.Error, UnicodeDecodeError):
+        raise HTTPException(status_code=422, detail="Geçersiz imleç.") from None
+    return played_at, match_id
+
+
+@router.get("/players/{player_id}/matches")
+def player_matches(
+    player_id: int,
+    limit: int = Query(default=20, ge=1, le=50),
+    before: Optional[str] = Query(default=None, max_length=512),
+    conn: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Oyuncunun maç geçmişi (api_contract §2 "Oyuncunun maç geçmişi").
+
+    Yalnız `valid` + `roulette` maçlar (void ve onay bekleyenler girmez);
+    `played_at` azalan, eşitlikte `id` azalan. Öğe şekli `GET /matches` ile
+    aynı yardımcıdan (`_serialize_match`) gelir. Salt okunur.
+    """
+    cursor = _decode_match_cursor(before) if before else None
+    if conn.execute("SELECT 1 FROM players WHERE id = ?", (player_id,)).fetchone() is None:
+        raise HTTPException(404, detail=f"Oyuncu bulunamadı: {player_id}.")
+    cond, params = "", []
+    if cursor is not None:
+        cond = "AND (m.played_at < ? OR (m.played_at = ? AND m.id < ?)) "
+        params = [cursor[0], cursor[0], cursor[1]]
+    rows = conn.execute(
+        "SELECT m.id, m.source_game_id, m.played_at, m.duration_s,"
+        " m.winner_team, m.status "
+        "FROM matches m WHERE m.status IN ('valid', 'roulette') "
+        "AND EXISTS (SELECT 1 FROM match_participants mp"
+        " WHERE mp.match_id = m.id AND mp.player_id = ?) "
+        f"{cond}ORDER BY m.played_at DESC, m.id DESC LIMIT ?",
+        (player_id, *params, limit + 1),
+    ).fetchall()
+    page = rows[:limit]
+    # profile_id eşlemesi istek başına BİR kez çözülür (GET /matches ile aynı desen).
+    profiles = profile_ids(conn, settings)
+    return {
+        "items": [
+            _serialize_match(conn, m, settings.engine_version, profiles) for m in page
+        ],
+        "next": (_encode_match_cursor(page[-1]["played_at"], page[-1]["id"])
+                 if len(rows) > limit else None),
+    }
 
 
 @router.get("/players/{player_id}/rating-history")
