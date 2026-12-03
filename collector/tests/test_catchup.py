@@ -269,7 +269,7 @@ def test_catchup_messages_format_with_their_placeholders():
 def _cli_env(monkeypatch, lol_dir):
     monkeypatch.setenv("LOL_DIR", str(lol_dir))
     monkeypatch.setenv("BACKEND_URL", "http://backend.test")
-    monkeypatch.setenv("API_KEY", "k")
+    monkeypatch.delenv("API_KEY", raising=False)  # GÖREV 41: CLI yalnız hesapla (signed_in)
     monkeypatch.setenv("COLLECTOR_NO_WIZARD", "1")
     monkeypatch.delenv("CATCHUP_DAYS", raising=False)
 
@@ -279,17 +279,16 @@ def _stub_cli(monkeypatch, cli, calls):
     `collector.commands`'tedir; CLI ve arayüz aynı fonksiyonları çağırır)."""
     from collector import commands
 
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     monkeypatch.setattr(commands, "read_lockfile", lambda lol_dir: {"port": 1, "password": "x"})
     monkeypatch.setattr(commands, "HttpLcuClient", lambda info: FakeLcu())
-    monkeypatch.setattr(cli, "Sender", lambda config: FakeSender(calls))
+    monkeypatch.setattr(cli, "_make_sender", lambda config, groups: FakeSender(calls))
 
 
 @pytest.mark.parametrize(
     "argv",
     [["--backfill", "--since", "2026-08-01"], ["backfill", "--since", "2026-08-01"]],
 )
-def test_positional_backfill_is_an_alias_of_the_flag(tmp_path, monkeypatch, capsys, argv):
+def test_positional_backfill_is_an_alias_of_the_flag(tmp_path, monkeypatch, capsys, argv, signed_in):
     from collector import __main__ as cli
 
     from collector import commands
@@ -315,12 +314,11 @@ def test_positional_backfill_is_an_alias_of_the_flag(tmp_path, monkeypatch, caps
     assert "backfill" in capsys.readouterr().out  # banner: geçmiş maç backfill modu
 
 
-def test_positional_backfill_does_not_affect_backfill_positions(tmp_path, monkeypatch):
+def test_positional_backfill_does_not_affect_backfill_positions(tmp_path, monkeypatch, signed_in):
     from collector import __main__ as cli
     from collector import commands
 
     _cli_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     monkeypatch.setattr(
         cli, "run_backfill_command",
         lambda *a, **k: pytest.fail("rol backfill'de match backfill yok"),
@@ -347,7 +345,7 @@ def test_unknown_positional_command_still_rejected(monkeypatch):
         cli._build_parser().parse_args(["backfil"])  # typo: choices dışında
 
 
-def test_live_mode_runs_catchup_before_the_poll_loop(tmp_path, monkeypatch, capsys):
+def test_live_mode_runs_catchup_before_the_poll_loop(tmp_path, monkeypatch, capsys, signed_in):
     """`--console`: GÖREV 16 öncesinin argümansız canlı modu birebir korunur."""
     from collector import __main__ as cli
     from collector import commands

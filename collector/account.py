@@ -176,9 +176,12 @@ class AccountGroup:
     name: str
     label: str
     players: list[str] = field(default_factory=list)
+    #: GÖREV 41 (admin_contract §3): hesap bu grubun admini mi? (gönderimleri kendiliğinden onaylanır)
+    is_admin: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "label": self.label, "players": list(self.players)}
+        return {"name": self.name, "label": self.label, "players": list(self.players),
+                "is_admin": self.is_admin}
 
 
 @dataclass
@@ -187,6 +190,19 @@ class AccountInfo:
     is_sysadmin: bool = False
     profile_id: Optional[int] = None
     groups: list[AccountGroup] = field(default_factory=list)
+    #: GÖREV 41: hesaba bağlı Riot hesaplarının puuid'leri (`links[]`) — "maçta olmalı" ön uyarısı.
+    puuids: list[str] = field(default_factory=list)
+
+
+def parse_puuids(raw_links: Any) -> list[str]:
+    """`links[{puuid, riot_id}]` (auth/me) ya da düz puuid listesi (önbellek) → puuid listesi."""
+    puuids: list[str] = []
+    for raw in raw_links or []:
+        value = raw.get("puuid") if isinstance(raw, dict) else raw
+        text = str(value or "").strip()
+        if text and text not in puuids:
+            puuids.append(text)
+    return puuids
 
 
 def parse_groups(raw_groups: Any) -> list[AccountGroup]:
@@ -209,6 +225,8 @@ def parse_groups(raw_groups: Any) -> list[AccountGroup]:
             group = AccountGroup(name=name, label=label)
             by_name[name] = group
             groups.append(group)
+        if raw.get("is_admin"):
+            group.is_admin = True
         values = [raw.get("display_name")]  # auth/me biçimi
         if isinstance(raw.get("players"), list):  # önbellek biçimi
             values += raw["players"]
@@ -230,6 +248,7 @@ def parse_me(data: Any) -> AccountInfo:
         is_sysadmin=bool(data.get("is_sysadmin")),
         profile_id=int(profile_id) if isinstance(profile_id, int) else None,
         groups=parse_groups(data.get("groups")),
+        puuids=parse_puuids(data.get("links")),
     )
 
 
@@ -318,7 +337,10 @@ def device_login(
         return token, str(expires) if expires else None
     if status == 429:
         raise AccountError("account.error.rate_limited", seconds=_retry_after(response))
-    if status in (400, 401, 403, 422):
+    if status == 403:
+        # GÖREV 41 (admin_contract §6): şifre doğru ama hesap askıya alınmış (`access` engeli).
+        raise AccountError("account.error.suspended")
+    if status in (400, 401, 422):
         raise AccountError("account.error.bad_credentials")
     if status in (404, 405):
         raise AccountError("account.error.not_supported", url=backend_url)
@@ -396,6 +418,8 @@ class AccountSession:
     selected: Optional[str] = None
     #: Son başarılı `auth/me` grupları — çevrimdışı açılışta yönlendirme bunlarla sürer.
     groups: list[AccountGroup] = field(default_factory=list)
+    #: GÖREV 41: son bilinen bağlı puuid'ler (ön uyarı için; çevrimdışıda da geçerli).
+    puuids: list[str] = field(default_factory=list)
 
     def to_json(self) -> bytes:
         body = {
@@ -407,6 +431,7 @@ class AccountSession:
             "label": self.label,
             "selected": self.selected,
             "groups": [g.to_dict() for g in self.groups],
+            "puuids": list(self.puuids),
         }
         return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
@@ -424,6 +449,7 @@ class AccountSession:
             label=str(data.get("label") or ""),
             selected=str(selected) if selected else None,
             groups=parse_groups(data.get("groups")),
+            puuids=parse_puuids(data.get("puuids")),
         )
 
 
@@ -506,6 +532,9 @@ class AuthState:
         self.expired = False
         self.generation = 0
         self._listeners: list[Callable[[], None]] = []
+        #: GÖREV 41: hesaba bağlı puuid'ler (bilinmiyorsa boş) — LCU'daki açık hesap bunlardan
+        #: biri değilse gönderim backend'de 403 alır; pencere/CLI önceden uyarır.
+        self.linked_puuids: frozenset[str] = frozenset()
 
     def __repr__(self) -> str:  # token ASLA görünmez
         return f"AuthState(expired={self.expired}, generation={self.generation})"
@@ -579,6 +608,7 @@ def login(
         label=normalize_label(label),
         selected=previous.selected if previous is not None else None,
         groups=list(previous.groups) if previous is not None else [],
+        puuids=list(previous.puuids) if previous is not None else [],
     )
     info: Optional[AccountInfo] = None
     try:
@@ -595,6 +625,7 @@ def login(
 def apply_info(session: AccountSession, info: AccountInfo) -> None:
     """`auth/me` sonucunu kayda işler (grup önbelleği + e-posta; seçim geçersizse düşer)."""
     session.groups = list(info.groups)
+    session.puuids = list(info.puuids)
     if info.email:
         session.email = info.email
     names = [g.name for g in info.groups]
@@ -645,6 +676,7 @@ def open_account(
     """Kayıtlı oturumla `auth/me` (gruplar). 401 → oturum "süresi doldu" (maçlar yine
     outbox'a toplanır); ağ hatası → önbellekteki gruplar. Hiçbir durumda fırlatmaz."""
     auth = AuthState(session.token, store=store)
+    auth.linked_puuids = frozenset(session.puuids)
     context = AccountContext(session=session, auth=auth)
     if not refresh:
         return context
@@ -658,6 +690,7 @@ def open_account(
         context.problem = exc.message()
         return context
     apply_info(session, context.info)
+    auth.linked_puuids = frozenset(session.puuids)
     try:
         store.save(session)
     except Exception as exc:  # noqa: BLE001 — önbellek yazılamazsa da akış sürer
@@ -670,5 +703,8 @@ def describe_groups(groups: list[AccountGroup]) -> list[str]:
     lines = []
     for group in groups:
         players = ", ".join(group.players) if group.players else msg("account.no_player")
-        lines.append(msg("account.group_line", label=group.label, players=players))
+        line = msg("account.group_line", label=group.label, players=players)
+        if group.is_admin:
+            line += msg("account.group_admin_suffix")
+        lines.append(line)
     return lines

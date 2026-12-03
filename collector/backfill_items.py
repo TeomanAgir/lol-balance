@@ -38,6 +38,7 @@ from .backfill_common import (
     fetch_player_index,
     load_raw,
     open_client,
+    permission_stop,
 )
 from .config import Config
 from .normalizer import items_from_raw
@@ -165,6 +166,8 @@ def run_items_backfill(
                 stats.errors.append(
                     f"{source_game_id}: HTTP {response.status_code} {response.text[:300]}"
                 )
+                if permission_stop(response):
+                    break  # GÖREV 41: admin değil / oturum yok — diğer maçlarda da aynı
                 log.error(
                     "Backend rejected the item update (%s, HTTP %s): %s",
                     source_game_id, response.status_code, response.text[:300],

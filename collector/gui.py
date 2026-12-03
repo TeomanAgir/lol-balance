@@ -1,21 +1,34 @@
 """tkinter arayüzü (GÖREV 16 Faz C) — collector'ın çift tıklanan yüzü.
 
-Pencere: durum bandı (bağlantı/canlı durum + son işlenen maç) · grup bandı (GÖREV 36:
-kalıcı "seçili grup" seçicisi + Grup Ekle / Yeniden Adlandır / Grubu Sil) · GÖMÜLÜ log
-alanı · düğmeler (Canlı Başlat/Durdur · Maçları Tara · İlk Kurulum Taraması · Eşyaları
-Doldur · Rolleri Doldur · Ayarlar) · yeni sürüm çıktıysa sarı bilgi bandı (GÖREV 16 Faz B).
+Pencere: durum bandı (bağlantı/canlı durum + son işlenen maç ve gönderim durumu) · hesap
+bandı · grup bandı (hesabın grupları arasından kalıcı "seçili grup") · GÖMÜLÜ log alanı ·
+düğmeler (Canlı Başlat/Durdur · Maçları Tara · İlk Kurulum Taraması · Ayarlar · sağda
+gelişmiş "Yeni grup kurulumu (anahtarla)") · yeni sürüm çıktıysa sarı bilgi bandı.
 
 İlk kurulum taraması "dry-run → Uygula" desenini izler: önce filtresiz LİSTELEME (sıfır
-gönderim), sonra işaretli liste + onay, sonra işaretlenenlerin seçili gruba gönderimi.
+gönderim), sonra işaretli liste + onay, sonra işaretlenenlerin gönderimi (seçili hesap
+grubuna ya da — anahtar yolunda — anahtarla).
 
 GÖREV 39 — hesap bandı (durum bandının altında):
-- Giriş yoksa (ve `.env`'de anahtar yoksa) GİRİŞ PANELİ: e-posta + şifre + cihaz adı.
+- Giriş yoksa GİRİŞ PANELİ: e-posta + şifre + cihaz adı.
   Şifre alanı girişten hemen sonra temizlenir; şifre saklanmaz, log'a yazılmaz.
 - Giriş varsa HESAP PANELİ: e-posta, gruplar ve her grupta oyuncu adı, "Çıkış". Grup
   seçici hesabın gruplarını listeler (ekle/adlandır/sil gizlenir); işler seçili/otomatik
   grupla çalışır. Oturum düşerse (401) giriş paneli e-posta dolu olarak yeniden açılır;
   yeniden giriş aynı oturum nesnesini günceller, koşan canlı iş bekleyenleri kendisi gönderir.
-- Anahtar modundaki eski kurulum bugünkü gibi çalışır; bantta "Hesapla giriş yap" önerisi.
+
+GÖREV 41 (admin_contract §10, sürüm 0.5.0) — hesap-öncelikli:
+- Hesapla giriş TEK çalışma yoludur. Giriş yoksa yalnız giriş paneli açılır; işler girişten
+  sonra başlar. Eski anahtarlı kurulum (0.4.0) anahtarla SESSİZCE ÇALIŞMAZ: giriş paneli bir
+  geçiş notuyla açılır; `.env`/`groups.json` silinmez, yalnız kullanılmaz. Anahtar
+  profillerini yöneten "Grup Ekle / Yeniden Adlandır / Grubu Sil" düğmeleri kalktı.
+- "Yeni grup kurulumu (anahtarla)" GELİŞMİŞ düğmesi: henüz kimsenin hesabı olmayan yeni bir
+  grubu başlatmanın tek yolu. Hesapsız da çalışır; anahtar yalnız bellekte yaşar
+  (`keysetup.py`); maçlar onay bekler ve "gönderen bilinmiyor" görünür (kullanıcıya söylenir).
+- "Eşyaları Doldur" / "Rolleri Doldur" düğmeleri KALKTI (uçlar admin rolüne geçti); CLI
+  komutları duruyor.
+- Gönderim durumu ("onay bekliyor" / "işlendi" / "reddedilmiş") log'da ve durum bandındaki
+  son maç satırında görünür.
 
 Mimari kurallar (bunlar bilinçli sınırlardır, "iyileştirme" ile bozulmaz):
 
@@ -49,14 +62,15 @@ from typing import Any, Callable, Optional, Sequence
 
 from . import __version__
 from .backfill import BackfillStats, SetupCandidate, SetupScanResult, first_setup_days
-from .backfill_items import ItemsBackfillStats, run_items_backfill
-from .backfill_positions import PositionBackfillStats, run_position_backfill
 from .commands import (
     run_backfill_command,
     run_first_setup_scan_command,
     run_first_setup_send_command,
+    run_key_setup_scan_command,
+    run_key_setup_send_command,
     run_live_command,
 )
+from .keysetup import KeySetupError
 from . import account as account_mod
 from .account import (
     AccountContext,
@@ -74,19 +88,12 @@ from .groups import (
     account_outbox_root,
     account_settings,
     legacy_outbox_count,
-    load_groups,
-    mask_key,
-    needs_router,
     orphan_outbox_counts,
-    profile_config,
-    profile_outbox_dir,
-    save_groups,
 )
 from .i18n import msg
 from .lockfile import LockfileNotFound
-from .sender import Sender
 from .updates import RELEASES_PAGE_URL, UpdateInfo, check_for_update
-from .wizard import report_backend_check, run_wizard
+from .wizard import run_wizard
 
 log = logging.getLogger("collector.gui")
 
@@ -104,11 +111,12 @@ LOG_DATEFMT = "%H:%M:%S"
 # --- iş kimlikleri (düğme durumları ve i18n anahtarları bunlara bağlı) ---
 JOB_LIVE = "live"
 JOB_BACKFILL = "backfill"
-JOB_ITEMS = "items"
-JOB_POSITIONS = "positions"
 JOB_SETTINGS = "settings"
 JOB_FIRST_SETUP = "first_setup"
-JOBS = (JOB_LIVE, JOB_BACKFILL, JOB_FIRST_SETUP, JOB_ITEMS, JOB_POSITIONS, JOB_SETTINGS)
+#: GÖREV 41: "Yeni grup kurulumu (anahtarla)" — gelişmiş seçenek, hesapsız da çalışır.
+JOB_KEY_SETUP = "key_setup"
+#: GÖREV 41: "Eşyaları/Rolleri Doldur" düğmeleri KALKTI (uçlar grup admini rolüne geçti).
+JOBS = (JOB_LIVE, JOB_BACKFILL, JOB_FIRST_SETUP, JOB_KEY_SETUP, JOB_SETTINGS)
 #: GÖREV 39: düğmesi olmayan kısa işler (giriş sonrası outbox gönderimi, çıkış).
 JOB_SYNC = "sync"
 JOB_LOGOUT = "logout"
@@ -116,7 +124,6 @@ JOB_LOGOUT = "logout"
 #: Hesap bandının görünüm durumları (`account_view`).
 VIEW_LOGIN = "login"  # giriş paneli (giriş yok ya da oturum düştü)
 VIEW_ACCOUNT = "account"  # hesap paneli
-VIEW_KEY = "key"  # anahtar modu + "hesapla giriş yap" önerisi
 
 #: Sihirbazın evet/hayır sorusuna verilecek dilden bağımsız yanıtlar (wizard.py
 #: hem "y/yes" hem "e/evet" kabul eder; "y"/"n" iki dilde de doğru çalışır).
@@ -280,37 +287,30 @@ class DialogConsole:
 # --- iş özetleri (dry-run onayında ve bitişte gösterilir) ------------------- #
 
 
+#: GÖREV 41: gönderim sonuçlarının gösterim sırası (`BackfillStats.results` anahtarları).
+RESULT_ORDER = ("pending", "approved", "rejected", "sent", "refused", "queued")
+
+
+def format_results(results: dict[str, int]) -> str:
+    """`3 onay bekliyor, 1 işlendi` — boşsa boş metin."""
+    parts = [
+        msg(f"gui.result.{key}", count=results[key])
+        for key in RESULT_ORDER
+        if results.get(key)
+    ]
+    return ", ".join(parts)
+
+
 def format_backfill_summary(stats: BackfillStats) -> str:
-    return msg(
+    text = msg(
         "gui.summary.backfill",
         scanned=stats.scanned,
         customs=stats.customs,
         sent=stats.sent,
         errors=len(stats.errors),
     )
-
-
-def format_items_summary(stats: ItemsBackfillStats) -> str:
-    return msg(
-        "gui.summary.items",
-        archives=stats.archives,
-        matched=stats.matched,
-        updated=stats.updated,
-        participants=stats.participants_sent,
-        errors=len(stats.errors),
-    )
-
-
-def format_positions_summary(stats: PositionBackfillStats) -> str:
-    return msg(
-        "gui.summary.positions",
-        archives=stats.archives,
-        matched=stats.matched,
-        updated=stats.updated,
-        positions=stats.positions_sent,
-        unresolved=stats.unresolved,
-        errors=len(stats.errors),
-    )
+    results = format_results(stats.results)
+    return f"{text} ({results})" if results else text
 
 
 def status_text(status_key: str, last_match: Optional[str] = None) -> str:
@@ -355,25 +355,18 @@ def pick_candidates(
 
 
 def make_sender(config: Config, groups: GroupSettings) -> Any:
-    """Tek profilde düz `Sender` (eski davranış), aksi halde `GroupRouter` (anlık görüntüyle)."""
-    if needs_router(config, groups):
-        return GroupRouter(config, copy.deepcopy(groups))
-    return Sender(config)
+    """Hesap modunda her zaman `GroupRouter` (grup listesinin anlık görüntüsüyle)."""
+    return GroupRouter(config, copy.deepcopy(groups))
 
 
-def account_view(
-    *, signed_in: bool, expired: bool, has_api_key: bool, login_requested: bool
-) -> tuple[str, ...]:
+def account_view(*, signed_in: bool, expired: bool) -> tuple[str, ...]:
     """Hesap bandında görünen paneller (saf; testlenir).
 
     - Giriş varsa hesap paneli; oturum düştüyse ek olarak giriş paneli (yeniden giriş).
-    - Giriş yok + anahtar varsa anahtar modu önerisi; kullanıcı isterse giriş paneli.
-    - Giriş yok + anahtar yoksa yalnız giriş paneli.
+    - Giriş yoksa yalnız giriş paneli — `.env`'de eski bir anahtar olsa bile (GÖREV 41).
     """
     if signed_in:
         return (VIEW_ACCOUNT, VIEW_LOGIN) if expired else (VIEW_ACCOUNT,)
-    if has_api_key:
-        return (VIEW_KEY, VIEW_LOGIN) if login_requested else (VIEW_KEY,)
     return (VIEW_LOGIN,)
 
 
@@ -423,7 +416,6 @@ class CollectorApp:
         self.auth: Optional[AuthState] = None
         #: Hesap/anahtar eklenmemiş ham config (hesap modunda `self.config` = bu + auth).
         self.base_config: Optional[Config] = None
-        self._login_requested = False
         self._login_busy = False
 
         self.log_queue: "queue.Queue[str]" = queue.Queue(maxsize=LOG_QUEUE_SIZE)
@@ -460,7 +452,8 @@ class CollectorApp:
         self.account_area.pack(fill="x")
         self._build_account_area(tk)
 
-        # --- grup bandı (GÖREV 36): seçili grup + ekle / yeniden adlandır / sil ---
+        # --- grup bandı: hesabın grupları arasından seçili grup (GÖREV 36/39) ---
+        # GÖREV 41: anahtar profillerini yöneten ekle/adlandır/sil düğmeleri kalktı.
         self.groups: Optional[GroupSettings] = None
         group_bar = tk.Frame(self.root, padx=8)
         group_bar.pack(fill="x")
@@ -469,18 +462,6 @@ class CollectorApp:
         self.group_menu = tk.OptionMenu(group_bar, self.group_var, "")
         self.group_menu.configure(width=24)
         self.group_menu.pack(side="left", padx=(4, 8))
-        self.group_buttons: dict[str, Any] = {
-            "add": tk.Button(group_bar, text=msg("gui.groups.btn.add"), command=self.on_add_group),
-            "rename": tk.Button(
-                group_bar, text=msg("gui.groups.btn.rename"), command=self.on_rename_group
-            ),
-            "delete": tk.Button(
-                group_bar, text=msg("gui.groups.btn.delete"), command=self.on_delete_group
-            ),
-        }
-        for name in ("add", "rename", "delete"):
-            self.group_buttons[name].pack(side="left", padx=(0, 6))
-        self._group_buttons_visible = True
 
         # --- gömülü log alanı ---
         self.log_text = scrolledtext.ScrolledText(
@@ -497,14 +478,15 @@ class CollectorApp:
             JOB_FIRST_SETUP: tk.Button(
                 bar, text=msg("gui.btn.first_setup"), command=self.on_first_setup
             ),
-            JOB_ITEMS: tk.Button(bar, text=msg("gui.btn.items"), command=self.on_items),
-            JOB_POSITIONS: tk.Button(
-                bar, text=msg("gui.btn.positions"), command=self.on_positions
+            JOB_KEY_SETUP: tk.Button(
+                bar, text=msg("gui.btn.key_setup"), command=self.on_key_setup
             ),
             JOB_SETTINGS: tk.Button(bar, text=msg("gui.btn.settings"), command=self.on_settings),
         }
         for job in JOBS:
-            self.buttons[job].pack(side="left", padx=(0, 6))
+            # Gelişmiş seçenek (anahtarla yeni grup) ana işlerden ayrık, sağda durur.
+            side = "right" if job == JOB_KEY_SETUP else "left"
+            self.buttons[job].pack(side=side, padx=(0, 6))
 
         self.log_handler = QueueLogHandler(self.log_queue)
         logging.getLogger().addHandler(self.log_handler)
@@ -533,9 +515,6 @@ class CollectorApp:
             login_buttons, text=msg("gui.login.button"), command=self.on_login
         )
         self.login_button.pack(side="left", padx=(0, 6))
-        self.login_cancel_button = tk.Button(
-            login_buttons, text=msg("gui.login.cancel"), command=self.on_login_cancel
-        )
         self.login_password.bind("<Return>", lambda _e: self.on_login())
 
         # Hesap paneli
@@ -547,13 +526,6 @@ class CollectorApp:
             self.account_frame, text=msg("gui.account.logout"), command=self.on_logout
         )
         self.logout_button.pack(side="right")
-
-        # Anahtar modu önerisi
-        self.key_hint_frame = tk.Frame(self.account_area, pady=4)
-        tk.Label(self.key_hint_frame, text=msg("gui.account.key_hint"), anchor="w",
-                 justify="left", wraplength=560).pack(side="left", fill="x", expand=True)
-        tk.Button(self.key_hint_frame, text=msg("gui.account.switch"),
-                  command=self.on_switch_to_account).pack(side="right")
 
     # ------------------------------------------------------------------ #
     # Hesap bandı (GÖREV 39)
@@ -567,15 +539,12 @@ class CollectorApp:
         return account_view(
             signed_in=self.signed_in,
             expired=bool(self.auth is not None and self.auth.expired),
-            has_api_key=bool(self.base_config is not None and self.base_config.api_key),
-            login_requested=self._login_requested,
         )
 
     def render_account_area(self) -> None:
         view = self.current_view()
         frames = {
             VIEW_ACCOUNT: self.account_frame,
-            VIEW_KEY: self.key_hint_frame,
             VIEW_LOGIN: self.login_frame,
         }
         try:
@@ -585,11 +554,6 @@ class CollectorApp:
                 frames[name].pack(fill="x")
             if self.session is not None:
                 self.account_var.set(format_account_panel(self.session))
-            # "Vazgeç" yalnız anahtar modundan girişe geçerken anlamlıdır.
-            if VIEW_KEY in view:
-                self.login_cancel_button.pack(side="left")
-            else:
-                self.login_cancel_button.pack_forget()
             if VIEW_LOGIN in view:
                 if self.session is not None and not self.login_email.get():
                     self.login_email.insert(0, self.session.email)
@@ -607,15 +571,6 @@ class CollectorApp:
             self.login_note_var.set(text)
         except Exception:  # noqa: BLE001
             pass
-
-    def on_switch_to_account(self) -> None:
-        self._login_requested = True
-        self._set_login_note(msg("gui.login.heading"))
-        self.render_account_area()
-
-    def on_login_cancel(self) -> None:
-        self._login_requested = False
-        self.render_account_area()
 
     def on_login(self) -> None:
         """Giriş: ağ çağrısı arka planda; şifre alanı HEMEN temizlenir, şifre log'a yazılmaz."""
@@ -672,6 +627,7 @@ class CollectorApp:
 
     def _new_auth(self, session: AccountSession) -> AuthState:
         auth = AuthState(session.token, store=self.store)
+        auth.linked_puuids = frozenset(session.puuids)
         auth.add_listener(lambda: self.post(self.on_session_expired))
         return auth
 
@@ -679,11 +635,11 @@ class CollectorApp:
         """Başarılı girişten sonra (arayüz thread'i). Oturum varsa token YERİNDE değişir:
         koşan canlı iş yeni token'ı hemen kullanır ve bekleyenleri kendisi gönderir."""
         self._login_busy = False
-        self._login_requested = False
         was_account = self.auth is not None
         self.session = session
         if self.auth is not None:
             self.auth.replace_token(session.token)
+            self.auth.linked_puuids = frozenset(session.puuids)
         else:
             self.auth = self._new_auth(session)
         if self.base_config is not None:
@@ -703,11 +659,14 @@ class CollectorApp:
         self.flush_pending()
 
     def flush_pending(self) -> None:
-        """Girişten sonra bekleyen kayıtları (hesap outbox'ı) hemen gönderir."""
+        """Girişten sonra bekleyen kayıtları hemen gönderir: hesap outbox'ı + (GÖREV 41)
+        anahtar modundan kalanlar (hesabın grupları üzerinden yönlendirilerek)."""
         config = self.config
         if config is None or self.groups is None or not self.groups.profiles:
             return
-        if not any(account_outbox_root(config).glob("*/*.json")):
+        if not any(account_outbox_root(config).glob("*/*.json")) and not legacy_outbox_count(
+            config
+        ):
             return
         self.start_job(
             JOB_SYNC, lambda: self._with_sender(config, lambda sender: sender.flush_outbox())
@@ -745,6 +704,8 @@ class CollectorApp:
         if self.session is not context.session or context.info is None:
             return  # bu arada çıkış/yeniden giriş yapıldı
         account_mod.apply_info(self.session, context.info)
+        if self.auth is not None:
+            self.auth.linked_puuids = frozenset(self.session.puuids)
         try:
             self.store.save(self.session)
         except Exception as exc:  # noqa: BLE001 — önbellek yazılamasa da akış sürer
@@ -841,37 +802,10 @@ class CollectorApp:
     def _refresh_group_controls(self) -> None:
         has_groups = self.groups is not None and bool(self.groups.profiles)
         enabled = self.state.groups_enabled() and has_groups
-        account = self.groups is not None and self.groups.account
-        first_selected = has_groups and self.groups.selected.is_first
-        # GÖREV 39: hesap modunda gruplar hesaptan gelir — ekle/adlandır/sil yok.
-        states = {
-            "add": enabled and not account,
-            "rename": enabled and not account,
-            "delete": enabled and not account and not first_selected,
-        }
-        self._show_group_buttons(not account)
-        for name, on in states.items():
-            try:
-                self.group_buttons[name].configure(state="normal" if on else "disabled")
-            except Exception:  # noqa: BLE001
-                pass
         try:
             self.group_menu.configure(state="normal" if enabled else "disabled")
         except Exception:  # noqa: BLE001
             pass
-
-    def _show_group_buttons(self, visible: bool) -> None:
-        if visible == getattr(self, "_group_buttons_visible", True):
-            return
-        self._group_buttons_visible = visible
-        for name in ("add", "rename", "delete"):
-            try:
-                if visible:
-                    self.group_buttons[name].pack(side="left", padx=(0, 6))
-                else:
-                    self.group_buttons[name].pack_forget()
-            except Exception:  # noqa: BLE001
-                pass
 
     def refresh_groups(self) -> None:
         """Seçici menüsünü profil listesinden yeniden kurar (etiketler; anahtar ASLA)."""
@@ -990,37 +924,21 @@ class CollectorApp:
             if check_backend:
                 self.refresh_account_async()
             return self.config
+        # GÖREV 41: giriş yoksa yalnız giriş paneli — `.env`'de eski bir anahtar olsa bile
+        # anahtar modunda SESSİZCE çalışılmaz (işler girişten sonra açılır). Eski `.env` /
+        # `groups.json` / outbox'a DOKUNULMAZ.
         self.auth = None
         self.config = base
-        if not base.api_key:
-            # Ne giriş ne anahtar: giriş paneli (işler girişten sonra açılır).
-            self.groups = None
-            self.refresh_groups()
-            self.render_account_area()
-            self.append_log(msg("gui.account.need_login"))
-            return self.config
-        self.groups = load_groups(self.config)
+        self.groups = None
         self.refresh_groups()
+        if base.api_key:
+            note = msg("gui.account.key_migration", count=legacy_outbox_count(base))
+            self._set_login_note(note)
+            self.append_log(note)
+        else:
+            self.append_log(msg("gui.account.need_login"))
         self.render_account_area()
-        self._warn_orphan_outbox()
-        if check_backend:
-            self._check_backend_async(self.config)
         return self.config
-
-    def _check_backend_async(self, config: Config) -> None:
-        """Açılıştaki hızlı backend doğrulaması — arayüzü bloklamaz."""
-
-        def work() -> None:
-            try:
-                report_backend_check(
-                    config.backend_url, config.api_key, print_fn=lambda t: self.post(
-                        lambda text=t: self.append_log(text)
-                    )
-                )
-            except Exception as exc:  # noqa: BLE001 — doğrulama arayüzü etkilemez
-                log.debug("Backend check failed (ignored): %s", exc)
-
-        threading.Thread(target=work, daemon=True, name="collector-check").start()
 
     def start_update_check(self) -> None:
         """Açılışta TEK istek; her hata `check_for_update` içinde yutulur."""
@@ -1056,8 +974,8 @@ class CollectorApp:
         if self.config is None:
             self.append_log(msg("gui.need_setup"))
             return None
-        # GÖREV 39: hesap modu dışında anahtar şarttır; hesap modunda en az bir grup.
-        if self.config.auth is None and not self.config.api_key:
+        # GÖREV 41: işler YALNIZ hesap modunda çalışır (en az bir grupla).
+        if self.config.auth is None:
             self.append_log(msg("gui.account.need_login"))
             return None
         if self.config.auth is not None and not (self.groups and self.groups.profiles):
@@ -1110,24 +1028,18 @@ class CollectorApp:
             on_done(result)
 
     def _current_groups(self, config: Config) -> GroupSettings:
+        """Hesabın grupları (hesap modunda `require_config` bunların varlığını garanti eder)."""
         if self.groups is None:
-            self.groups = load_groups(config)
+            self.groups = account_settings([])
         return self.groups
 
     def _with_sender(self, config: Config, work: Callable[[Any], Any]) -> Any:
-        """Tek profilde düz Sender, çoklu grupta GroupRouter (otomatik yönlendirme)."""
+        """GroupRouter (otomatik yönlendirme; anahtar modundan kalan kayıtlar dahil)."""
         sender = make_sender(config, self._current_groups(config))
         try:
             return work(sender)
         finally:
             sender.close()
-
-    def _selected_config(self, config: Config) -> Config:
-        """Seçili grubun anahtarıyla config (eşya/rol backfill'i seçili gruba çalışır)."""
-        groups = self._current_groups(config)
-        if groups.is_multi:
-            self.append_log(msg("gui.groups.target", label=groups.selected.label))
-        return profile_config(config, groups.selected)
 
     def _warn_orphan_outbox(self) -> None:
         if self.config is None or self.groups is None:
@@ -1189,52 +1101,6 @@ class CollectorApp:
             on_done=lambda stats: self.append_log(format_backfill_summary(stats)),
         )
 
-    # --- Dry-run → Uygula deseni (eşya + rol) ---
-
-    def _start_dry_run_job(
-        self,
-        job: str,
-        run: Callable[[bool, Config], Any],
-        summarize: Callable[[Any], str],
-    ) -> None:
-        """ÖNCE dry-run koşar, özeti gösterir, "Uygula" onayıyla gerçeğini koşar."""
-        base_config = self.require_config()
-        if base_config is None:
-            return
-        config = self._selected_config(base_config)
-
-        def after_dry_run(stats: Any) -> None:
-            summary = summarize(stats)
-            self.append_log(summary)
-            question = msg("gui.dry_run.question", summary=summary)
-            if not self._ask_yes_no(msg("gui.dry_run.title"), question):
-                self.append_log(msg("gui.dry_run.cancelled"))
-                return
-            self.start_job(
-                job,
-                lambda: run(False, config),
-                on_done=lambda applied: self.append_log(
-                    msg("gui.dry_run.applied", summary=summarize(applied))
-                ),
-            )
-
-        self.append_log(msg("gui.dry_run.started"))
-        self.start_job(job, lambda: run(True, config), on_done=after_dry_run)
-
-    def on_items(self) -> None:
-        self._start_dry_run_job(
-            JOB_ITEMS,
-            lambda dry, config: run_items_backfill(config, dry_run=dry),
-            format_items_summary,
-        )
-
-    def on_positions(self) -> None:
-        self._start_dry_run_job(
-            JOB_POSITIONS,
-            lambda dry, config: run_position_backfill(config, dry_run=dry),
-            format_positions_summary,
-        )
-
     # --- İlk kurulum taraması (GÖREV 36): listele → işaretle → onayla → gönder ---
 
     def on_first_setup(self) -> None:
@@ -1249,13 +1115,111 @@ class CollectorApp:
             except LockfileNotFound as exc:
                 raise RuntimeError(msg("gui.backfill.no_lockfile", path=config.lol_dir)) from exc
 
-        self.start_job(
-            JOB_FIRST_SETUP,
-            work,
-            on_done=lambda result: self._show_first_setup_picker(config, result),
-        )
+        def picked(result: SetupScanResult) -> None:
+            groups = self._current_groups(config)
+            target = groups.selected
+            snapshot = copy.deepcopy(groups)
 
-    def _show_first_setup_picker(self, config: Config, result: SetupScanResult) -> None:
+            def make_work(chosen: list[SetupCandidate]) -> Callable[[], BackfillStats]:
+                def send() -> BackfillStats:
+                    router = GroupRouter(config, snapshot)
+                    try:
+                        return run_first_setup_send_command(config, router, chosen, target.id)
+                    finally:
+                        router.close()
+
+                return send
+
+            self._show_first_setup_picker(
+                result,
+                job=JOB_FIRST_SETUP,
+                heading=msg("gui.first_setup.target", label=target.label),
+                confirm=lambda count: msg(
+                    "gui.first_setup.confirm", count=count, label=target.label
+                ),
+                make_work=make_work,
+                done=lambda stats: msg(
+                    "gui.first_setup.done", sent=stats.sent, label=target.label
+                ) + self._results_suffix(stats),
+            )
+
+        self.start_job(JOB_FIRST_SETUP, work, on_done=picked)
+
+    # --- Yeni grup kurulumu (anahtarla) — GÖREV 41 gelişmiş seçeneği ---
+
+    def _base_config_for_key_setup(self) -> Optional[Config]:
+        """Anahtar yolu hesap İSTEMEZ: yalnız `.env`'deki adres + LoL klasörü gerekir."""
+        if self.base_config is None:
+            self.reload_config()
+        if self.base_config is None:
+            self.append_log(msg("gui.need_setup"))
+        return self.base_config
+
+    def on_key_setup(self) -> None:
+        """Henüz kimsenin hesabı olmayan YENİ bir grubu başlatmak için: anahtar girilir,
+        ilk kurulum taraması o gruba anahtarla gönderir. Anahtar SAKLANMAZ."""
+        if not self.state.can_start(JOB_KEY_SETUP):
+            return
+        base = self._base_config_for_key_setup()
+        if base is None:
+            return
+        if not self._ask_yes_no(msg("gui.key_setup.title"), msg("gui.key_setup.explain")):
+            return
+        api_key = self._ask_text(msg("gui.key_setup.ask_key"), secret=True)
+        if api_key is None or not api_key.strip():
+            self.append_log(msg("gui.dry_run.cancelled"))
+            return
+        api_key = api_key.strip()
+        self.append_log(msg("gui.first_setup.intro", days=first_setup_days(base)))
+
+        def work() -> SetupScanResult:
+            try:
+                return run_key_setup_scan_command(base, api_key)  # önce anahtar, gönderim YOK
+            except KeySetupError as exc:
+                raise RuntimeError(exc.message()) from None
+            except LockfileNotFound as exc:
+                raise RuntimeError(msg("gui.backfill.no_lockfile", path=base.lol_dir)) from exc
+
+        def picked(result: SetupScanResult) -> None:
+            def make_work(chosen: list[SetupCandidate]) -> Callable[[], BackfillStats]:
+                def send() -> BackfillStats:
+                    try:
+                        return run_key_setup_send_command(base, api_key, chosen)
+                    except KeySetupError as exc:
+                        raise RuntimeError(exc.message()) from None
+
+                return send
+
+            self._show_first_setup_picker(
+                result,
+                job=JOB_KEY_SETUP,
+                heading=msg("gui.key_setup.target"),
+                confirm=lambda count: msg("gui.key_setup.confirm", count=count),
+                make_work=make_work,
+                done=lambda stats: msg(
+                    "gui.key_setup.done", sent=stats.sent, failed=len(stats.errors)
+                ) + self._results_suffix(stats),
+            )
+
+        self.start_job(JOB_KEY_SETUP, work, on_done=picked)
+
+    @staticmethod
+    def _results_suffix(stats: BackfillStats) -> str:
+        results = format_results(stats.results)
+        return f" ({results})" if results else ""
+
+    def _show_first_setup_picker(
+        self,
+        result: SetupScanResult,
+        *,
+        job: str,
+        heading: str,
+        confirm: Callable[[int], str],
+        make_work: Callable[[list[SetupCandidate]], Callable[[], BackfillStats]],
+        done: Callable[[BackfillStats], str],
+    ) -> None:
+        """Aday listesi (varsayılan hiçbiri işaretli değil) → onay → `make_work` ile gönderim.
+        Hesap grubu ve anahtar yolu aynı listeyi paylaşır; yalnız hedef/gönderim farklıdır."""
         import tkinter as tk
 
         candidates = list(result.candidates)
@@ -1265,14 +1229,12 @@ class CollectorApp:
         if not candidates:
             self.append_log(msg("gui.first_setup.empty"))
             return
-        groups = self._current_groups(config)
 
         dialog = tk.Toplevel(self.root)
         dialog.title(msg("gui.first_setup.title"))
         dialog.transient(self.root)
         dialog.minsize(640, 360)
-        target_var = tk.StringVar(value=msg("gui.first_setup.target", label=groups.selected.label))
-        tk.Label(dialog, textvariable=target_var, anchor="w", justify="left", padx=8, pady=6,
+        tk.Label(dialog, text=heading, anchor="w", justify="left", padx=8, pady=6,
                  wraplength=760).pack(fill="x")
 
         # Kaydırılabilir onay kutusu listesi (Canvas + iç Frame)
@@ -1310,28 +1272,11 @@ class CollectorApp:
                 dialog.destroy()
                 self.append_log(msg("gui.first_setup.none_selected"))
                 return
-            target = groups.selected
-            if not self._ask_yes_no(
-                msg("gui.first_setup.confirm_title"),
-                msg("gui.first_setup.confirm", count=len(chosen), label=target.label),
-            ):
+            if not self._ask_yes_no(msg("gui.first_setup.confirm_title"), confirm(len(chosen))):
                 return  # liste açık kalır; kullanıcı düzeltebilir ya da vazgeçebilir
             dialog.destroy()
-            snapshot = copy.deepcopy(groups)
-
-            def work() -> BackfillStats:
-                router = GroupRouter(config, snapshot)
-                try:
-                    return run_first_setup_send_command(config, router, chosen, target.id)
-                finally:
-                    router.close()
-
             self.start_job(
-                JOB_FIRST_SETUP,
-                work,
-                on_done=lambda stats: self.append_log(
-                    msg("gui.first_setup.done", sent=stats.sent, label=target.label)
-                ),
+                job, make_work(chosen), on_done=lambda stats: self.append_log(done(stats))
             )
 
         buttons = tk.Frame(dialog, padx=8, pady=8)
@@ -1350,30 +1295,17 @@ class CollectorApp:
         except Exception:  # noqa: BLE001
             pass
 
-    # --- Gruplar (GÖREV 36) ---
+    # --- Grup seçimi (hesabın grupları) ---
 
-    def _save_groups(self) -> bool:
-        """Kaydeder; başarısızsa diskteki son hâle döner (bellek/disk ayrışmasın)."""
-        assert self.config is not None and self.groups is not None
-        if self.groups.account:
-            # GÖREV 39: hesap modunda yalnız seçili grup saklanır (şifreli hesap kaydında).
-            try:
-                if self.session is not None:
-                    self.session.selected = self.groups.selected_id
-                    self.store.save(self.session)
-                return True
-            except Exception as exc:  # noqa: BLE001 — seçim bellekte geçerli kalır
-                self.append_log(msg("gui.groups.save_failed", error=type(exc).__name__))
-                return True
-            finally:
-                self.refresh_groups()
+    def _save_groups(self) -> None:
+        """GÖREV 39: yalnız seçili grup saklanır (şifreli hesap kaydında)."""
+        assert self.groups is not None
         try:
-            save_groups(self.config, self.groups)
-            return True
-        except OSError as exc:
-            self.append_log(msg("gui.groups.save_failed", error=exc))
-            self.groups = load_groups(self.config)
-            return False
+            if self.session is not None:
+                self.session.selected = self.groups.selected_id
+                self.store.save(self.session)
+        except Exception as exc:  # noqa: BLE001 — seçim bellekte geçerli kalır
+            self.append_log(msg("gui.groups.save_failed", error=type(exc).__name__))
         finally:
             self.refresh_groups()
 
@@ -1390,8 +1322,8 @@ class CollectorApp:
         except GroupError as exc:
             self.append_log(exc.message())
             return
-        if self._save_groups():
-            self.append_log(msg("gui.groups.selected", label=profile.label))
+        self._save_groups()
+        self.append_log(msg("gui.groups.selected", label=profile.label))
 
     def _ask_text(self, prompt: str, *, initial: str = "", secret: bool = False) -> Optional[str]:
         from tkinter import simpledialog
@@ -1399,72 +1331,7 @@ class CollectorApp:
         options: dict[str, Any] = {"parent": self.root, "initialvalue": initial}
         if secret:
             options["show"] = "*"
-        return simpledialog.askstring(msg("gui.groups.title"), prompt, **options)
-
-    def on_add_group(self) -> None:
-        if not self._groups_ready():
-            return
-        config = self.config
-        groups = self._current_groups(config)
-        label = self._ask_text(msg("gui.groups.ask_label"), initial=groups.next_default_label())
-        if label is None:
-            return
-        api_key = self._ask_text(msg("gui.groups.ask_key"), secret=True)
-        if api_key is None:
-            return
-        try:
-            profile = groups.add(label, api_key)
-        except GroupError as exc:
-            self.append_log(exc.message())
-            return
-        if not self._save_groups():
-            return
-        self.append_log(
-            msg("gui.groups.added", label=profile.label, masked=mask_key(profile.api_key))
-        )
-        self._check_backend_async(profile_config(config, profile))
-
-    def on_rename_group(self) -> None:
-        if not self._groups_ready():
-            return
-        groups = self._current_groups(self.config)
-        current = groups.selected
-        label = self._ask_text(msg("gui.groups.ask_rename", label=current.label),
-                               initial=current.label)
-        if label is None:
-            return
-        try:
-            profile = groups.rename(current.id, label)
-        except GroupError as exc:
-            self.append_log(exc.message())
-            return
-        if self._save_groups():
-            self.append_log(msg("gui.groups.renamed", label=profile.label))
-
-    def on_delete_group(self) -> None:
-        if not self._groups_ready():
-            return
-        config = self.config
-        groups = self._current_groups(config)
-        current = groups.selected
-        if current.is_first:
-            self.append_log(msg("groups.error.first_not_deletable"))
-            return
-        pending_dir = profile_outbox_dir(config, current.id)
-        pending = len(list(pending_dir.glob("*.json"))) if pending_dir.is_dir() else 0
-        question = msg("gui.groups.delete_question", label=current.label)
-        if pending:
-            question += msg("gui.groups.delete_pending", count=pending)
-        if not self._ask_yes_no(msg("gui.groups.title"), question):
-            return
-        try:
-            groups.delete(current.id)
-        except GroupError as exc:
-            self.append_log(exc.message())
-            return
-        if self._save_groups():
-            self.append_log(msg("gui.groups.deleted", label=current.label))
-            self._warn_orphan_outbox()
+        return simpledialog.askstring(msg("gui.key_setup.title"), prompt, **options)
 
     # --- Ayarlar (sihirbaz; diyaloglar arayüz thread'inde koşmalıdır) ---
 
@@ -1477,16 +1344,9 @@ class CollectorApp:
         console = DialogConsole(
             ask=self._ask_wizard, show=self._show_info, echo=self.append_log
         )
-        # GÖREV 39: anahtar yalnız anahtar modundaki kurulumda sorulur (bugünkü davranış);
-        # ilk açılışta ve hesap modunda sorulmaz (varsa mevcut anahtar korunur).
-        key_mode = self.session is None and bool(
-            self.base_config is not None and self.base_config.api_key
-        )
+        # GÖREV 41: anahtar HİÇ sorulmaz (hesapla giriş tek yol; varsa eski anahtar korunur).
         try:
-            if key_mode:
-                run_wizard(input_fn=console.read, print_fn=console.write)
-            else:
-                run_wizard(input_fn=console.read, print_fn=console.write, ask_api_key=False)
+            run_wizard(input_fn=console.read, print_fn=console.write, ask_api_key=False)
             console.flush()
             self.reload_config(check_backend=self.session is not None)
         except WizardCancelled:

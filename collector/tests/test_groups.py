@@ -35,6 +35,7 @@ from collector.groups import (
     FIRST_PROFILE_ID,
     GroupError,
     GroupRouter,
+    account_settings,
     choose_group,
     load_groups,
     mask_key,
@@ -48,6 +49,9 @@ from collector.live import LiveRunner
 from collector.normalizer import normalize_eog
 from collector.sender import HEARTBEAT_PATH, INGEST_PATH, Sender
 
+from collector.account import AccountGroup, AccountSession, AccountStore, AuthState
+
+from .conftest import CliFakeProtector
 from .fakes import FakeLcu
 from .test_backfill import custom_summary, make_remake_game, remake_summary
 
@@ -147,18 +151,16 @@ def test_legacy_env_without_groups_file_is_a_single_first_profile(config):
     assert profile_config(config, settings.first) is config  # ilk profil = config'in kendisi
 
 
-def test_cli_keeps_the_plain_sender_for_a_single_profile(config):
+def test_cli_always_uses_a_router_for_the_account_groups(config):
+    """GÖREV 41: CLI yalnız hesapla çalışır — gönderici her zaman GroupRouter'dır
+    (tek grupta da: her istek `X-Group` taşır, eski outbox kayıtlarını yönlendirir)."""
     from collector import __main__ as cli
+    from collector.account import AccountGroup, AuthState
 
-    sender = cli._make_sender(config, load_groups(config))
+    acc = dataclasses.replace(config, auth=AuthState("t"))
+    router = cli._make_sender(acc, account_settings([AccountGroup("main", "Ana", [])]))
     try:
-        assert type(sender) is Sender
-    finally:
-        sender.close()
-    settings, _, _ = two_groups(config)
-    router = cli._make_sender(config, settings)
-    try:
-        assert isinstance(router, GroupRouter)
+        assert isinstance(router, GroupRouter) and router.settings.account
     finally:
         router.close()
 
@@ -405,30 +407,6 @@ def test_heartbeat_goes_to_every_profile_and_one_failure_does_not_block(config):
     assert backend.beats == [KEY_A, KEY_B]
 
 
-def test_backfill_positions_and_items_use_the_selected_group(config, monkeypatch, tmp_path):
-    from collector import __main__ as cli
-
-    monkeypatch.setenv("LOL_DIR", str(tmp_path))
-    monkeypatch.setenv("BACKEND_URL", "http://backend.test")
-    monkeypatch.setenv("API_KEY", KEY_A)
-    monkeypatch.setenv("COLLECTOR_NO_WIZARD", "1")
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
-    from collector.config import load_config
-
-    real = load_config()
-    two_groups(real, selected="b")
-    seen: list[str] = []
-    stub = type("S", (), {"errors": []})()
-    monkeypatch.setattr(cli, "run_position_backfill",
-                        lambda cfg, *, dry_run: seen.append(cfg.api_key) or stub)
-    monkeypatch.setattr(cli, "run_items_backfill",
-                        lambda cfg, *, dry_run: seen.append(cfg.api_key) or stub)
-
-    assert cli.main(["backfill-positions", "--dry-run"]) == 0
-    assert cli.main(["backfill-items", "--dry-run"]) == 0
-    assert seen == [KEY_B, KEY_B]
-
-
 # --------------------------------------------------------------------------- #
 # e) İlk kurulum taraması
 # --------------------------------------------------------------------------- #
@@ -622,26 +600,6 @@ def test_api_keys_never_appear_in_logs_or_repr(config, eog_custom, mh_game_custo
     assert mask_key(KEY_B) == "gro" + "*" * (len(KEY_B) - 3)
 
 
-def test_cli_groups_banner_shows_labels_not_keys(config, monkeypatch, tmp_path, capsys):
-    from collector import __main__ as cli
-
-    monkeypatch.setenv("LOL_DIR", str(tmp_path))
-    monkeypatch.setenv("BACKEND_URL", "http://backend.test")
-    monkeypatch.setenv("API_KEY", KEY_A)
-    monkeypatch.setenv("COLLECTOR_NO_WIZARD", "1")
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
-    from collector.config import load_config
-
-    two_groups(load_config(), selected="b")
-    stub = type("S", (), {"errors": []})()
-    monkeypatch.setattr(cli, "run_position_backfill", lambda cfg, *, dry_run: stub)
-    i18n.set_language("tr")
-    assert cli.main(["backfill-positions", "--dry-run"]) == 0
-    out = capsys.readouterr().out
-    assert "Gruplar: Grup 1, Grup B (seçili)" in out
-    assert KEY_B not in out
-
-
 # --------------------------------------------------------------------------- #
 # g) i18n + arayüz saf parçaları
 # --------------------------------------------------------------------------- #
@@ -651,11 +609,9 @@ GROUP_KEYS = [
     "cli.groups", "cli.groups_selected", "groups.default_label",
     "groups.error.label_empty", "groups.error.label_too_long", "groups.error.label_taken",
     "groups.error.key_empty", "groups.error.key_taken", "groups.error.unknown",
-    "groups.error.first_not_deletable", "gui.groups.label", "gui.groups.btn.add",
-    "gui.groups.btn.rename", "gui.groups.btn.delete", "gui.groups.title",
-    "gui.groups.ask_label", "gui.groups.ask_key", "gui.groups.ask_rename", "gui.groups.added",
-    "gui.groups.renamed", "gui.groups.deleted", "gui.groups.delete_question",
-    "gui.groups.delete_pending", "gui.groups.selected", "gui.groups.target",
+    "groups.error.first_not_deletable", "gui.groups.label",
+    # GÖREV 41: anahtar profili ekle/adlandır/sil düğmeleri ve metinleri kalktı
+    "gui.groups.selected",
     "gui.groups.save_failed", "gui.groups.orphan_outbox", "gui.btn.first_setup",
     "gui.job.name.first_setup", "gui.status.first_setup", "gui.first_setup.intro",
     "gui.first_setup.listed", "gui.first_setup.empty", "gui.first_setup.title",
@@ -691,12 +647,6 @@ def test_gui_make_sender_snapshots_the_settings(config):
         assert router.settings is not settings  # canlı iş, pencerede değişen listeyi görmez
     finally:
         router.close()
-    other = dataclasses.replace(config, groups_path=config.groups_path.with_name("none.json"))
-    plain = gui.make_sender(other, load_groups(other))
-    try:
-        assert type(plain) is Sender
-    finally:
-        plain.close()
 
 
 def test_duration_and_played_at_formatting():
@@ -720,41 +670,35 @@ def test_window_group_bar_and_first_setup_picker(
     root = _withdrawn_root()
     if root is None:
         pytest.skip("ekran yok (headless)")
-    app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None)
+    store = AccountStore(config.outbox_dir.with_name("account.dat"), protector=CliFakeProtector())
+    app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None, account_store=store)
     try:
-        assert app.group_buttons["add"]["state"] == "disabled"  # ayarlar yüklenmeden kapalı
-        settings, b, _ = two_groups(config)
-        app.config = config
-        app.groups = load_groups(config)
+        # GÖREV 41: anahtar profili ekle/adlandır/sil düğmeleri kalktı; seçici hesabın grupları
+        assert not hasattr(app, "group_buttons")
+        assert str(app.group_menu["state"]) == "disabled"  # ayarlar yüklenmeden kapalı
+        session = AccountSession(token="t", email="ali@example.test", groups=[
+            AccountGroup("main", "Grup 1", []), AccountGroup("g2", "Grup B", [])])
+        app.session, app.auth, app.base_config = session, AuthState("t"), config
+        app.config = dataclasses.replace(config, auth=app.auth)
+        app.groups = account_settings(session.groups)
         app.refresh_groups()
         assert app.group_menu["menu"].index("end") == 1  # iki grup
-        assert app.group_buttons["delete"]["state"] == "disabled"  # ilk profil seçili
 
-        app.on_select_group(b.id)
-        assert load_groups(config).selected_id == b.id  # kalıcı
+        app.on_select_group("g2")
+        assert store.load().selected == "g2"  # kalıcı (şifreli hesap kaydında)
         assert app.group_var.get() == "Grup B"
-        assert app.group_buttons["delete"]["state"] == "normal"
 
         app.state.start(gui.JOB_LIVE)
         app.refresh_buttons()
-        assert app.group_buttons["add"]["state"] == "disabled"
         assert str(app.group_menu["state"]) == "disabled"
         app.state.finish()
         app.refresh_buttons()
 
-        monkeypatch.setattr(app, "_ask_yes_no", lambda *a: True)
-        app.on_delete_group()
-        assert load_groups(config).ids() == [FIRST_PROFILE_ID]
-
-        answers = iter(["Yeni", KEY_C])
-        monkeypatch.setattr(app, "_ask_text", lambda *a, **k: next(answers))
-        monkeypatch.setattr(app, "_check_backend_async", lambda cfg: None)
-        app.on_add_group()
-        assert [p.label for p in load_groups(config).profiles] == ["Grup 1", "Yeni"]
-        assert KEY_C not in app.log_text.get("1.0", "end")
-
         result = scan_first_setup(config, _setup_lcu(mh_game_custom, champion_summary))
-        app._show_first_setup_picker(config, result)
+        app._show_first_setup_picker(
+            result, job=gui.JOB_FIRST_SETUP, heading="hedef", confirm=lambda n: "?",
+            make_work=lambda chosen: (lambda: None), done=lambda stats: "",
+        )
         dialogs = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel"]
         assert len(dialogs) == 1
         dialogs[0].destroy()

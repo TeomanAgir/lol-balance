@@ -49,11 +49,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cli.mode.dry_run_suffix": " (dry-run)",
         # -- argparse texts --
         "cli.description": "LoL custom match collector",
-        "cli.help.command": "backfill: same as --backfill; backfill-positions: infers "
-                            "roles for the matches in raw_archive and writes them to "
-                            "the backend; backfill-items: writes the end-of-game "
-                            "inventories of those matches to the backend; login / "
-                            "logout: sign in with your account / sign out",
         "cli.help.backfill": "Scan match history backwards (with the roster filter)",
         "cli.help.since": "During backfill, ignore matches older than this date",
         "cli.help.dry_run": "backfill-positions / backfill-items: print what would be "
@@ -162,19 +157,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.status.live": "live - watching for matches",
         "gui.status.reconnecting": "connection lost, reconnecting",
         "gui.status.backfill": "scanning match history",
-        "gui.status.items": "filling in items",
-        "gui.status.positions": "filling in roles",
         "gui.status.settings": "setup wizard",
         "gui.btn.live_start": "Start live",
         "gui.btn.live_stop": "Stop live",
         "gui.btn.backfill": "Scan matches",
-        "gui.btn.items": "Fill in items",
-        "gui.btn.positions": "Fill in roles",
         "gui.btn.settings": "Settings",
         "gui.job.name.live": "live mode",
         "gui.job.name.backfill": "match scan",
-        "gui.job.name.items": "item backfill",
-        "gui.job.name.positions": "role backfill",
         "gui.job.name.settings": "setup",
         "gui.job.started": "{job} started.",
         "gui.job.done": "{job} finished.",
@@ -183,18 +172,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.backfill.no_lockfile": "The LoL client does not seem to be running "
                                     "(no lockfile in {path}). Open the client, or fix "
                                     "the LoL folder in Settings.",
-        "gui.dry_run.title": "Apply?",
-        "gui.dry_run.started": "Dry run: nothing will be sent yet, only listed.",
-        "gui.dry_run.question": "Dry run result:\n\n{summary}\n\nApply these changes?",
         "gui.dry_run.cancelled": "Cancelled, nothing was sent.",
-        "gui.dry_run.applied": "Applied: {summary}",
         "gui.summary.backfill": "{scanned} matches scanned, {customs} customs, "
                                 "{sent} sent, {errors} errors",
-        "gui.summary.items": "{archives} raw matches, {matched} matched, "
-                             "{updated} matches, {participants} inventories, {errors} errors",
-        "gui.summary.positions": "{archives} raw matches, {matched} matched, "
-                                 "{updated} matches, {positions} roles, "
-                                 "{unresolved} unresolved, {errors} errors",
         "gui.update.banner": "New version {version} is available - Download",
         "gui.update.button": "Download",
         "gui.update.open_failed": "Could not open the browser ({error}). "
@@ -217,23 +197,7 @@ MESSAGES: dict[str, dict[str, str]] = {
                                             "lives in the settings file; change it via "
                                             "Settings). You can rename it.",
         "gui.groups.label": "Group:",
-        "gui.groups.btn.add": "Add group",
-        "gui.groups.btn.rename": "Rename",
-        "gui.groups.btn.delete": "Delete group",
-        "gui.groups.title": "Groups",
-        "gui.groups.ask_label": "Group name:",
-        "gui.groups.ask_key": "API key of this group (ask the group admin):",
-        "gui.groups.ask_rename": "New name for \"{label}\":",
-        "gui.groups.added": "Group \"{label}\" added (key: {masked}). Matches are sent "
-                            "automatically to the group that knows their players.",
-        "gui.groups.renamed": "Group renamed: \"{label}\".",
-        "gui.groups.deleted": "Group \"{label}\" deleted.",
-        "gui.groups.delete_question": "Delete group \"{label}\"? Its key is removed "
-                                      "from this computer.",
-        "gui.groups.delete_pending": "\n\n{count} pending record(s) of this group stay in "
-                                     "the outbox: they are not sent and not deleted.",
         "gui.groups.selected": "Selected group: {label}",
-        "gui.groups.target": "Target group: {label}",
         "gui.groups.save_failed": "Group settings could not be saved: {error}",
         "gui.groups.orphan_outbox": "WARNING: {count} pending record(s) belong to a "
                                     "deleted group ({group_id}) - they are not sent and "
@@ -268,8 +232,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "account.error.rate_limited": "Too many attempts. Wait {seconds} seconds and "
                                       "try again.",
         "account.error.bad_credentials": "Wrong e-mail or password.",
-        "account.error.not_supported": "This server ({url}) does not support account "
-                                       "sign-in yet. Keep using the API key for now.",
         "account.error.unexpected": "Unexpected answer from the server (HTTP {status}). "
                                     "Try again later.",
         "account.error.session_expired": "Your sign-in is no longer valid (expired or "
@@ -308,13 +270,6 @@ MESSAGES: dict[str, dict[str, str]] = {
                                "continuing with the last known groups.",
         "cli.account.no_groups": "Your account has no groups yet (you need to have played "
                                  "at least one match in a group).",
-        "cli.account.legacy_outbox": "NOTE: {count} pending record(s) from the API key "
-                                     "setup stay in the outbox (not sent while signed in "
-                                     "with an account, not deleted).",
-        "cli.account.hint": "Tip: you can sign in with your account instead of the API "
-                            "key: `collector login`.",
-        "cli.need_login": "Not signed in and no API key in the settings. Sign in first: "
-                          "`collector login`.",
         # -- account sign-in: window --
         "gui.login.heading": "Sign in with your account (e-mail + password). No API key "
                              "is needed; your password is not saved.",
@@ -322,7 +277,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.login.password": "Password:",
         "gui.login.label": "Device name:",
         "gui.login.button": "Sign in",
-        "gui.login.cancel": "Cancel",
         "gui.login.working": "Signing in...",
         "gui.account.heading": "Account: {email}",
         "gui.account.groups_none": "No groups yet (play a match in a group first).",
@@ -340,19 +294,102 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.account.no_groups": "Your account has no groups yet - nothing to send to.",
         "gui.account.offline": "Account groups could not be refreshed ({problem}) - "
                                "using the last known groups.",
-        "gui.account.legacy_outbox": "NOTE: {count} pending record(s) from the API key "
-                                     "setup stay in the outbox (not sent while signed in, "
-                                     "not deleted).",
         "gui.account.restart_job": "Signed in. Stop and restart the running job so that "
                                    "it uses your account.",
         "gui.account.busy": "Wait until the running job finishes.",
-        "gui.account.key_hint": "This setup uses an API key. You can switch to signing in "
-                                "with your account (recommended).",
-        "gui.account.switch": "Sign in with account",
         "gui.job.name.sync": "sending pending matches",
         "gui.status.sync": "sending pending matches",
         "gui.job.name.logout": "sign out",
         "gui.status.logout": "signing out",
+        # -- GOREV 41: hesap-oncelikli calisma, onay katmani --
+        "cli.help.command": "backfill: same as --backfill; backfill-positions / backfill-items "
+                            "(group admins only): write the roles / end-of-game inventories of "
+                            "the matches in raw_archive to the backend; login / logout: sign "
+                            "in with your account / sign out",
+        "cli.need_login": "Not signed in. The collector works with your account: sign in first "
+                          "with `collector login` (e-mail + password).",
+        "cli.need_login_key": "Since version 0.5.0 the collector works only with your account; "
+                              "the API key in the settings is no longer used (your settings "
+                              "were not deleted). Sign in: `collector login`. {count} pending "
+                              "record(s) from the key setup will be sent after you sign in.",
+        "cli.setup_login_hint": "Next step: sign in with `collector login`.",
+        "cli.account.legacy_outbox": "NOTE: {count} pending record(s) from the old API key "
+                                     "setup will be sent through your account's groups (a "
+                                     "record whose group cannot be determined stays in the "
+                                     "outbox; nothing is deleted).",
+        "account.error.not_supported": "This server ({url}) does not support account sign-in "
+                                       "yet.",
+        "account.error.suspended": "This account has been suspended, you cannot sign in. "
+                                   "Contact the site admin.",
+        "account.group_admin_suffix": " (admin - your matches are approved automatically)",
+        "account.unlinked_summoner": "WARNING: the Riot account open in the LoL client "
+                                     "({riot_id}) is NOT linked to your site account (for "
+                                     "example a second account you have not linked). You can "
+                                     "only send matches you played with a linked account - "
+                                     "matches from this one will be refused.",
+        "send.status.pending": "awaiting approval",
+        "send.status.approved": "processed",
+        "send.status.rejected": "rejected",
+        "send.status.sent": "sent",
+        "send.result": "Match {game} sent: {status}.",
+        "send.result_duplicate": "Match {game} had already been sent: {status}.",
+        "send.match_with_status": "{game} ({status})",
+        "send.forbidden.not_participant": "Match {game} was NOT accepted: you can only send "
+                                          "matches you played. The Riot account open in the "
+                                          "LoL client is probably not linked to your site "
+                                          "account (for example a second account you have not "
+                                          "linked). The record was moved to outbox/rejected.",
+        "send.forbidden.submit_blocked": "Match {game} was NOT accepted: this account is "
+                                         "blocked from sending matches. The record was moved "
+                                         "to outbox/rejected. Contact the site admin.",
+        "key.closed": "The API key is turned off for this group - sign in with your account "
+                      "instead.",
+        "key.invalid": "The API key is wrong (it belongs to no group). Ask the site admin for "
+                       "the correct key.",
+        "groups.legacy_sending": "Sending match {game} (left from the API key setup) to the "
+                                 "group \"{label}\".",
+        "groups.legacy_unroutable": "{count} record(s) left from the API key setup could not "
+                                    "be matched to any of your groups (too few known players) "
+                                    "- they stay in the outbox, nothing is deleted.",
+        "backfill.admin_only": "Only a group admin can correct the roles/items of matches (the "
+                               "Manage tab on the site). Stopped - nothing else was sent.",
+        "backfill.auth_required": "This command needs a signed-in group admin (`collector "
+                                  "login`). Stopped.",
+        "gui.btn.key_setup": "New group setup (with key)...",
+        "gui.job.name.key_setup": "new group setup (with key)",
+        "gui.status.key_setup": "new group setup (with key)",
+        "gui.key_setup.title": "New group setup (with API key)",
+        "gui.key_setup.explain": "ADVANCED - only for starting a NEW group whose members do "
+                                 "not have accounts yet.\n\nYou enter the group's API key, the "
+                                 "custom matches of the last days are listed and the ones you "
+                                 "tick are sent with that key.\n\n- Matches sent this way "
+                                 "always wait for an admin's approval on the site and the "
+                                 "sender shows as unknown.\n- The key is not saved on this "
+                                 "computer.\n- If you already have an account in the group, "
+                                 "sign in instead.\n\nContinue?",
+        "gui.key_setup.ask_key": "API key of the new group (ask the site admin):",
+        "gui.key_setup.target": "Ticked matches are sent in chronological order WITH THE API "
+                                "KEY. They wait for an admin's approval on the site and the "
+                                "sender shows as unknown.",
+        "gui.key_setup.confirm": "Send {count} matches with the API key? They will wait for "
+                                 "approval.",
+        "gui.key_setup.done": "{sent} matches sent with the API key (waiting for approval), "
+                              "{failed} not sent.",
+        "gui.account.key_migration": "Since version 0.5.0 the collector works only with your "
+                                     "account; the API key setup is no longer used (your "
+                                     "settings were not deleted). Sign in below. {count} "
+                                     "pending record(s) from the key setup will be sent after "
+                                     "you sign in.",
+        "gui.account.legacy_outbox": "NOTE: {count} pending record(s) from the old API key "
+                                     "setup will be sent through your groups (a record whose "
+                                     "group cannot be determined stays in the outbox; nothing "
+                                     "is deleted).",
+        "gui.result.pending": "{count} awaiting approval",
+        "gui.result.approved": "{count} processed",
+        "gui.result.rejected": "{count} rejected earlier",
+        "gui.result.sent": "{count} sent",
+        "gui.result.refused": "{count} refused (moved to outbox/rejected)",
+        "gui.result.queued": "{count} kept in the outbox",
     },
     "tr": {
         # -- dil seçimi (bilerek iki dilde de aynı) --
@@ -368,11 +405,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cli.mode.dry_run_suffix": " (dry-run)",
         # -- argparse metinleri --
         "cli.description": "LoL custom maç toplayıcı",
-        "cli.help.command": "backfill: --backfill ile aynı; backfill-positions: "
-                            "raw_archive'daki maçların rollerini tahmin edip "
-                            "backend'e yazar; backfill-items: aynı maçların maç sonu "
-                            "eşya envanterlerini backend'e yazar; login / logout: "
-                            "hesabınla giriş / çıkış",
         "cli.help.backfill": "Match history'yi geriye tara (roster filtresiyle)",
         "cli.help.since": "Backfill'de bu tarihten eski maçlara bakma",
         "cli.help.dry_run": "backfill-positions / backfill-items: ne gönderileceğini "
@@ -481,19 +513,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.status.live": "canlı — maç bekleniyor",
         "gui.status.reconnecting": "bağlantı koptu, yeniden bağlanılıyor",
         "gui.status.backfill": "maç geçmişi taranıyor",
-        "gui.status.items": "eşyalar dolduruluyor",
-        "gui.status.positions": "roller dolduruluyor",
         "gui.status.settings": "kurulum sihirbazı",
         "gui.btn.live_start": "Canlı Başlat",
         "gui.btn.live_stop": "Canlı Durdur",
         "gui.btn.backfill": "Maçları Tara",
-        "gui.btn.items": "Eşyaları Doldur",
-        "gui.btn.positions": "Rolleri Doldur",
         "gui.btn.settings": "Ayarlar",
         "gui.job.name.live": "canlı mod",
         "gui.job.name.backfill": "maç tarama",
-        "gui.job.name.items": "eşya backfill",
-        "gui.job.name.positions": "rol backfill",
         "gui.job.name.settings": "kurulum",
         "gui.job.started": "{job} başladı.",
         "gui.job.done": "{job} bitti.",
@@ -502,18 +528,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.backfill.no_lockfile": "LoL client açık görünmüyor ({path} içinde lockfile "
                                     "yok). Client'i aç ya da Ayarlar'dan LoL klasörünü "
                                     "düzelt.",
-        "gui.dry_run.title": "Uygulansın mı?",
-        "gui.dry_run.started": "Önce dry-run: hiçbir şey gönderilmiyor, yalnız listeleniyor.",
-        "gui.dry_run.question": "Dry-run sonucu:\n\n{summary}\n\nBu değişiklikler "
-                                "uygulansın mı?",
         "gui.dry_run.cancelled": "Vazgeçildi, hiçbir şey gönderilmedi.",
-        "gui.dry_run.applied": "Uygulandı: {summary}",
         "gui.summary.backfill": "{scanned} maç tarandı, {customs} custom, "
                                 "{sent} gönderildi, {errors} hata",
-        "gui.summary.items": "{archives} ham maç, {matched} eşleşti, {updated} maç, "
-                             "{participants} envanter, {errors} hata",
-        "gui.summary.positions": "{archives} ham maç, {matched} eşleşti, {updated} maç, "
-                                 "{positions} rol, {unresolved} çözülemedi, {errors} hata",
         "gui.update.banner": "Yeni sürüm {version} çıktı — İndir",
         "gui.update.button": "İndir",
         "gui.update.open_failed": "Tarayıcı açılamadı ({error}). İndirme adresi: {url}",
@@ -535,23 +552,7 @@ MESSAGES: dict[str, dict[str, str]] = {
                                             "Ayarlar'dan değiştirilir). Adını "
                                             "değiştirebilirsin.",
         "gui.groups.label": "Grup:",
-        "gui.groups.btn.add": "Grup Ekle",
-        "gui.groups.btn.rename": "Yeniden Adlandır",
-        "gui.groups.btn.delete": "Grubu Sil",
-        "gui.groups.title": "Gruplar",
-        "gui.groups.ask_label": "Grup adı:",
-        "gui.groups.ask_key": "Bu grubun API anahtarı (grup yöneticisinden al):",
-        "gui.groups.ask_rename": "\"{label}\" için yeni ad:",
-        "gui.groups.added": "\"{label}\" grubu eklendi (anahtar: {masked}). Maçlar, "
-                            "oyuncularını tanıyan gruba otomatik gönderilir.",
-        "gui.groups.renamed": "Grup yeniden adlandırıldı: \"{label}\".",
-        "gui.groups.deleted": "\"{label}\" grubu silindi.",
-        "gui.groups.delete_question": "\"{label}\" grubu silinsin mi? Anahtarı bu "
-                                      "bilgisayardan kaldırılır.",
-        "gui.groups.delete_pending": "\n\nBu grubun {count} bekleyen kaydı outbox'ta "
-                                     "kalır: gönderilmez, silinmez.",
         "gui.groups.selected": "Seçili grup: {label}",
-        "gui.groups.target": "Hedef grup: {label}",
         "gui.groups.save_failed": "Grup ayarları kaydedilemedi: {error}",
         "gui.groups.orphan_outbox": "UYARI: silinmiş bir grubun ({group_id}) {count} "
                                     "bekleyen kaydı var — gönderilmiyor, silinmiyor "
@@ -585,8 +586,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "account.error.rate_limited": "Çok fazla deneme. {seconds} saniye bekleyip "
                                       "tekrar dene.",
         "account.error.bad_credentials": "E-posta veya şifre hatalı.",
-        "account.error.not_supported": "Bu sunucu ({url}) henüz hesapla girişi "
-                                       "desteklemiyor. Şimdilik API anahtarıyla devam et.",
         "account.error.unexpected": "Sunucudan beklenmeyen yanıt (HTTP {status}). Daha "
                                     "sonra tekrar dene.",
         "account.error.session_expired": "Girişin artık geçerli değil (süresi doldu ya da "
@@ -625,13 +624,6 @@ MESSAGES: dict[str, dict[str, str]] = {
                                "gruplarla devam ediliyor.",
         "cli.account.no_groups": "Hesabının henüz grubu yok (bir grupta en az bir maç "
                                  "oynamış olman gerekir).",
-        "cli.account.legacy_outbox": "NOT: API anahtarlı kurulumdan kalan {count} bekleyen "
-                                     "kayıt outbox'ta duruyor (hesapla girişteyken "
-                                     "gönderilmez, silinmez).",
-        "cli.account.hint": "İpucu: API anahtarı yerine hesabınla giriş yapabilirsin: "
-                            "`collector login`.",
-        "cli.need_login": "Giriş yapılmamış ve ayarlarda API anahtarı yok. Önce giriş yap: "
-                          "`collector login`.",
         # -- hesapla giriş: pencere --
         "gui.login.heading": "Hesabınla giriş yap (e-posta + şifre). API anahtarı gerekmez; "
                              "şifren saklanmaz.",
@@ -639,7 +631,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.login.password": "Şifre:",
         "gui.login.label": "Cihaz adı:",
         "gui.login.button": "Giriş yap",
-        "gui.login.cancel": "Vazgeç",
         "gui.login.working": "Giriş yapılıyor...",
         "gui.account.heading": "Hesap: {email}",
         "gui.account.groups_none": "Henüz grubun yok (önce bir grupta maç oyna).",
@@ -657,19 +648,100 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.account.no_groups": "Hesabının henüz grubu yok — gönderilecek yer yok.",
         "gui.account.offline": "Hesabın grupları yenilenemedi ({problem}) — bilinen son "
                                "gruplar kullanılıyor.",
-        "gui.account.legacy_outbox": "NOT: API anahtarlı kurulumdan kalan {count} bekleyen "
-                                     "kayıt outbox'ta duruyor (giriş yapılıyken "
-                                     "gönderilmez, silinmez).",
         "gui.account.restart_job": "Giriş yapıldı. Çalışan işin hesabını kullanması için "
                                    "işi durdurup yeniden başlat.",
         "gui.account.busy": "Çalışan iş bitene kadar bekle.",
-        "gui.account.key_hint": "Bu kurulum API anahtarıyla çalışıyor. Hesabınla girişe "
-                                "geçebilirsin (önerilir).",
-        "gui.account.switch": "Hesapla giriş yap",
         "gui.job.name.sync": "bekleyen maçların gönderimi",
         "gui.status.sync": "bekleyen maçlar gönderiliyor",
         "gui.job.name.logout": "çıkış",
         "gui.status.logout": "çıkış yapılıyor",
+        # -- GÖREV 41: hesap-öncelikli çalışma, onay katmanı --
+        "cli.help.command": "backfill: --backfill ile aynı; backfill-positions / "
+                            "backfill-items (yalnız grup yöneticileri): raw_archive'daki "
+                            "maçların rollerini / maç sonu eşyalarını backend'e yazar; login / "
+                            "logout: hesabınla giriş / çıkış",
+        "cli.need_login": "Giriş yapılmamış. Collector hesabınla çalışır: önce `collector "
+                          "login` ile giriş yap (e-posta + şifre).",
+        "cli.need_login_key": "0.5.0 sürümünden itibaren collector yalnız hesabınla çalışır; "
+                              "ayarlardaki API anahtarı artık kullanılmıyor (ayarların "
+                              "silinmedi). Giriş: `collector login`. Anahtarlı kurulumdan "
+                              "kalan {count} bekleyen kayıt girişten sonra gönderilir.",
+        "cli.setup_login_hint": "Sıradaki adım: `collector login` ile giriş yap.",
+        "cli.account.legacy_outbox": "NOT: eski API anahtarlı kurulumdan kalan {count} "
+                                     "bekleyen kayıt hesabının grupları üzerinden gönderilecek "
+                                     "(grubu belirlenemeyen kayıt outbox'ta kalır; hiçbir şey "
+                                     "silinmez).",
+        "account.error.not_supported": "Bu sunucu ({url}) hesapla girişi henüz desteklemiyor.",
+        "account.error.suspended": "Bu hesap askıya alındı, giriş yapamazsın. Site "
+                                   "yöneticisiyle görüş.",
+        "account.group_admin_suffix": " (yönetici - maçların kendiliğinden onaylanır)",
+        "account.unlinked_summoner": "UYARI: LoL client'ta açık Riot hesabı ({riot_id}) site "
+                                     "hesabına BAĞLI DEĞİL (ör. bağlamadığın ikinci bir "
+                                     "hesap). Yalnız bağlı bir hesapla oynadığın maçları "
+                                     "gönderebilirsin - bu hesaptan gelen maçlar reddedilir.",
+        "send.status.pending": "onay bekliyor",
+        "send.status.approved": "işlendi",
+        "send.status.rejected": "reddedilmiş",
+        "send.status.sent": "gönderildi",
+        "send.result": "{game} maçı gönderildi: {status}.",
+        "send.result_duplicate": "{game} maçı daha önce gönderilmişti: {status}.",
+        "send.match_with_status": "{game} ({status})",
+        "send.forbidden.not_participant": "{game} maçı KABUL EDİLMEDİ: yalnız kendi oynadığın "
+                                          "maçı gönderebilirsin. LoL client'ta açık Riot "
+                                          "hesabı büyük ihtimalle site hesabına bağlı değil "
+                                          "(ör. bağlamadığın ikinci bir hesap). Kayıt "
+                                          "outbox/rejected altına taşındı.",
+        "send.forbidden.submit_blocked": "{game} maçı KABUL EDİLMEDİ: bu hesabın maç "
+                                         "göndermesi engellendi. Kayıt outbox/rejected altına "
+                                         "taşındı. Site yöneticisiyle görüş.",
+        "key.closed": "Bu grupta API anahtarı kapalı - bunun yerine hesabınla giriş yap.",
+        "key.invalid": "API anahtarı hatalı (hiçbir gruba ait değil). Doğru anahtarı site "
+                       "yöneticisinden iste.",
+        "groups.legacy_sending": "API anahtarlı kurulumdan kalan {game} maçı \"{label}\" "
+                                 "grubuna gönderiliyor.",
+        "groups.legacy_unroutable": "API anahtarlı kurulumdan kalan {count} kayıt hiçbir "
+                                    "grubuna eşleştirilemedi (tanınan oyuncu az) - outbox'ta "
+                                    "kalıyor, hiçbir şey silinmedi.",
+        "backfill.admin_only": "Maçların rol/eşya düzeltmesini yalnız grup yöneticisi "
+                               "yapabilir (sitede Yönetim sekmesi). Durduruldu - başka bir şey "
+                               "gönderilmedi.",
+        "backfill.auth_required": "Bu komut giriş yapmış bir grup yöneticisi ister (`collector "
+                                  "login`). Durduruldu.",
+        "gui.btn.key_setup": "Yeni grup kurulumu (anahtarla)...",
+        "gui.job.name.key_setup": "yeni grup kurulumu (anahtarla)",
+        "gui.status.key_setup": "yeni grup kurulumu (anahtarla)",
+        "gui.key_setup.title": "Yeni grup kurulumu (API anahtarıyla)",
+        "gui.key_setup.explain": "GELİŞMİŞ - yalnız üyelerinin henüz hesabı olmayan YENİ bir "
+                                 "grubu başlatmak için.\n\nGrubun API anahtarını girersin, son "
+                                 "günlerin custom maçları listelenir, işaretlediklerin o "
+                                 "anahtarla gönderilir.\n\n- Bu yoldan giden maçlar sitede HER "
+                                 "ZAMAN bir yöneticinin onayını bekler ve gönderen bilinmiyor "
+                                 "görünür.\n- Anahtar bu bilgisayara kaydedilmez.\n- Grupta "
+                                 "zaten hesabın varsa bunun yerine giriş yap.\n\nDevam edilsin "
+                                 "mi?",
+        "gui.key_setup.ask_key": "Yeni grubun API anahtarı (site yöneticisinden iste):",
+        "gui.key_setup.target": "İşaretlenen maçlar kronolojik sırayla API ANAHTARIYLA "
+                                "gönderilir. Sitede yönetici onayı beklerler ve gönderen "
+                                "bilinmiyor görünür.",
+        "gui.key_setup.confirm": "{count} maç API anahtarıyla gönderilsin mi? Onay "
+                                 "bekleyecekler.",
+        "gui.key_setup.done": "{sent} maç API anahtarıyla gönderildi (onay bekliyor), {failed} "
+                              "maç gönderilemedi.",
+        "gui.account.key_migration": "0.5.0 sürümünden itibaren collector yalnız hesabınla "
+                                     "çalışır; API anahtarlı kurulum artık kullanılmıyor "
+                                     "(ayarların silinmedi). Aşağıdan giriş yap. Anahtarlı "
+                                     "kurulumdan kalan {count} bekleyen kayıt girişten sonra "
+                                     "gönderilir.",
+        "gui.account.legacy_outbox": "NOT: eski API anahtarlı kurulumdan kalan {count} "
+                                     "bekleyen kayıt grupların üzerinden gönderilecek (grubu "
+                                     "belirlenemeyen kayıt outbox'ta kalır; hiçbir şey "
+                                     "silinmez).",
+        "gui.result.pending": "{count} onay bekliyor",
+        "gui.result.approved": "{count} işlendi",
+        "gui.result.rejected": "{count} daha önce reddedilmiş",
+        "gui.result.sent": "{count} gönderildi",
+        "gui.result.refused": "{count} reddedildi (outbox/rejected altına taşındı)",
+        "gui.result.queued": "{count} outbox'ta bekliyor",
     },
 }
 

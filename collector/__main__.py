@@ -11,8 +11,14 @@ Hesap:        python -m collector login [--email E] [--label CİHAZ]   (GÖREV 3
               python -m collector logout
 
 GÖREV 39: hesapla giriş yapılmışsa (exe yanında şifreli `account.dat`) bütün komutlar
-hesap modunda çalışır (Bearer + X-Group, gruplar `auth/me`'den); yapılmamışsa `.env`
-`API_KEY` + `groups.json` ile BUGÜNKÜ gibi (anahtar modu).
+hesap modunda çalışır (Bearer + X-Group, gruplar `auth/me`'den).
+
+GÖREV 41 (admin_contract §10, sürüm 0.5.0): hesapla giriş TEK çalışma yoludur. Giriş yoksa
+komutlar (login/logout/--setup hariç) çalışmaz, girişe yönlendirir — `.env`'de eski bir
+`API_KEY` olsa bile (0.4.0'dan yükselen kurulum). Eski `.env` / `groups.json` SİLİNMEZ ve
+bozulmaz, yalnız kullanılmaz; anahtar modundan kalan outbox kayıtları girişten sonra
+hesabın grupları üzerinden gönderilir. Anahtarın tek kullanımı pencerede "Yeni grup kurulumu
+(anahtarla)" gelişmiş seçeneğidir (CLI karşılığı yok).
 
 GÖREV 16 Faz C: ARGÜMANSIZ çalıştırma arayüzü açar (`gui.py`); argümanlı her
 komut eskisi gibi terminalden çalışır. tkinter bulunamazsa (kaynaktan koşan
@@ -49,7 +55,6 @@ from .backfill_positions import run_position_backfill
 from .commands import run_backfill_command, run_live_command
 from .config import (
     ACCOUNT_REQUIRED_ENV_KEYS,
-    REQUIRED_ENV_KEYS,
     app_dir,
     find_env_file,
     is_frozen,
@@ -62,12 +67,9 @@ from .groups import (
     GroupSettings,
     account_settings,
     legacy_outbox_count,
-    load_groups,
-    needs_router,
     profile_config,
 )
-from .sender import Sender
-from .wizard import report_backend_check, run_wizard, stdin_is_interactive
+from .wizard import run_wizard, stdin_is_interactive
 
 log = logging.getLogger("collector")
 
@@ -109,30 +111,26 @@ def _print_banner(args: argparse.Namespace) -> None:
     print(msg("cli.workdir", path=app_dir()))
 
 
-def _run_setup_wizard(account: bool) -> None:
-    # Anahtar modunda çağrı bugünküyle birebir aynıdır; hesap modunda anahtar SORULMAZ.
-    if account:
-        run_wizard(ask_api_key=False)
-    else:
-        run_wizard()
+def _run_setup_wizard() -> None:
+    # GÖREV 41: anahtar HİÇ sorulmaz (hesapla giriş tek yol); `.env`'de eski anahtar varsa korunur.
+    run_wizard(ask_api_key=False)
 
 
-def _ensure_env(force_setup: bool = False, account: bool = False) -> None:
+def _ensure_env(force_setup: bool = False) -> None:
     """`.env` yoksa (ya da --setup verildiyse) ilk açılış sihirbazını çalıştırır.
 
-    `account=True` (GÖREV 39, hesapla giriş): `API_KEY` gerekmez, sihirbaz onu sormaz.
+    GÖREV 41: `API_KEY` gerekmez ve sorulmaz (hesapla giriş).
     """
     if force_setup:
-        _run_setup_wizard(account)
+        _run_setup_wizard()
         return
     if find_env_file() is not None:
         return
-    required = ACCOUNT_REQUIRED_ENV_KEYS if account else REQUIRED_ENV_KEYS
-    if all(os.environ.get(key) for key in required):
+    if all(os.environ.get(key) for key in ACCOUNT_REQUIRED_ENV_KEYS):
         return  # ortam değişkenleriyle yapılandırılmış (CI / geliştirici kurulumu)
     if not stdin_is_interactive():
         raise SystemExit(msg("cli.no_env_no_tty", path=app_dir() / ".env"))
-    _run_setup_wizard(account)
+    _run_setup_wizard()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -190,7 +188,7 @@ def _login_command(args: argparse.Namespace, store: AccountStore) -> int:
     if not stdin_is_interactive():
         print(msg("cli.login.no_tty"))
         return 1
-    _ensure_env(account=True)
+    _ensure_env()
     config = load_config(require_api_key=False)
     email = args.email or input(msg("cli.login.email"))
     password = getpass.getpass(msg("cli.login.password"))
@@ -233,11 +231,16 @@ def _open_account_cli(config, session, store: AccountStore):
 
 
 def _make_sender(config, groups: GroupSettings):
-    """Tek profilde (eski kurulum) düz `Sender` — kod yolu bugünküyle birebir aynı;
-    birden fazla profilde (ya da silinmiş grubun bekleyen kaydı varken) `GroupRouter`."""
-    if needs_router(config, groups):
-        return GroupRouter(config, groups)
-    return Sender(config)
+    """Hesap modunda HER ZAMAN `GroupRouter` (her istek grubunun `X-Group`'unu taşır;
+    anahtar modundan kalan outbox kayıtlarını da o yönlendirir)."""
+    return GroupRouter(config, groups)
+
+
+def _need_login_message(config) -> str:
+    """Giriş yokken: eski anahtarlı kurulumsa (0.4.0) ne olduğunu açıkça söyle."""
+    if not config.api_key:
+        return msg("cli.need_login")
+    return msg("cli.need_login_key", count=legacy_outbox_count(config))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -271,48 +274,28 @@ def main(argv: list[str] | None = None) -> int:
         return _login_command(args, store)
     session = store.load() if store.exists() else None
 
-    if session is not None:
-        _ensure_env(force_setup=args.setup, account=True)
-    else:
-        _ensure_env(force_setup=args.setup)  # anahtar modu: çağrı bugünküyle aynı
-
-    if session is not None:
-        config = load_config(require_api_key=False)
-        if not account_mod.session_matches_backend(session, config.backend_url):
-            log.warning("The saved sign-in belongs to another server (%s); ignoring it",
-                        session.backend_url)
-            session = None
-    if session is None:
-        try:
-            config = load_config()
-        except SystemExit:
-            # Yalnız anahtar eksikse (hesap kurulumu, çıkış yapılmış): girişe yönlendir.
-            try:
-                load_config(require_api_key=False)
-            except SystemExit:
-                raise
-            raise SystemExit(msg("cli.need_login"))
-
-    # Hızlı doğrulama: anahtar/adres hatası ilk saniyede görünsün (bloklamaz).
-    # --setup'ta sihirbaz zaten doğruladı, tekrarlanmaz.
-    if not args.setup and session is None:
-        report_backend_check(config.backend_url, config.api_key)
-        print(msg("cli.account.hint"))
-
+    _ensure_env(force_setup=args.setup)
     if args.setup:
         print(msg("cli.setup_done"))
+        if session is None:
+            print(msg("cli.setup_login_hint"))
         return 0
 
-    if session is not None:
-        config, groups = _open_account_cli(config, session, store)
-        if not groups.profiles:
-            print(msg("cli.account.no_groups"))
-            return 1
-        print(msg("cli.groups", groups=_groups_line(groups)))
-    else:
-        groups = load_groups(config)
-        if groups.is_multi:
-            print(msg("cli.groups", groups=_groups_line(groups)))
+    config = load_config(require_api_key=False)
+    if session is not None and not account_mod.session_matches_backend(session, config.backend_url):
+        log.warning("The saved sign-in belongs to another server (%s); ignoring it",
+                    session.backend_url)
+        session = None
+    if session is None:
+        # GÖREV 41: anahtar modu normal işleyişte KULLANILMAZ — sessizce sürmez, girişe
+        # yönlendirilir. `.env` / `groups.json` / outbox'a dokunulmaz.
+        raise SystemExit(_need_login_message(config))
+
+    config, groups = _open_account_cli(config, session, store)
+    if not groups.profiles:
+        print(msg("cli.account.no_groups"))
+        return 1
+    print(msg("cli.groups", groups=_groups_line(groups)))
 
     if args.command == "backfill-positions":
         # LCU'ya ihtiyaç yok: kaynak raw_archive, hedef backend (GÖREV 36: SEÇİLİ grup).

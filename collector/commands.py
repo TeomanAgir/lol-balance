@@ -35,9 +35,11 @@ from .backfill import (
     send_first_setup,
 )
 from .catchup import catchup_since, run_catchup
-from .config import Config
+from .config import Config, is_account_mode
 from .groups import GroupRouter
-from .lcu import HttpLcuClient
+from .i18n import msg
+from .keysetup import check_setup_key, send_first_setup_with_key
+from .lcu import HttpLcuClient, LcuClient
 from .live import LcuConnectionLost, LiveRunner
 from .lockfile import LockfileNotFound, read_lockfile
 
@@ -69,6 +71,35 @@ def _sleeper(stop: Optional[threading.Event]) -> Callable[[float], None]:
     return sleep
 
 
+def check_linked_summoner(config: Config, lcu: LcuClient) -> Optional[bool]:
+    """GÖREV 41 ön uyarı: LoL client'ta açık Riot hesabı, site hesabına BAĞLI mı?
+
+    Backend, oturumla gönderilen maçta hesabın bağlı puuid'lerinden biri yoksa 403 verir
+    ("Yalnız kendi oynadığın maçı gönderebilirsin."). Açık hesap bağlı değilse gönderim
+    denenmeden önce uyarılır. Bilinmiyorsa (anahtar kurulumu, puuid listesi yok, LCU
+    yanıt vermedi) None — uyarı yok. Hata akışı DURDURMAZ.
+    """
+    if not is_account_mode(config):
+        return None
+    linked = getattr(config.auth, "linked_puuids", None)
+    if not linked:
+        return None
+    try:
+        summoner = lcu.get_current_summoner() or {}
+    except Exception as exc:  # noqa: BLE001 — uyarı yalnız yardımcıdır
+        log.debug("Could not read the current summoner for the link check: %s", exc)
+        return None
+    puuid = summoner.get("puuid")
+    if not puuid:
+        return None
+    if puuid in linked:
+        return True
+    name = summoner.get("gameName") or summoner.get("displayName") or "?"
+    tag = summoner.get("tagLine")
+    log.warning(msg("account.unlinked_summoner", riot_id=f"{name}#{tag}" if tag else name))
+    return False
+
+
 def run_backfill_command(
     config: Config,
     sender: AnySender,
@@ -83,6 +114,7 @@ def run_backfill_command(
     info = read_lockfile(config.lol_dir)
     lcu = HttpLcuClient(info)
     try:
+        check_linked_summoner(config, lcu)
         sender.send_heartbeat("lcu-connected")
         sender.flush_outbox()
         stats = run_backfill(config, lcu, sender, since=since)
@@ -125,6 +157,27 @@ def run_first_setup_send_command(
     return stats
 
 
+def run_key_setup_scan_command(
+    config: Config,
+    api_key: str,
+    *,
+    since: Optional[date] = None,
+    today: Optional[date] = None,
+) -> SetupScanResult:
+    """"Yeni grup kurulumu (anahtarla)" — GÖREV 41. Önce anahtar doğrulanır (hatalı ya da
+    grupta kapalıysa `KeySetupError`, LCU'ya hiç dokunulmaz), sonra ilk kurulum taramasının
+    LİSTELEME adımı (gönderim YOK). Hesapla giriş gerektirmez."""
+    check_setup_key(config, api_key)
+    return run_first_setup_scan_command(config, since=since, today=today)
+
+
+def run_key_setup_send_command(
+    config: Config, api_key: str, candidates: Sequence[SetupCandidate]
+) -> BackfillStats:
+    """İşaretlenenleri anahtarla gönderir (outbox yok; 401 → `KeySetupError`)."""
+    return send_first_setup_with_key(config, api_key, candidates)
+
+
 def run_live_command(
     config: Config,
     sender: AnySender,
@@ -165,6 +218,7 @@ def run_live_command(
             # GÖREV 13: bağlantı kurulur kurulmaz haber ver (yetişme uzun sürebilir;
             # panelde cihaz "ayakta" görünsün). Hata yutulur.
             notify(STATUS_CONNECTED)
+            check_linked_summoner(config, lcu)
             sender.send_heartbeat("lcu-connected")
             # Her bağlantıda (ilk + yeniden) canlı döngüden ÖNCE sınırlı yetişme;
             # hata yutulur, canlı mod engellenmez (catchup.py).
