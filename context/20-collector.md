@@ -92,3 +92,17 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
 - Anahtar modundan kalan outbox hesap modunda gönderilir (`groups._flush_legacy`; MIN_KNOWN tek
   grupta da uygulanır; eşleşmeyen kayıt silinmez).
 - `backfill-positions` / `backfill-items` pencerede yok (uçlar admin rolü ister); CLI'da durur.
+
+## Tarama dayanıklılığı (2026-12-03 düzeltmesi)
+- **Tek maç taramayı ASLA kesmez.** Gönderim döngüsü taramanın SONUNDADIR; taramadan sızan tek
+  istisna, bulunmuş geçerli maçların hiçbirinin gönderilmemesi demektir (canlıda yaşandı: son
+  14 günde bir 4v4 özel maç → `pydantic.ValidationError` → hiçbir geçmiş maç gitmedi).
+- 10 oyunculu olmayan SR özel maçı kapsam dışıdır, HATA DEĞİLDİR: `BackfillStats.skipped_not_5v5`
+  + INFO log; arşive/outbox'a/backend'e gitmez, `stats.errors`'a yazılmaz.
+- `MatchPayload` yalnız `normalizer._build_payload` ile kurulur: 10 oyuncu dışı →
+  `NotFiveVFiveError` (`NormalizeError` alt sınıfı), diğer şema ihlali → `NormalizeError`.
+  `pydantic.ValidationError` normalizer'dan dışarı SIZMAZ. Taramada normalizasyon
+  `backfill._normalize_isolated` üzerinden çağrılır.
+- Pencereli exe log'u dosyaya YAZMAZ (yalnız çökme `collector-error.log`); kullanıcı pencereyi
+  kapatınca hata metni kaybolur — teşhis için akış kaynaktan, gönderim araya girilerek
+  yeniden üretilir.
