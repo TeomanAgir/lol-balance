@@ -77,3 +77,18 @@ dokunmadan, fake/fixture tabanlı.
   giriş yapılmamış kurulum bugünkü gibi davranır; backend anahtarı yalnız collector'ın altı
   ucunda kabul eder. Otomatik yönlendirme (GÖREV 36, `MIN_KNOWN`) iki modda da aynıdır.
 - `GET /players` ve `GET /matches` yanıtlarında ek `profile_id` alanı vardır (yok sayılabilir).
+
+## Hesap-öncelikli çalışma ve maç onayı (GÖREV 41 — `docs/admin_contract.md` §4, §5, §10)
+YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
+- Hesapla giriş TEK normal yoldur; giriş yoksa işler başlamaz (pencere giriş paneli, CLI mesaj).
+  `.env` `API_KEY` ve `groups.json` anahtar profilleri normal işleyişte KULLANILMAZ (silinmez).
+- Anahtar yalnız "Yeni grup kurulumu (anahtarla)" gelişmiş akışında (`keysetup.py`): anahtar
+  dosyaya yazılmaz, outbox kullanılmaz; gönderimler backend'de hep onay bekler.
+- Gönderim yanıtında `status` (`pending`/`approved`/`rejected`) gösterilir; `match_id`'ye
+  DAYANILMAZ (onaylanana kadar `null`).
+- Ret sınıflandırması TEK yerde: `errors.py` (`rejection_code` — önce backend'in `code` alanı,
+  kodsuz eski backend için metin yedeği). `not_participant` / `submit_banned` kalıcı rettir
+  (`rejected/` + `.reason.txt`); tanınmayan her şey güvenli taraf (kayıt outbox'ta kalır).
+- Anahtar modundan kalan outbox hesap modunda gönderilir (`groups._flush_legacy`; MIN_KNOWN tek
+  grupta da uygulanır; eşleşmeyen kayıt silinmez).
+- `backfill-positions` / `backfill-items` pencerede yok (uçlar admin rolü ister); CLI'da durur.

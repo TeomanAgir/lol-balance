@@ -91,6 +91,27 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 5. Yanıt şekilleri `docs/api_contract.md`'de sabittir; hassasiyet: 2 ondalık göster,
    sıralama/kırılım ham değerle.
 
+## Yönetim katmanı (GÖREV 41 — `docs/admin_contract.md`)
+- **Admin yetkisi ROL:** `deps.require_group_admin` → `AdminContext` (oturum + grup; denetim
+  günlüğünün aktörü). `X-Admin-Key`, `ADMIN_KEY` env'leri, admin hız sınırı ve 503 yolu YOK.
+  Süper yönetici (`is_sysadmin`) her grubun örtük adminidir. Roller/engeller/ayarlar
+  `services/admin.py`, tablolar `migrations_control/0003`.
+- **Maç onayı:** `POST /ingest/match` maçı İŞLEMEZ; `services/submissions.py` gönderim yazar
+  (`ingest_events` + `submissions` + `submission_senders`, grup migration 0008). TEK işleme yolu
+  `services/ingest.process_match` — onay (`submissions.approve`) onu çağırır; ikinci bir maç
+  yazma yolu YAZILMAZ. Önizleme: grup DB'si belleğe kopyalanır, kopyada `process_match` koşar,
+  kopya atılır (gerçek DB'ye yazılmaz). Bekleyen/reddedilen gönderim maç tablolarında YOKTUR —
+  mevcut sorgulara "bekleyeni hariç tut" koşulu eklenmez.
+- **Testlerde ingest:** `conftest.ingest_auto_approve` (autouse) `POST /ingest/match` çağrılarını
+  "anahtarla gönder + onayla" yapar — eski testler değişmeden çalışsın diye; ÜRETİM KODUNDA
+  karşılığı YOK. Gerçek akışı sınayan test `@pytest.mark.raw_ingest` ile işaretlenir.
+- **Hata kodları:** istemcinin ayırt ettiği retler `errors.CodedHTTPException` ile `code` taşır
+  (admin_contract §4.8); yeni bir ayırt edilebilir ret eklerken bunu kullan.
+- **Denetim günlüğü:** `services/audit.record(...)` — en-iyi-çaba, asıl işlem başarıyla bittikten
+  sonra çağrılır; e-posta/token yazılmaz. Yeni idari eylem = bir `record` çağrısı.
+- **API anahtarı:** dört uçta ve grup şalteri açıksa (`admin.key_ingest_open`); `deps.API_KEY_ROUTES`.
+- **İlk kurulum:** `create-sysadmin` bağsız çalışır (`--group/--player-id` isteğe bağlı).
+
 ## Çalıştırma
 `backend\.venv\Scripts\python.exe -m uvicorn app.main:app` (cwd: backend/), env:
 `API_KEY`, `DB_PATH`. Prod imajı `backend/Dockerfile`; deploy CI'da SSH ile (worker ilgilenmez).
