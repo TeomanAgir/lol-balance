@@ -17,6 +17,7 @@ from .config import get_settings
 from .auth_deps import ensure_control_db, maybe_cleanup
 from .db import run_migrations
 from .deps import require_group
+from .errors import CodedHTTPException
 from .services import passwords
 from .routers import (
     admin,
@@ -159,6 +160,15 @@ def create_app() -> FastAPI:
     async def validation_handler(request: Request, exc: RequestValidationError):
         return JSONResponse(
             status_code=422, content={"detail": _validation_detail(exc)}
+        )
+
+    @app.exception_handler(CodedHTTPException)
+    async def coded_http_handler(request: Request, exc: CodedHTTPException):
+        # admin_contract §4.8: detail + sabit code; durum ve başlıklar aynen.
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code},
+            headers=exc.headers,
         )
 
     @app.exception_handler(passwords.PasswordHashBusy)

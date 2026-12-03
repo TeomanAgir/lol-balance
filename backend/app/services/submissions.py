@@ -24,7 +24,9 @@ from typing import Any, Optional
 from fastapi import HTTPException
 from rating import ROLES
 
+from .. import errors
 from ..config import Settings
+from ..errors import CodedHTTPException
 from ..schemas import IngestMatch
 from . import accounts, membership
 from .ingest import (
@@ -251,7 +253,7 @@ def submit(conn: sqlite3.Connection, body: IngestMatch, raw_payload: str, *,
     if sender is not None:
         sender_puuids = _sender_puuids(body, sender)
         if not sender_puuids:
-            raise HTTPException(status_code=403, detail=NOT_PARTICIPANT)
+            raise CodedHTTPException(403, NOT_PARTICIPANT, errors.NOT_PARTICIPANT)
 
     seen = conn.execute("SELECT 1 FROM ingest_events WHERE source_game_id = ?",
                         (body.source_game_id,)).fetchone()

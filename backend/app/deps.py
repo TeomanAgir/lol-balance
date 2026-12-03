@@ -16,6 +16,8 @@ from fastapi import Depends, Header, HTTPException, Request
 from .auth_deps import AuthSession, optional_session
 from .config import Group, Settings, get_settings
 from .db import connect
+from . import errors
+from .errors import CodedHTTPException
 from .services import admin as admin_svc
 from .services import membership
 
@@ -305,7 +307,7 @@ def require_group(
         # Şalter (admin_contract §5): satır yoksa ya da control.db hiç yoksa
         # AÇIK; okuma control.db'yi oluşturmaz.
         if not admin_svc.key_ingest_open(settings, key_group.public_name):
-            raise HTTPException(status_code=401, detail=KEY_CLOSED)
+            raise CodedHTTPException(401, KEY_CLOSED, errors.KEY_CLOSED)
         if session is None:
             if _route_allows_api_key(request):
                 return key_group
@@ -321,7 +323,7 @@ def require_group(
     if group is None:
         raise HTTPException(status_code=404, detail=f"Grup bulunamadı: {x_group}.")
     if not session.is_sysadmin and not membership.is_member(group, list(session.puuids)):
-        raise HTTPException(status_code=403, detail="Bu grubun üyesi değilsiniz.")
+        raise CodedHTTPException(403, "Bu grubun üyesi değilsiniz.", errors.NOT_GROUP_MEMBER)
     return group
 
 
@@ -378,7 +380,7 @@ def require_group_admin(
     if session is None:  # savunma; pratikte require_group zaten 401 verir
         raise HTTPException(status_code=401, detail="Oturum gerekli; lütfen giriş yapın.")
     if not session_is_group_admin(session, group, settings):
-        raise HTTPException(status_code=403, detail=admin_svc.NOT_GROUP_ADMIN)
+        raise CodedHTTPException(403, admin_svc.NOT_GROUP_ADMIN, errors.NOT_GROUP_ADMIN)
     return AdminContext(session, group)
 
 

@@ -30,7 +30,9 @@ from ..auth_deps import (
     require_session,
     set_session_cookie,
 )
+from .. import errors
 from ..config import Settings, get_settings
+from ..errors import CodedHTTPException
 from ..deps import AttemptOutcome
 from ..schemas import (
     AccountDeleteIn,
@@ -101,7 +103,7 @@ def _reject_suspended(conn: sqlite3.Connection, account_id: int) -> None:
     doğru olduğu için bu 403 başarısız deneme SAYILMAZ (çağıran `attempt`
     bloğunun DIŞINDA çağırır); oturum oluşturulmaz, son giriş yazılmaz."""
     if admin_svc.has_access_ban(conn, account_id):
-        raise HTTPException(status_code=403, detail=admin_svc.SUSPENDED)
+        raise CodedHTTPException(403, admin_svc.SUSPENDED, errors.ACCOUNT_SUSPENDED)
 
 
 @router.post("/auth/login", status_code=204)

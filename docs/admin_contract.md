@@ -247,6 +247,20 @@ POST /admin/submissions/{id}/reject                   (admin) → 204 (yalnız p
 Duplicate gönderimde isim tazeleme ARTIK YAPILMAZ. Oyuncunun `riot_id`/adı yalnız bir gönderim
 ONAYLANIP işlenirken tazelenir.
 
+### 4.8 Hata kodları (makine-okur)
+İstemcinin (collector) ayırt etmesi gereken retler, `detail` metninin YANINDA sabit bir `code`
+alanı taşır — istemci metne değil koda bakar; metin serbestçe değişebilir:
+```
+{"detail": "…", "code": "<kod>"}
+403 not_participant     — gönderen maçın oyuncusu değil (§4.1)
+403 submit_banned       — hesabın maç göndermesi engelli (§6)
+403 account_suspended   — giriş: hesap askıya alınmış (§6)
+403 not_group_member    — oturum var ama o grubun üyesi değil
+403 not_group_admin     — grup admini rolü gerekli (§3)
+401 key_closed          — o grupta API anahtarı kapalı (§5)
+```
+Diğer hata yanıtlarının şekli değişmez (`code` alanı yoktur).
+
 ## 5. API anahtarı şalteri
 
 `group_settings` → `key_ingest_open` (`"1"`/`"0"`; satır yoksa AÇIK). Süper yönetici çevirir.

@@ -15,9 +15,11 @@ from __future__ import annotations
 import sqlite3
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from .. import errors
+from ..errors import CodedHTTPException
 from ..auth_deps import AuthSession, optional_session
 from ..config import Group, Settings, get_settings
 from ..db import connect
@@ -39,7 +41,7 @@ def _sender(session: Optional[AuthSession], group: Group,
     finally:
         conn.close()
     if blocked:
-        raise HTTPException(status_code=403, detail=submissions.SUBMIT_BLOCKED)
+        raise CodedHTTPException(403, submissions.SUBMIT_BLOCKED, errors.SUBMIT_BANNED)
     return submissions.Sender(
         account_id=session.account_id,
         puuids=session.puuids,
