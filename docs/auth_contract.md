@@ -131,9 +131,9 @@ CREATE TABLE profile_showcase (
   cihaz cihaz iptal edilir. Collector şifreyi SAKLAMAZ.
 - **Hız sınırı:** giriş, cihaz girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama,
   şifre değiştirme ve hesap silme — başarısız denemede ~250 ms sabit gecikme; IP başına
-  60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After` (admin sayacıyla aynı mekanizma,
-  AYRI sayaç). Admin sayacından FARKLI olarak başarılı deneme sayacı SIFIRLAMAZ (aksi hâlde
-  kendi hesabıyla araya giriş serpiştiren biri başka hesaba sınırsız deneme yapabilirdi).
+  60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After`. Başarılı deneme sayacı SIFIRLAMAZ
+  (aksi hâlde kendi hesabıyla araya giriş serpiştiren biri başka hesaba sınırsız deneme
+  yapabilirdi). (GÖREV 41: admin anahtarı ve onun ayrı sayacı kalktı.)
   Sıfırlama isteği her çağrıda sayaca yazılır ve gecikme alır (yanıt süresi adresin kayıtlı
   olup olmadığını ele vermez). Sınır EŞZAMANLI isteklerde de tutar: süren (henüz sonuçlanmamış)
   denemeler pencereye sayılır — bir IP'nin aynı anda gönderdiği istekler sınırı aşamaz. Başarıyla

@@ -105,8 +105,10 @@ biner) · karar günlüğü `docs/CHANGE_REQUESTS.md`
   anda koşulurken dosya adları benzersiz olmalıdır (aynı basename = import çakışması).
 
 ## E2E deseni (orkestratör koşar; worker'a bilgi)
-`backend/data/lol_balance.db` scratchpad'e kopyalanır → `API_KEY=e2e-test-key
-ADMIN_KEY=e2e-admin-key DB_PATH=... uvicorn` (port 8123+) → `POST /admin/replay`
-(fix-2'den beri `X-API-Key` YANINDA `X-Admin-Key` ister; ADMIN_KEY verilmezse 503,
-ASCII olmayan değer de 503 — fix-3) → senaryo → tarayıcı doğrulaması.
-Scratchpad oturumlar arası silinir; her seferinde yeniden kurulur.
+`backend/data/lol_balance.db` scratchpad'e kopyalanır → `API_KEY=e2e-test-key DB_PATH=...
+uvicorn` (port 8123+; bu makinede Docker içinde) → `python -m app.cli create-sysadmin` ile
+süper yönetici + şifre → oturumla senaryo (`POST /admin/replay` ve diğer idari uçlar GÖREV
+41'den beri grup admini ROLÜ ister; `X-Admin-Key`/`ADMIN_KEY` KALKTI — süper yönetici her
+grubun örtük adminidir) → tarayıcı doğrulaması. Maç göndermek artık onaya düşer
+(`admin_contract §4`): gönderen hesap maçın oyuncusu olmalı; admin gönderirse kendiliğinden
+onaylanır. Scratchpad oturumlar arası silinir; her seferinde yeniden kurulur.
