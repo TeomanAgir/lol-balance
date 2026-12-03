@@ -526,7 +526,8 @@ def sys_list_ban_requests(status: Optional[str] = Query(default=None, max_length
             detail=f"Geçersiz durum: {status!r}. Geçerli: {', '.join(BAN_REQUEST_STATUSES)}.")
     rows = conn.execute(
         "SELECT r.id, r.group_name, r.account_id, a.email, r.requested_by, r.kind, r.reason,"
-        " r.status, r.created_at FROM ban_requests r JOIN accounts a ON a.id = r.account_id"
+        " r.status, r.created_at, r.decided_at FROM ban_requests r"
+        " JOIN accounts a ON a.id = r.account_id"
         + ("" if status is None else " WHERE r.status = ?") + " ORDER BY r.id DESC",
         () if status is None else (status,),
     ).fetchall()
@@ -546,6 +547,8 @@ def sys_list_ban_requests(status: Optional[str] = Query(default=None, max_length
             "reason": r["reason"],
             "status": r["status"],
             "created_at": accounts.api_time(r["created_at"]),
+            # GÖREV 41 dilim C: sonuçlanma anı (açık başvuruda null).
+            "decided_at": accounts.api_time(r["decided_at"]),
             "target": {"profile_id": r["account_id"], "display_name": g.get(r["account_id"]),
                        "email": r["email"]},
             "requested_by": (

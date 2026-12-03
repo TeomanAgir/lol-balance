@@ -35,7 +35,10 @@ anahtarsız hâli, panel grafikleri, mobil uygulama.
 ## 1. Kavramlar
 
 - **Süper yönetici** = `accounts.is_sysadmin = 1`. TEK kişidir (Teoman); yalnız
-  `create-sysadmin` CLI'ıyla atanır, arayüzden verilemez. Her grubun ÖRTÜK adminidir: bütün
+  `create-sysadmin` CLI'ıyla atanır, arayüzden verilemez. CLI'da `--group` + `--player-id`
+  İSTEĞE BAĞLIDIR (ikisi birlikte ya da hiçbiri): verilmezse hesap oyuncu bağı OLMADAN açılır —
+  boş bir sistemde ilk oyuncu ancak bir admin onayıyla doğduğu için ilk kurulum böyle yapılır;
+  süper yönetici oyuncusunu sonradan normal davetle bağlar (bağsızken maç gönderemez, §4.1). Her grubun ÖRTÜK adminidir: bütün
   grup admini işlemlerini yapabilir ve otomatik onay kuralında admin sayılır.
 - **Grup admini** = `group_admins` satırı olan hesap. Süper yönetici ELLE atar; bir grubun
   birden çok admini olabilir. Atama yapılmamış grupta admin yoktur (maçları yalnız süper
@@ -296,6 +299,7 @@ GET    /sys/bans?active=1                        → [{id, profile_id, display_n
 POST   /sys/bans                                 {profile_id, kind, reason} → 201 {id}
 DELETE /sys/bans/{id}                            → 204 (engeli kaldırır)
 GET    /sys/ban-requests?status=open             → [{id, group, kind, reason, status, created_at,
+                                                    decided_at,
                                                     target: {profile_id, display_name, email},
                                                     requested_by: {profile_id, display_name}}]
 POST   /sys/ban-requests/{id}/accept             {kind?} → 201 {ban_id}  (verilmezse başvurudaki tür)
