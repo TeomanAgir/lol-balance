@@ -48,8 +48,8 @@ def test_single_wrapper_sends_cookie_group_and_csrf_headers():
     assert 'if (!AC_GROUPLESS.test(path) && xGroup) headers["X-Group"] = xGroup;' in body
     assert 'if (method !== "GET") headers["X-Requested-With"] = "lol-balance";' in body
     assert "const AC_GROUPLESS = /^\\/(auth|sys|profiles)(\\/|$)/;" in APP
-    # admin anahtari oturumun USTUNE biner
-    assert 'if (admin) headers["X-Admin-Key"]' in body
+    # GOREV 41: admin anahtari kalkti (yetki hesap rolunde, admin_contract §3)
+    assert "X-Admin-Key" not in body and "adminKey" not in body
 
 
 def test_no_direct_fetch_to_the_api_outside_the_wrapper():

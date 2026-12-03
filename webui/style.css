@@ -3629,34 +3629,10 @@ main.pa-wide { max-width: 1080px; }
 .btn-rlt-unlink:hover:not(:disabled) { color: var(--red); border-color: var(--red); }
 .btn-rlt-unlink:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* ── Kontrol Paneli (fix-2) ──
-   Şifre korumalı idari yüzey. Sınıflar cp- öneklidir (global ad alanı dersi).
-   Görsel dil bilerek SAKİN ve idari: pirinç vurgu yalnız yetkili rozetinde,
-   yıkıcı eylem (void) tek kırmızı düğmedir. */
-.cp-gate {
-  max-width: 420px;
-  margin: 24px auto;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 20px 18px;
-  display: grid;
-  gap: 10px;
-}
-.cp-gate-title { font-family: var(--display); font-size: 18px; letter-spacing: 0.04em; }
-.cp-gate-desc { font-size: 13px; color: var(--muted); }
-.cp-gate-input {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--text);
-  font-size: 16px;
-  padding: 10px 12px;
-  min-height: 44px;
-  width: 100%;
-}
-.cp-gate-err { font-size: 13px; color: var(--red); }
-
+/* ── Yönetim (eski Kontrol Paneli; fix-2) ──
+   Grup admini yüzeyi (GÖREV 41: şifre kapısı kalktı). Sınıflar cp- öneklidir
+   (global ad alanı dersi). Görsel dil bilerek SAKİN ve idari: yıkıcı eylem
+   (void, reddet) kırmızı çerçeveli düğmedir. */
 .cp-head {
   display: flex;
   align-items: center;
@@ -3665,26 +3641,6 @@ main.pa-wide { max-width: 1080px; }
   gap: 8px;
   margin-bottom: 10px;
 }
-.cp-badge {
-  font-family: var(--display);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--brass);
-  border: 1px solid var(--brass-dim);
-  border-radius: 6px;
-  padding: 4px 10px;
-}
-.cp-lock {
-  font-size: 13px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 14px;
-  min-height: 40px;
-}
-.cp-lock:hover { color: var(--text); border-color: var(--brass-dim); }
-
 /* fix-3 iç düzen: sticky başlık + sekme şeridi, altında TEK bölüm.
    .cp-sec / .cp-sec-title (alt alta dizili üç bölüm) kaldırıldı; bölüm
    başlığının işini sekmeler görüyor. */
@@ -4090,8 +4046,8 @@ main.pa-wide { max-width: 1080px; }
 }
 
 /* ── Hesaplar (GÖREV 39, auth_contract §7) — sınıflar ac- öneklidir ──
-   Yeni tasarım dili İCAT EDİLMEDİ: kartlar Kontrol Paneli giriş kutusunun
-   (.cp-gate) yüzeyi, alanlar .cp-gate-input, düğmeler .btn-primary / .cp-btn,
+   Yeni tasarım dili İCAT EDİLMEDİ: kartlar eski Kontrol Paneli şifre kutusunun
+   yüzeyinden türedi (o kutu GÖREV 41'de kalktı), düğmeler .btn-primary / .cp-btn,
    durum çipleri .cp-status dilidir. Uzun serbest metin (e-posta, Riot ID,
    bağlantı) overflow-wrap: anywhere taşır (360px taşma dersi). */
 .ac-screen {
@@ -4589,3 +4545,62 @@ main.pa-wide { max-width: 1080px; }
   .sp-nbs { gap: 0 8px; }
   .sp-detail { padding: 10px 4px; }
 }
+
+/* ── GÖREV 41: onay katmanı (Geçmiş + Yönetim › Onay), başvuru, collector indir ── */
+/* "Onay bekliyor" etiketi: void-badge dili, pirinç çerçeve (bekleyen = dikkat). */
+.pend-badge {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--brass);
+  border: 1px solid var(--brass-dim);
+  padding: 3px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.pend-badge.rejected { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.match-card.pending { border-style: dashed; border-color: var(--brass-dim); }
+/* Yeni açılacak oyuncu işareti (profil bağlantısı yok) */
+.md-new-tag {
+  font-family: var(--display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--blue);
+  border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.cp-forbidden { padding: 40px 0; }
+.cp-subs { gap: 14px; }
+.cp-sub { gap: 10px; }
+.cp-sub-info { display: grid; gap: 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.cp-sub-info b { color: var(--text); font-weight: 600; }
+.cp-sub-md {
+  grid-column: 1 / -1;   /* iki sütunlu .cp-row ızgarasında tam genişlik */
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  min-width: 0;
+}
+.cp-brform { display: grid; gap: 8px; max-width: 560px; margin-bottom: 18px; }
+.cp-brform .cp-filter { width: 100%; }
+.cp-brform .cp-brsend { justify-self: start; }
+.cp-br-title { margin-bottom: 8px; }
+.dl-box {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: grid;
+  gap: 8px;
+}
+.ac-sec .dl-box { background: none; border: none; padding: 0; margin: 0; }
+.dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.dl-btn { display: inline-block; text-decoration: none; }
+.dl-ver { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dl-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }

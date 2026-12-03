@@ -144,11 +144,11 @@ def test_leaving_the_editor_asks_for_confirmation():
     )
 
 
-def test_tab_switch_and_lock_cover_roles_too():
+def test_tab_switch_covers_roles_too():
     text = app_text()
     leave = fn_body(text, "function cpConfirmLeave(box) {")
     assert "cpHasUnsavedNames(box)" in leave and "cpHasUnsavedRoles()" in leave, (
-        "sekme/kilit onayi hem ad hem rol icin gecerli olmali"
+        "sekme onayi hem ad hem rol icin gecerli olmali"
     )
     for key in ("control.unsaved_both_confirm", "control.unsaved_roles_confirm",
                 "control.unsaved_confirm"):
@@ -156,8 +156,8 @@ def test_tab_switch_and_lock_cover_roles_too():
     assert "cp.roleDraft = {};" in leave, "onaylanirsa secimler atilir"
     click = cp_click_handler()
     assert "if (to === cp.tab || !cpConfirmLeave(box)) return;" in click, "sekme degisimi kapili"
-    lock = click[click.index('btn.classList.contains("cp-lock")'):]
-    assert "if (!cpConfirmLeave(box)) return;" in lock, "paneli kilitleme kapili"
+    # GOREV 41: sifre kapisi ve "Kilitle" dugmesi kalkti (yetki hesap rolunde).
+    assert 'btn.classList.contains("cp-lock")' not in click
 
 
 # ── A3) Kaydetme akisi bozulmadi ────────────────────────────────
@@ -172,9 +172,8 @@ def test_save_sends_only_changed_roles_and_needs_no_admin_key():
     assert 'toast(t("matches.no_changes"), "warn"); return;' in body
     put = re.search(r"api\(`/matches/\$\{matchId\}/positions`,\s*\{([^}]*)\}", body)
     assert put, "PUT /positions cagrisi bulunamadi"
-    assert "admin" not in put.group(1), (
-        "PUT /positions idari anahtar ISTEMEZ (collector bagimliligi) — degistirme"
-    )
+    # GOREV 41: yetki hesabin grup admini rolunden gelir; ek bayrak/baslik yok.
+    assert "admin" not in put.group(1)
     assert "cp.roleOpen = null;" in body, "kaydettikten sonra duzenleyici kapanir"
     assert "delete cp.roleDraft[matchId];" in body, "kaydedilen taslak temizlenir"
 

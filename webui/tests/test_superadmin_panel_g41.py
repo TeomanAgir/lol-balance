@@ -319,7 +319,7 @@ def test_main_app_switch_uses_the_main_group_store_and_deep_links():
     enter = fn_body("function acEnterApp(me)", APP)
     assert "const sa = /^#(?:yonetim|profil=(\\d+))$/.exec(location.hash);" in enter
     assert "if (sa[1]) openSystemProfile(Number(sa[1]), true);" in enter
-    assert 'else showView("control");' in enter
+    assert 'else { cp.tab = "approve"; showView("control"); }' in enter
     # grup dogrulamasindan SONRA (kayitli ad gecersizse ilk gruba dusulur)
     assert enter.index("state.group = names.includes(saved)") < enter.index("const sa = /^#")
 
