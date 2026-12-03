@@ -343,8 +343,10 @@ def test_own_row_is_highlighted_and_is_not_a_link():
     assert 'class="rrp-name rrp-name-me"' in body
     assert 'aria-current="true"' in body
     assert 'class="rrp-row${me ? " rrp-me" : ""}"' in body
-    # Ekran okuyucu: renk tek basina tasiyici degil.
-    assert 't("profile.role_rank_you")' in body
+    # Ekran okuyucu: renk tek basina tasiyici degil — gorunur "sen" yazisi
+    # 2026-12-04'te kalkti, bilgi gorsel-gizli ortak ekte (acMeSr, account.me_sr).
+    assert "${esc(p.display_name)}${acMeSr()}</span>" in body
+    assert "role_rank_you" not in body
 
 
 def test_separator_rows_are_decorative_only():
@@ -357,7 +359,6 @@ def test_separator_rows_are_decorative_only():
 NEW_KEYS = [
     "profile.role_rank_open",
     "profile.role_rank_none",
-    "profile.role_rank_you",
 ]
 
 
@@ -396,7 +397,7 @@ def test_popover_text_comes_only_from_the_dictionary():
 def test_css_speaks_the_existing_theme_language():
     css = css_text()
     for cls in (".rrp", ".rrp-hd", ".rrp-list", ".rrp-row", ".rrp-rank",
-                ".rrp-name", ".rrp-me", ".rrp-gap", ".rrp-sr", ".k2-gg-btn"):
+                ".rrp-name", ".rrp-me", ".rrp-gap", ".k2-gg-btn"):
         assert cls in css, f"style.css '{cls}' yok"
     box = re.search(r"\n\.rrp \{(.*?)\n\}", css, re.DOTALL)
     assert box, ".rrp kurali bulunamadi"

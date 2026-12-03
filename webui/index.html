@@ -69,13 +69,13 @@
     <div class="sb-group" data-i18n="common.nav_group_champselect"></div>
     <button class="sb-item"        data-view="meta"        type="button" data-i18n="common.tab_meta"></button>
     <button class="sb-item"        data-view="matchup"     type="button" data-i18n="common.tab_matchup"></button>
-    <button class="sb-item"        data-view="pick"        type="button" data-i18n="common.tab_pick"></button>
 
     <div class="sb-gap" aria-hidden="true"></div>
     <button class="sb-item"        data-view="faq"         type="button" data-i18n="common.tab_faq"></button>
-    <button class="sb-item"        data-view="health"      type="button" data-i18n="common.tab_health"></button>
-    <!-- Yönetim (eski Kontrol Paneli; GÖREV 41): yalnız seçili grubun adminine
-         görünür — app.js acRenderNav /auth/me groups[].is_admin'e göre açar. -->
+    <!-- Sağlık (Teoman, 2026-12-04) ve Yönetim (eski Kontrol Paneli; GÖREV 41):
+         yalnız seçili grubun adminine görünür — app.js acRenderNav /auth/me
+         groups[].is_admin'e (isGroupAdmin) göre açar; admin_contract §9.1. -->
+    <button class="sb-item"        data-view="health"      type="button" data-i18n="common.tab_health" hidden></button>
     <button class="sb-item"        data-view="control"     type="button" data-i18n="common.tab_control" hidden></button>
 
     <!-- Hesap bölümü (GÖREV 39). "Süper yönetici paneli" (GÖREV 41) yalnız süper
@@ -151,28 +151,12 @@
     </div>
   </section>
 
-  <!-- ═══ Seçim danışmanı (GÖREV 21, tasarım S3 "Analiz Paneli") ═══ -->
-  <!-- Veri: GET /meta/tiers + /meta/counters (GÖREV 34: backend sahipli, Kontrol
-       Paneli › Meta'dan güncellenir; api_contract §8) + Data Dragon champions.json
-       (tags/info, statik). Analiz tamamen istemcidedir: advisor.js motoru, app.js "Seçim" bloğu
-       çizer. Grup rozeti GET /matches'tan türetilir, öneri SIRASINI etkilemez.
-       Bu görünüm görünüm-bazlı GENİŞLİK İSTİSNASI taşır: showView main'e
-       .pa-wide basar (1080px), diğer görünümler 720px'te kalır. İçerik tamamen
-       JS'te kurulur (loadPick → sol giriş listeleri + sağ analiz paneli). -->
-  <section id="view-pick" class="view" hidden>
-    <p class="view-hint" data-i18n="pick.hint"></p>
-    <div id="pick-body" class="pa-grid"></div>
-  </section>
-
   <!-- ═══ Eşleşme optimizasyonu (GÖREV 21-FIX; tasarım M1 "Sahne") ═══ -->
-  <!-- S3 "Seçim" ekranından AYRI, yeni bir sayfa: Teoman geri bildirimi üzerine
-       çok adımlı S3 rafa kaldırıldı (kodu/davranışı DEĞİŞMEDİ), burada tek rol
-       seçimi + tek rakip şampiyon ile hafif bir akış kurulur. Veri: yine
+  <!-- Tek rol seçimi + tek rakip şampiyon ile hafif bir akış. Veri:
        GET /meta/tiers + /meta/counters (api_contract §8) — app.js'in
-       Seçim ekranıyla PAYLAŞTIĞI fetchMeta()/fetchCounters() önbellekli
-       yükleyicileri ve advisor.js'in tierIndex()/counterRecords() saf
-       yardımcıları burada da kullanılır (veri mantığı KOPYALANMAZ). Sezgisel
-       early/late ve grup W/R rozetleri BU EKRANDA YOK (Teoman geri bildirimi).
+       fetchMeta()/fetchCounters() önbellekli yükleyicileri ve advisor.js'in
+       tierIndex()/counterRecords() saf yardımcıları. (Eski S3 "Seçim"
+       danışmanı 2026-12-04'te kaldırıldı — Teoman kararı.)
        İçerik tamamen JS'te kurulur (loadMatchup → renderMatchupShell). -->
   <section id="view-matchup" class="view" hidden>
     <div id="mo-app" class="mo-app">
@@ -187,9 +171,8 @@
         <div class="mo-panel">
           <section class="mo-card">
             <h2 class="mo-card-title" data-i18n="matchup.enemy_card_title"></h2>
-            <!-- Arama kutusu app.js'te kurulur (pick ekranındaki pa-input
-                 desenine uyarlanmıştır): her açılışta TAZE düğümlerle kurulur,
-                 dinleyici birikmesi olmaz. -->
+            <!-- Arama kutusu app.js'te kurulur: her açılışta TAZE düğümlerle
+                 kurulur, dinleyici birikmesi olmaz. -->
             <div id="mo-search-wrap"></div>
             <p id="mo-enemy-state" class="mo-state"></p>
           </section>
@@ -445,7 +428,7 @@
 <script src="i18n/tr.js"></script>
 <script src="i18n/en.js"></script>
 <script src="i18n/core.js"></script>
-<!-- advisor.js app.js'ten ÖNCE gelir: Seçim ekranı window.PickAdvisor'ı kullanır -->
+<!-- advisor.js app.js'ten ÖNCE gelir: Eşleşme ekranı window.PickAdvisor'ı kullanır -->
 <script src="advisor.js"></script>
 <script src="app.js"></script>
 </body>

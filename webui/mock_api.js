@@ -337,7 +337,7 @@
   // Canlıda veri DB'deki etkin anlık görüntüden, yoksa repodaki tohum dosyadan
   // gelir. Mock aynı iki katmanı taklit eder: tohum = assets/meta/tiers.json +
   // counters.json (window.fetch ile bir kez okunur; file:// gibi okunamayan
-  // ortamda MOCK_ADVISOR'daki küçük sahte belgeye düşer), anlık görüntüler ise
+  // ortamda MOCK_META_FALLBACK'teki küçük sahte belgeye düşer), anlık görüntüler ise
   // sayfa belleğinde yaşar (yenilemede sıfırlanır). Kaynağın "yeni patch" hâli
   // tohumdan DETERMİNİSTİK türetilir (metaSourceDocs) — refresh her seferinde
   // aynı farkı üretir, panel akışı (kontrol → güncelle → zaten güncel) denenebilir.
@@ -362,7 +362,7 @@
     const grab = (name) => window.fetch("assets/meta/" + name)
       .then(r => (r.ok ? r.json() : null)).catch(() => null);
     metaDb.seed = Promise.all([grab("tiers.json"), grab("counters.json")]).then(([tiers, counters]) => {
-      const fb = window.MOCK_ADVISOR || {};
+      const fb = window.MOCK_META_FALLBACK || {};
       const head = { patch: "16.16", updated: "2026-08-17", source: "op.gg (global, platinum_plus)" };
       if (!tiers || typeof tiers !== "object" || !tiers.tiers)
         tiers = Object.assign({}, head, { tiers: fb.tiers || {} });
@@ -2340,9 +2340,15 @@
 
     if (method === "GET" && path === "/nemesis") return json(nemesisPayload());
 
-    // Collector sağlığı (GÖREV 13). Heartbeat'i UI atmaz (collector atar), yine de
-    // contract §6 ile senkron kalsın diye stub'ta duruyor.
-    if (method === "GET" && path === "/health/collectors") return json(collectorHealth());
+    // Collector sağlığı (GÖREV 13). Liste YALNIZ grup admini / süper yöneticiye
+    // açıktır (admin_contract §9.1, Teoman 2026-12-04): normal üyeye 403.
+    // Heartbeat'i UI atmaz (collector atar), yine de contract §6 ile senkron
+    // kalsın diye stub'ta duruyor.
+    if (method === "GET" && path === "/health/collectors") {
+      const denied = adminGuard(opts);
+      if (denied) return denied;
+      return json(collectorHealth());
+    }
 
     if (method === "POST" && path === "/health/heartbeat") {
       let body = {};
@@ -2811,16 +2817,13 @@
     return err(404, "Böyle bir endpoint yok: " + path);
   };
 
-  // ── Seçim danışmanı mock verisi (GÖREV 21) ──
-  // GÖREV 34'ten beri tiers/counters mock'ta da API yolundan gelir (/meta/*,
-  // yukarıdaki metaSeed tohum dosyaları okur); buradaki tiers/counters yalnız
-  // tohum dosya OKUNAMAZSA (file:// gibi) yedek belgedir. champ_info ise hâlâ
-  // doğrudan okunur (app.js paChampInfo: champions.json tags/info taklidi).
-  // tiers YENİ şemadadır ({name, win_rate, pick_rate}); MIDDLE B kademesi eski
-  // düz-string biçimi taşır → geriye uyum yolu yedek belgede de denenebilir.
-  // Adlar bilerek maç geçmişindeki CHAMPS havuzuyla kesişir: grup rozeti
-  // ("Teoman: 3W-1L") önerilerde gerçekten belirir.
-  window.MOCK_ADVISOR = {
+  // ── Meta yedek belgesi (GÖREV 21 kökenli; GÖREV 34'ten beri yalnız yedek) ──
+  // tiers/counters mock'ta API yolundan gelir (/meta/*, yukarıdaki metaSeed tohum
+  // dosyaları okur); buradaki belge yalnız tohum dosya OKUNAMAZSA (file:// gibi)
+  // kullanılır. tiers YENİ şemadadır ({name, win_rate, pick_rate}); MIDDLE B
+  // kademesi eski düz-string biçimi taşır → geriye uyum yolu yedekte de denenir.
+  // (Seçim danışmanının şampiyon tags/info taklidi, sekmeyle birlikte 2026-12-04'te kalktı.)
+  window.MOCK_META_FALLBACK = {
     tiers: {
       top: {
         S: [{ name: "Darius", win_rate: 0.531, pick_rate: 0.082 },
@@ -2877,34 +2880,6 @@
       utility: {
         Thresh: [{ champion: "Morgana", games: 377, win_rate_against: 0.541 }],
       },
-    },
-    // champions.json'a paralel veri işinin ekleyeceği tags/info alanlarının
-    // taklidi (DD şeması: tags sınıf listesi, info 0-10 skalası).
-    champ_info: {
-      Ahri: { tags: ["Mage", "Assassin"], info: { attack: 3, defense: 4, magic: 8, difficulty: 5 } },
-      Orianna: { tags: ["Mage", "Support"], info: { attack: 4, defense: 3, magic: 9, difficulty: 7 } },
-      Galio: { tags: ["Tank", "Mage"], info: { attack: 1, defense: 10, magic: 6, difficulty: 5 } },
-      Vladimir: { tags: ["Mage"], info: { attack: 2, defense: 6, magic: 8, difficulty: 7 } },
-      Yasuo: { tags: ["Fighter", "Assassin"], info: { attack: 8, defense: 4, magic: 4, difficulty: 10 } },
-      Lux: { tags: ["Mage", "Support"], info: { attack: 2, defense: 4, magic: 9, difficulty: 5 } },
-      Pantheon: { tags: ["Fighter", "Assassin"], info: { attack: 9, defense: 4, magic: 3, difficulty: 4 } },
-      Darius: { tags: ["Fighter", "Tank"], info: { attack: 9, defense: 5, magic: 1, difficulty: 2 } },
-      Garen: { tags: ["Fighter", "Tank"], info: { attack: 7, defense: 7, magic: 1, difficulty: 5 } },
-      Malphite: { tags: ["Tank", "Fighter"], info: { attack: 5, defense: 9, magic: 7, difficulty: 2 } },
-      Sett: { tags: ["Fighter", "Tank"], info: { attack: 8, defense: 5, magic: 1, difficulty: 2 } },
-      Teemo: { tags: ["Marksman", "Assassin"], info: { attack: 5, defense: 3, magic: 7, difficulty: 6 } },
-      Vi: { tags: ["Fighter", "Assassin"], info: { attack: 8, defense: 5, magic: 3, difficulty: 4 } },
-      Warwick: { tags: ["Fighter", "Tank"], info: { attack: 9, defense: 5, magic: 3, difficulty: 3 } },
-      "Lee Sin": { tags: ["Fighter", "Assassin"], info: { attack: 8, defense: 5, magic: 3, difficulty: 6 } },
-      "Master Yi": { tags: ["Assassin", "Fighter"], info: { attack: 10, defense: 4, magic: 2, difficulty: 4 } },
-      Jinx: { tags: ["Marksman"], info: { attack: 9, defense: 2, magic: 4, difficulty: 6 } },
-      Ezreal: { tags: ["Marksman", "Mage"], info: { attack: 7, defense: 2, magic: 6, difficulty: 7 } },
-      Ashe: { tags: ["Marksman", "Support"], info: { attack: 7, defense: 3, magic: 2, difficulty: 4 } },
-      Caitlyn: { tags: ["Marksman"], info: { attack: 8, defense: 2, magic: 2, difficulty: 6 } },
-      Thresh: { tags: ["Support", "Fighter"], info: { attack: 5, defense: 6, magic: 6, difficulty: 7 } },
-      Leona: { tags: ["Tank", "Support"], info: { attack: 4, defense: 8, magic: 3, difficulty: 4 } },
-      Lulu: { tags: ["Support", "Mage"], info: { attack: 4, defense: 5, magic: 7, difficulty: 5 } },
-      Morgana: { tags: ["Mage", "Support"], info: { attack: 1, defense: 6, magic: 8, difficulty: 1 } },
     },
   };
 })();

@@ -53,7 +53,9 @@ def test_management_entry_and_page_follow_is_admin():
     body = fn_body("function isGroupAdmin()")
     assert "g.name === state.group && g.is_admin === true" in body
     assert "if (me.is_sysadmin) return true;" in body
-    assert '$(\'.sb-item[data-view="control"]\').hidden = !isGroupAdmin();' in fn_body("function acRenderNav(names)")
+    nav = fn_body("function acRenderNav(names)")
+    assert "const admin = isGroupAdmin();" in nav
+    assert '$(\'.sb-item[data-view="control"]\').hidden = !admin;' in nav
     assert ('<button class="sb-item"        data-view="control"     type="button" '
             'data-i18n="common.tab_control" hidden></button>') in HTML
     load = fn_body("async function loadControl()")

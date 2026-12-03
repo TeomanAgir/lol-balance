@@ -141,6 +141,9 @@ GÖREV 41'den ÖNCE işlenmiş maçların `submissions` satırı yoktur; onaylan
 - **`PUT /matches/{id}/positions` ve `PUT /matches/{id}/items` de admin rolüne geçer** (bugün
   her üyeye açıktı): oyundan gelen veri elle düzeltilemez; rol gibi basit veriyi yalnız admin
   düzeltir (Teoman).
+- **`GET /health/collectors` de admin rolüne geçer** [Teoman, 2026-12-04]: collector listesi
+  (cihaz adları, sürümler, son gönderim) yalnız admine görünür; normal üyeye 403.
+  `POST /health/heartbeat` her üyeye açık kalır.
 - `X-Admin-Key` header'ı yok sayılır; `ADMIN_KEY` / `GROUP_<AD>_ADMIN_KEY` env'leri artık
   OKUNMAZ (tanımlı kalmaları zararsızdır; uygulama onlarsız başlar). "503 yapılandırılmamış"
   yanıtı ve admin anahtarı hız sınırı kalkar.
@@ -351,6 +354,11 @@ admin) — onay için ayrı bir `/sys` ucu YOKTUR.
   (Teoman). Alt sekmeler: **Onay** (bekleyenler: maç görünümü, gönderenler, yeni açılacak
   oyuncular, rol düzeltme, Onayla/Reddet), **Reddedilenler**, Maçlar, Oyuncular, Bakım, Meta,
   **Engelleme başvurusu**.
+- **Sağlık sekmesi** [Teoman, 2026-12-04]: yalnız o grubun adminine (ve süper yöneticiye)
+  görünür — Yönetim sekmesiyle aynı koşul. Normal üyede sol panelde satır çıkmaz; adresle
+  gidilirse varsayılan görünüme düşer. Bu, "admine özel düğme başka ekranda çıkmaz" kuralının
+  istisnası değildir: Sağlık bir görünümdür, içinde admin eylemi yoktur. Normal üye "Collector
+  indir" kutusuna Hesabım'dan ulaşır.
 - **Collector indir:** düğme + sürüm numarası. Adres
   `https://github.com/TeomanAgir/lol-balance/releases/latest/download/LoLBalanceCollector.exe`
   (GitHub sayfası açılmadan doğrudan iner); sürüm tarayıcıdan GitHub API'siyle okunur, okunamazsa

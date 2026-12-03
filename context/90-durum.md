@@ -1,11 +1,32 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-03 (orkestratör, GÖREV 41 canlıda; collector tarama düzeltmesi PR'da)
+Son güncelleme: 2026-12-04 (orkestratör, arayüz turu 1. dilim PR'da; collector tarama düzeltmesi canlıda, PR #97)
 
-## SIRADAKİ YÖN (Teoman, 2026-12-03)
-"İlk baş backend'i sağlamlaştırmadan UI kısmına girmeyeceğiz." Arayüzde yalnız sistemin
-çalışması için gereken, mevcut konsepte uygun ekranlar yapılır; UI/UX toparlama turu BEKLİYOR.
-"Tüm sistem geliştirmeye açık dizayn edilmek zorunda."
+## SIRADAKİ YÖN (Teoman, 2026-12-04) — ARAYÜZ TURU
+Backend sağlamlaştırması bitti; Teoman kökteki `UI CHANGES` listesiyle (7 madde) arayüz turunu
+açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum:
+1. Madde 1-2-3 ("SEN" yazısı, Seçim sekmesi, Sağlık yalnız admin) — YAZILDI, PR bekliyor
+   (branch `feat/ui-tur-1`, aşağıda).
+2. Madde 4 (maç satırı, `matchlog.png` örneğine benzer hibrit tasarım) — SIRADA.
+3. Madde 5-6 (grup içi profilde maç geçmişi + banner düzeni; sistem profili geçmişinde
+   sıralama/filtre) — 4'e dayanır.
+4. Madde 7 (collector arayüzü): ana pencere için beş taslak hazırlandı (Teoman'ın özel
+   tasarım tuvali; repo dışı), SEÇİM BEKLENİYOR. 7.a (varsayılan Türkçe + dil düğmesi) ve 7.b
+   (tek sayfa kurulum formu + Ayarlar) seçilen taslağa göre yazılır.
+"Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
+
+## 2026-12-04: arayüz turu 1. dilim — YAZILDI, PR bekliyor (branch `feat/ui-tur-1`)
+- **"SEN" yazısı kalktı:** hesap sahibi yalnız vurguyla (`ac-me`) gösterilir; ekran okuyucu için
+  görsel-gizli ek `acMeSr()`. Yerler: Dengele kartı, Sıralama, Geçmiş, rol sıralaması penceresi,
+  sistem profili başlığı (yazı yerine ad pirinç renge döndü).
+- **Seçim sekmesi silindi** (GÖREV 21 danışmanı): görünüm, `pa-` stilleri, `pick.*` anahtarları,
+  `advisor.js` analiz motoru. Eşleşme'nin kullandığı ortak parçalar kaldı (`context/30-webui.md`).
+- **Sağlık yalnız admin:** sekme `isGroupAdmin()` koşuluna bağlandı; `GET /health/collectors`
+  `require_group_admin` ister (normal üye 403; heartbeat değişmedi). api_contract §6,
+  admin_contract §3/§9.1.
+- Testler: backend 896 → 901, webui 214 → 223. Orkestratör doğrulaması: mock kopyasıyla
+  tarayıcıda normal üye (Sağlık/Seçim yok, vurgu var, yazı yok) ve yönetici (Sağlık açılıyor,
+  Eşleşme çalışıyor) kontrol edildi; gerçek backend'le tarayıcı E2E'si KOŞULMADI.
 
 ## 2026-12-03: collector — 10 oyunculu olmayan özel maç taramayı kesiyordu (branch `fix/collector-4v4-tarama`)
 - Teoman 0.5.0 deneme exe'sini çalıştırdı, tarama hata verdi. Kök neden: son 14 gündeki bir 4v4

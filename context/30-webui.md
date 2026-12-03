@@ -73,3 +73,14 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
   hintKey, mount, show})` + `index.html`'e tek `<script>` satırı + i18n anahtarları (`sa.*`).
   Bölümler birbirinin durumuna erişmez. Davetler ekranı ana uygulamadan buraya taşındı.
 - Panelden ana uygulamaya derin bağlantı: `#yonetim` (Yönetim sekmesi), `#profil=<id>`.
+
+## Arayüz turu (2026-12-04 — CHANGE_REQUESTS aynı tarih)
+- **Hesap sahibi vurgusu:** görünür "Sen" yazısı YOK; yalnız `ac-me` vurgusu + görsel-gizli
+  `acMeSr()` eki (`.ac-sr`, `account.me_sr`). Yeni listede hesap sahibini işaretlerken aynı kalıp.
+- **Seçim (danışman) sekmesi kaldırıldı.** `advisor.js`'te yalnız `tierIndex`, `counterRecords`,
+  `reverseCounterRecords` kaldı (global ad `window.PickAdvisor` uyumluluk için duruyor);
+  `fetchCounters`/`paCountersPromise`/`paNames` Eşleşme + `cpInvalidateCaches` içindir, SİLME.
+  `main.pa-wide` yalnız Yönetim'de, `main.pa-full` profilde kullanılır (önek tarihsel).
+- **Görünüm izni:** `showView` başında `viewAllowed()` — bilinmeyen ya da yetkisiz görünüm adı
+  varsayılana (Dengele) düşer. Role bağlı yeni sekme buraya ve `acRenderNav`'a eklenir.
+- **Sağlık** yalnız `isGroupAdmin()`; `loadHealth()` admin değilse isteği HİÇ atmaz.
