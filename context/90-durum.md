@@ -1,12 +1,34 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-03 (orkestratör, GÖREV 40)
+Son güncelleme: 2026-12-03 (orkestratör, GÖREV 41 başladı)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-03)
-"İlk baş backend'i sağlamlaştırmadan UI kısmına girmeyeceğiz." Arayüzde yalnız kimlik
-sisteminin çalışması için gereken, mevcut konsepte uygun ekranlar yapıldı (GÖREV 39); UI/UX
-toparlama turu backend sağlamlaşana kadar BEKLİYOR. Collector tarafına şimdilik dokunulmuyor
-(cihaz token'ı kapsamı, grup API anahtarlarının yenilenmesi, `v0.5.0` dağıtımı sonraya).
+"İlk baş backend'i sağlamlaştırmadan UI kısmına girmeyeceğiz." Arayüzde yalnız sistemin
+çalışması için gereken, mevcut konsepte uygun ekranlar yapılır; UI/UX toparlama turu BEKLİYOR.
+"Tüm sistem geliştirmeye açık dizayn edilmek zorunda."
+
+## 2026-12-03: GÖREV 41 — yönetim katmanı — YAZILDI, PR bekliyor (branch `feat/g41-yonetim`)
+- Spec: `docs/admin_contract.md` (ONAYLI; kararlar CHANGE_REQUESTS 2026-12-03).
+- Testler: backend 805 → 896 · collector 584 → 642 · webui 174 → 214 · rating 179.
+- Orkestratör doğrulaması: gerçek uvicorn sürecine karşı 50 kontrollük uçtan uca duman testi
+  (ilk kurulum, anahtarla gelen maçın onayı/reddi, üye gönderimi, otomatik onay, "gönderen
+  maçta olmalı", iki engel türü, şalter, replay tutarlılığı, hata kodları) + gerçek backend'e
+  karşı tarayıcı E2E (süper yönetici paneli, başvuru kabulü, Yönetim sekmesinde rol düzeltme +
+  onay, üye gözünden Geçmiş'te "onay bekliyor", indirme kutusu).
+- DOĞRULANMADI: collector penceresi + LoL client (Teoman'da — deneme listesi PR gövdesinde);
+  dar ekran görünümleri; canlı veride migration'lar (control 0003, grup 0008).
+- Merge edilince: Kontrol Paneli şifresi kalkar; maçlar onaya düşer (yalnız süper yönetici ya
+  da atanan admin onaylar; admin gönderirse kendiliğinden); 0.4.0 collector'lar anahtarla
+  göndermeye devam eder ama maçları onay bekler; `backfill-*` komutları admin ister.
+- Kapsam: grup admini ROLÜ (Kontrol Paneli şifresi kalkar) · maç ONAY katmanı (gönderim
+  `pending` → admin onayı; admin gönderdiyse otomatik; bekleyen maç yapı gereği etkisiz) ·
+  gönderen kaydı + "gönderen maçta olmalı" · iki tür ENGEL + adminin engelleme başvurusu ·
+  ayrı SÜPER YÖNETİCİ PANELİ (`/superadmin/`) · API anahtarı grup başına şalter · collector
+  hesap-öncelikli (0.5.0) · sitede collector indirme düğmesi.
+- İcra sırası: backend A (roller/engel/denetim/`/sys`/şalter) → backend B (onay katmanı +
+  ingest kuralları) → paralel: collector · webui ana uygulama (Geçmiş bekleyenler, Yönetim
+  sekmesi, indirme) · webui süper yönetici paneli.
+- Canlıya alma sırası: `admin_contract §11`.
 
 ## 2026-12-03: GÖREV 40 — hesap backend'i sağlamlaştırma (branch `fix/g40-hesap-sertlestirme`)
 - GÖREV 39 canlıya alındıktan sonra iki bağımsız kaynak incelemesi (kimlik çekirdeği;

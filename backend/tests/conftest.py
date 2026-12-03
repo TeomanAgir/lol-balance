@@ -14,8 +14,10 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 API_KEY = "test-key"
-# İdari uçların ikinci anahtarı (api_contract "Admin anahtarı", fix-2).
-# Test sabitidir; gerçek ADMIN_KEY yalnız k8s secret'ında yaşar.
+# Eski idari anahtar (fix-2). GÖREV 41'den beri backend `ADMIN_KEY` env'ini
+# OKUMAZ ve `X-Admin-Key` header'ını yok sayar; varsayılan istemci env'i yine
+# tanımlar ki "tanımlı kalması zararsızdır" (admin_contract §3) her testte
+# kanıtlansın. Test sabitidir.
 ADMIN_KEY = "test-admin-key"
 
 # ingest_contract.md "Request body" örneğindeki participant — birebir.
@@ -154,22 +156,120 @@ def sqlite_no_fsync():
     app_db.sqlite3 = original
 
 
+# ── GÖREV 41: "gönder + onayla" test sarmalayıcısı ─────────────────────────
+#
+# Üretimde `POST /ingest/match` maçı artık İŞLEMEZ: gönderim `pending` kalır,
+# admin onaylayınca işlenir; oturumla gönderen maçta olmalıdır (admin_contract
+# §4). GÖREV 41 öncesi yazılmış yüzlerce test ise ingest'in maçı HEMEN
+# işlemesine (ve varsayılan istemcinin — maçta olmayan süper yöneticinin —
+# gönderebilmesine) dayanır. Üretim koduna arka kapı EKLENMEZ; onun yerine bu
+# autouse fixture, test istemcilerinin (`starlette.testclient.TestClient`)
+# `POST /api/v1/ingest/match` çağrılarını YALNIZ testlerde şöyle sarar:
+#
+#   1. Kimlik doğrulaması GERÇEKTİR: istek bir oturum taşıyorsa önce aynı
+#      başlıklarla yan etkisiz bir grup ucu (`GET /badges`) yoklanır; oturum/
+#      üyelik/X-Group hatası varsa ORİJİNAL istek olduğu gibi gönderilir
+#      (gerçek 400/401/403/404 döner).
+#   2. Geçerli oturumlu istek, isteğin grubunun API anahtarıyla (oturumsuz,
+#      ayrı istemciden) gönderilir — anahtar yolu "maçta olmalı" kuralına tabi
+#      değildir ve her zaman `pending` üretir. Anahtarla gelen istek zaten
+#      böyledir. Gövde, 422 kuralları, duplicate ve şalter (kapalıysa gerçek
+#      401) GERÇEK uçtan geçer.
+#   3. Yanıt `pending` ise gönderim ÜRETİM servisiyle
+#      (`services.submissions.approve` — Yönetim'deki "Onayla"nın kendisi)
+#      onaylanır; yanıt gövdesi `match_id` + `status: "approved"` ile
+#      güncellenir (durum kodu ve başlıklar aynen).
+#
+# Böylece eski testler "ingest = işlenmiş maç" varsayımıyla, GERÇEK işleme
+# yolundan geçerek çalışmaya devam eder (rating değerlerini kilitleyen eski
+# testler, onayın bugünkü ingest'le birebir aynı sonucu verdiğinin de
+# kanıtıdır). Gerçek akışı (pending, maçta olma kuralı, otomatik onay, anahtar
+# yolu, engel) sınayan testler bu sarmalayıcıyı KULLANMAZ:
+# `@pytest.mark.raw_ingest` (ya da modülde `pytestmark`) ile işaretlenir.
+
+INGEST_PATH = "/api/v1/ingest/match"
+_PROBE_PATH = "/api/v1/badges"
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "raw_ingest: POST /ingest/match'i 'gönder + onayla' sarmalayıcısı OLMADAN "
+        "gerçek davranışıyla (pending, maçta olma kuralı, otomatik onay) çağırır.",
+    )
+
+
+def _has_session(client, headers) -> bool:
+    auth = headers.get("authorization") or ""
+    if auth.strip().lower().startswith("bearer ") and auth.split(" ", 1)[1].strip():
+        return True
+    return client.cookies.get("lb_session") is not None
+
+
+def _approve_pending(response, group):
+    """Yanıt pending ise üretim servisiyle onaylar; güncellenmiş yanıt."""
+    import httpx
+
+    from app.config import get_settings
+    from app.db import connect
+    from app.services import submissions
+
+    if response.status_code not in (200, 201):
+        return response
+    data = response.json()
+    if data.get("status") != "pending" or not data.get("submission_id"):
+        return response
+    conn = connect(group.db_path)
+    try:
+        data["match_id"] = submissions.approve(conn, get_settings(), data["submission_id"])
+    finally:
+        conn.close()
+    data["status"] = "approved"
+    headers = [(k, v) for k, v in response.headers.items()
+               if k.lower() not in ("content-length", "content-type")]
+    return httpx.Response(response.status_code, headers=headers, json=data,
+                          request=response.request)
+
+
 @pytest.fixture(autouse=True)
-def admin_rate_limit_reset(monkeypatch):
-    """Admin hız sınırı (api_contract "Hız sınırı", fix-3) test izolasyonu.
+def ingest_auto_approve(request, monkeypatch):
+    if request.node.get_closest_marker("raw_ingest"):
+        yield
+        return
+    from urllib.parse import urlsplit
 
-    Sayaç SÜREÇ BELLEĞİNDEDİR: testler arasında sızarsa yanlış anahtar sınayan
-    testler 403 yerine 429 görürdü. Ayrıca başarısız denemedeki sabit gecikme
-    sıfırlanır — süre ayarlanabilir olduğu için (modül sabiti) süite yavaşlık
-    getirmez. Gecikmenin/limitin KENDİSİNİ sınayan testler değerleri kendisi
-    ayarlar.
-    """
-    from app import deps
+    import httpx
+    from starlette.testclient import TestClient
 
-    deps.reset_admin_rate_limit()
-    monkeypatch.setattr(deps, "ADMIN_FAIL_DELAY_S", 0.0)
+    original = TestClient.request
+
+    def wrapped(self, method, url, *args, **kwargs):
+        if method.upper() != "POST" or urlsplit(str(url)).path.rstrip("/") != INGEST_PATH:
+            return original(self, method, url, *args, **kwargs)
+        from app.config import get_settings
+
+        settings = get_settings()
+        headers = httpx.Headers(self.headers)
+        headers.update(kwargs.get("headers") or {})
+        if _has_session(self, headers):
+            probe = original(self, "GET", _PROBE_PATH, headers=kwargs.get("headers"))
+            group = settings.group_by_name(headers.get("x-group"))
+            if probe.status_code != 200 or group is None:
+                return original(self, method, url, *args, **kwargs)  # gerçek hata
+            fresh = TestClient(self.app, base_url=str(self.base_url))
+            converted = {k: v for k, v in kwargs.items() if k != "headers"}
+            r = wrapped(fresh, method, url, *args,
+                        headers={"X-API-Key": group.api_key}, **converted)
+            if r.status_code == 401:  # şalter kapalı: gerçek oturum yolu
+                return original(self, method, url, *args, **kwargs)
+            return r
+        key = headers.get("x-api-key")
+        group = settings.resolve_group(key) if key is not None else None
+        r = original(self, method, url, *args, **kwargs)
+        return _approve_pending(r, group) if group is not None else r
+
+    monkeypatch.setattr(TestClient, "request", wrapped)
     yield
-    deps.reset_admin_rate_limit()
 
 
 # GÖREV 39 (auth_contract §4): grup uçları oturum + X-Group ister. Testlerin
@@ -229,7 +329,7 @@ def no_dotenv(monkeypatch):
 
     `get_settings()` her çağrıda `load_dotenv(backend/.env)` çalıştırır ve
     ortamda OLMAYAN değişkenleri dosyadan doldurur: test bir değişkeni bilerek
-    sildiğinde (ör. ADMIN_KEY yok → 503, PUBLIC_URL yok → göreli bağlantı)
+    sildiğinde (ör. PUBLIC_URL yok → göreli bağlantı)
     yerel .env onu geri getirir, CI'da (dosya yok) sonuç farklı olurdu. Ortam
     yalnız testin kendi monkeypatch'iyle kurulur."""
     from app import config
@@ -262,14 +362,13 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def client(db_path, monkeypatch):
-    """Varsayılan istemci: oturum (sistem yöneticisi, Bearer) + `X-Group: main`
-    + admin anahtarı (GÖREV 39: grup uçları oturum ister; X-API-Key yalnız
-    collector'ın altı ucunda tek başına geçer).
+    """Varsayılan istemci: oturum (süper yönetici, Bearer) + `X-Group: main`
+    (GÖREV 39: grup uçları oturum ister; X-API-Key yalnız collector'ın dört
+    ucunda tek başına geçer).
 
-    İdari uçlar (void/unvoid/replay/ping) `X-Admin-Key` ister; testlerin
-    geri kalanı bu ucu "yetkili" kullandığı için header istemciye takılıdır.
-    Yetki DAVRANIŞINI sınayan testler kendi istemcilerini kurar
-    (`test_admin_key.py`: anahtarsız ortam, yanlış anahtar).
+    GÖREV 41: süper yönetici her grubun örtük adminidir — idari uçlar bu
+    istemciyle doğrudan çalışır. Rol DAVRANIŞINI sınayan testler kendi
+    oturumlarını kurar (`test_admin_roles.py`).
     """
     monkeypatch.setenv("API_KEY", API_KEY)
     monkeypatch.setenv("ADMIN_KEY", ADMIN_KEY)
@@ -284,7 +383,7 @@ def client(db_path, monkeypatch):
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as c:
-        c.headers.update({**session_headers(), "X-Admin-Key": ADMIN_KEY})
+        c.headers.update(session_headers())
         yield c
     get_settings.cache_clear()
 

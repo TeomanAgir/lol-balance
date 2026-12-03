@@ -342,7 +342,7 @@ def test_positions_endpoint_is_never_called(config):
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
-def test_cli_wiring(config, monkeypatch, dry_run):
+def test_cli_wiring(config, monkeypatch, dry_run, signed_in):
     """`python -m collector backfill-items [--dry-run]` doğru fonksiyonu çağırır."""
     from collector import __main__ as cli
 
@@ -352,22 +352,20 @@ def test_cli_wiring(config, monkeypatch, dry_run):
         seen["dry_run"] = dry_run
         return type("S", (), {"errors": []})()
 
-    monkeypatch.setattr(cli, "load_config", lambda: config)
+    monkeypatch.setattr(cli, "load_config", lambda **kw: config)
     monkeypatch.setattr(cli, "run_items_backfill", fake_run)
     monkeypatch.setattr(cli, "_ensure_env", lambda force_setup=False: None)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
 
     argv = ["backfill-items"] + (["--dry-run"] if dry_run else [])
     assert cli.main(argv) == 0
     assert seen["dry_run"] is dry_run
 
 
-def test_cli_reports_errors_with_exit_code_1(config, monkeypatch):
+def test_cli_reports_errors_with_exit_code_1(config, monkeypatch, signed_in):
     from collector import __main__ as cli
 
-    monkeypatch.setattr(cli, "load_config", lambda: config)
+    monkeypatch.setattr(cli, "load_config", lambda **kw: config)
     monkeypatch.setattr(cli, "_ensure_env", lambda force_setup=False: None)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     monkeypatch.setattr(
         cli, "run_items_backfill",
         lambda cfg, *, dry_run: type("S", (), {"errors": ["boom"]})(),
@@ -376,13 +374,12 @@ def test_cli_reports_errors_with_exit_code_1(config, monkeypatch):
     assert cli.main(["backfill-items"]) == 1
 
 
-def test_cli_banner_shows_item_backfill_mode(config, monkeypatch, capsys):
+def test_cli_banner_shows_item_backfill_mode(config, monkeypatch, capsys, signed_in):
     """Mod etiketi i18n'den gelir (tr varsayılan) ve dry-run eki korunur."""
     from collector import __main__ as cli
 
-    monkeypatch.setattr(cli, "load_config", lambda: config)
+    monkeypatch.setattr(cli, "load_config", lambda **kw: config)
     monkeypatch.setattr(cli, "_ensure_env", lambda force_setup=False: None)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     monkeypatch.setattr(
         cli, "run_items_backfill", lambda cfg, *, dry_run: type("S", (), {"errors": []})()
     )
@@ -392,15 +389,14 @@ def test_cli_banner_shows_item_backfill_mode(config, monkeypatch, capsys):
     assert "eşya backfill (dry-run)" in capsys.readouterr().out
 
 
-def test_backfill_items_does_not_disturb_positional_backfill_alias(config, monkeypatch):
+def test_backfill_items_does_not_disturb_positional_backfill_alias(config, monkeypatch, signed_in):
     """`backfill` pozisyonel komutu eşya moduna kaymaz (regresyon)."""
     from collector import __main__ as cli
     from collector import commands
 
     called = {}
-    monkeypatch.setattr(cli, "load_config", lambda: config)
+    monkeypatch.setattr(cli, "load_config", lambda **kw: config)
     monkeypatch.setattr(cli, "_ensure_env", lambda force_setup=False: None)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     monkeypatch.setattr(
         cli, "run_items_backfill",
         lambda cfg, *, dry_run: called.setdefault("items", True),

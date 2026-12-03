@@ -42,10 +42,11 @@ def test_loader_maps_api_errors_to_kinds_and_never_rejects():
 def test_control_panel_has_meta_tab_and_admin_calls():
     m = re.search(r"const CP_TABS = \[(.*?)\];", APP, re.S)
     assert m and '{ id: "meta", label: "control.tab_meta" }' in m.group(1)
-    assert 'api("/admin/meta/status", { admin: true })' in APP
-    assert 'api("/admin/meta/history", { admin: true })' in APP
-    assert "api(`/admin/meta/activate/${id}`, { method: \"POST\", admin: true })" in APP
-    refresh_calls = re.findall(r'api\("/admin/meta/refresh",\s*\{ method: "POST", admin: true, body: (\{[^}]*\}) \}\)', APP)
+    # GOREV 41: X-Admin-Key / admin:true kalkti; yetki grup admini rolunde.
+    assert 'api("/admin/meta/status")' in APP
+    assert 'api("/admin/meta/history")' in APP
+    assert "api(`/admin/meta/activate/${id}`, { method: \"POST\" })" in APP
+    refresh_calls = re.findall(r'api\("/admin/meta/refresh",\s*\{ method: "POST", body: (\{[^}]*\}) \}\)', APP)
     assert len(refresh_calls) == 2, refresh_calls
     assert any("dry_run: true" in b for b in refresh_calls)
     assert any("dry_run: false, force: !!force" in b for b in refresh_calls)

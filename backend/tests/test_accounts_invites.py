@@ -63,7 +63,7 @@ def test_accept_creates_account_link_and_session_atomically(env, tmp_path):
     assert me["email"] == "p1@example.test" and me["is_sysadmin"] is False
     assert me["links"] == [{"puuid": "puuid-01", "riot_id": "Player1#TR1"}]
     assert me["groups"] == [{"name": "main", "label": "main", "player_id": 2,
-                             "display_name": "Player1"}]
+                             "display_name": "Player1", "is_admin": False}]
     row = control_rows(tmp_path, "SELECT used_at IS NOT NULL, account_id FROM invites WHERE id=?",
                        (inv["id"],))
     assert row == [(1, me["profile_id"])]

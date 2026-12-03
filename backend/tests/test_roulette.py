@@ -248,8 +248,9 @@ def test_ingest_response_shape_unchanged_on_link(client):
         client,
         make_roster_payload("rlt-shape", "2026-08-17T20:00:00Z", ids[:5], ids[5:]),
     )
-    assert set(body) == {"match_id", "duplicate"}
-    assert body["duplicate"] is False
+    # GÖREV 41: status + submission_id eklendi; rulet eşleşmesi şekli değiştirmez.
+    assert set(body) == {"match_id", "duplicate", "status", "submission_id"}
+    assert body["duplicate"] is False and body["status"] == "approved"
 
 
 def test_ingest_outside_24h_window_stays_valid(client, db):
@@ -322,7 +323,8 @@ def test_duplicate_ingest_after_link_changes_nothing(client, db):
         "rlt-dup", "2026-08-17T20:00:00Z", ids[:5], ids[5:]
     )
     body = _ingest(client, payload)
-    assert body == {"match_id": match_id, "duplicate": True}
+    assert body["match_id"] == match_id and body["duplicate"] is True
+    assert body["status"] == "approved"
     assert _match_status(db, match_id) == "roulette"
     assert _session_row(db, session["session_id"])["status"] == "linked"
     assert _rating_rows(db) == (0, 0)

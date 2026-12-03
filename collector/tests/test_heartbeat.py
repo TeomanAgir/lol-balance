@@ -185,13 +185,15 @@ def test_client_id_is_not_a_required_key_and_never_retriggers_the_wizard(
 ):
     from collector import __main__ as cli
 
-    assert "CLIENT_ID" not in cli.REQUIRED_ENV_KEYS
+    from collector.config import ACCOUNT_REQUIRED_ENV_KEYS, REQUIRED_ENV_KEYS
+
+    assert "CLIENT_ID" not in REQUIRED_ENV_KEYS and "CLIENT_ID" not in ACCOUNT_REQUIRED_ENV_KEYS
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text(
         "LOL_DIR=x\nBACKEND_URL=http://b.test\nAPI_KEY=k\n", encoding="utf-8"
     )
     monkeypatch.setattr(
-        cli, "run_wizard", lambda: pytest.fail("CLIENT_ID eksik diye sihirbaz koşmamalı")
+        cli, "run_wizard", lambda **kw: pytest.fail("CLIENT_ID eksik diye sihirbaz koşmamalı")
     )
     cli._ensure_env()
 

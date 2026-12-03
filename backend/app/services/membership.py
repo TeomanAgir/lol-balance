@@ -56,22 +56,27 @@ def players_by_puuids(group: Group, puuids: list[str]) -> list[sqlite3.Row]:
 
 
 def account_groups(settings: Settings, puuids: list[str],
-                   is_sysadmin: bool) -> list[dict]:
+                   is_sysadmin: bool, admin_groups: Iterable[str] = ()) -> list[dict]:
     """GET /auth/me `groups`: grup sırası (ana grup önce), grup içinde oyuncu id.
 
     Bir grupta hesabın birden çok puuid'i varsa her oyuncu ayrı satırdır.
     Sistem yöneticisi her grubun üyesi sayılır (auth_contract §4): kendi
     oyuncusu olmayan grup `player_id/display_name: null` ile listelenir.
+    `is_admin` (admin_contract §3, GÖREV 41): grupta `group_admins` satırı
+    varsa ya da hesap süper yöneticiyse true.
     """
+    admins = set(admin_groups)
     out: list[dict] = []
     for group in settings.groups:
         rows = players_by_puuids(group, puuids)
+        is_admin = is_sysadmin or group.public_name in admins
         for row in rows:
             out.append({
                 "name": group.public_name,
                 "label": group.display_label,
                 "player_id": row["id"],
                 "display_name": row["display_name"],
+                "is_admin": is_admin,
             })
         if not rows and is_sysadmin:
             out.append({
@@ -79,6 +84,7 @@ def account_groups(settings: Settings, puuids: list[str],
                 "label": group.display_label,
                 "player_id": None,
                 "display_name": None,
+                "is_admin": True,
             })
     return out
 

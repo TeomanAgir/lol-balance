@@ -196,7 +196,7 @@ def test_wizard_asks_language_first_and_persists_it(tmp_path: Path, monkeypatch)
 
 
 def test_cli_prompts_language_once_for_pre_i18n_env_and_persists(
-    _isolated_app_dir: Path, monkeypatch, capsys
+    _isolated_app_dir: Path, monkeypatch, capsys, signed_in
 ):
     """Regresyon: i18n öncesi kurulum (.env var, LANGUAGE yok) + CLI çağrısı.
 
@@ -217,7 +217,6 @@ def test_cli_prompts_language_once_for_pre_i18n_env_and_persists(
         return "en"
 
     monkeypatch.setattr("builtins.input", fake_input)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     monkeypatch.setattr(
         cli,
         "run_position_backfill",

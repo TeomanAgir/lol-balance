@@ -1,9 +1,13 @@
-"""Admin anahtarı + unvoid (api_contract "Admin anahtarı" + §3 + §5, fix-2).
+"""İdari uçlar + unvoid (api_contract §3 + §5, fix-2; GÖREV 41).
+
+GÖREV 41 (admin_contract §3): `X-Admin-Key` / `ADMIN_KEY` KALKTI; yetki grup
+admini rolündedir (rol testleri: test_admin_roles.py). Anahtar davranışını
+sınayan testler (503 yapılandırılmamış, yanlış/eksik anahtar 403) kaldırıldı.
 
 Kapsam:
-  1. `ADMIN_KEY` yapılandırılmamışsa idari uçlar 503 (kapalı).
-  2. Yanlış/eksik `X-Admin-Key` → 403; `X-API-Key` katmanı AYRICA sürer (401).
-  3. Doğru anahtarla void / unvoid / replay / ping çalışır.
+  1. `ADMIN_KEY` tanımsızken uygulama ve idari uçlar çalışır.
+  2. Oturum olmadan idari uç 401.
+  3. Süper yönetici (varsayılan istemci) void / unvoid / replay / ping çalıştırır.
   4. unvoid: void → valid + rating_history yeniden kuruldu; sonuç maç hiç
      void edilmemiş gibi BİT-BİT aynıdır (determinizm).
   5. Durum kuralları: valid maça unvoid 409, roulette maça unvoid 409,
@@ -14,7 +18,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 
-from conftest import ADMIN_KEY, API_KEY, make_role_payload, session_headers
+from conftest import API_KEY, make_role_payload, session_headers
 
 ADMIN_ENDPOINTS = [
     ("GET", "/api/v1/admin/ping"),
@@ -26,7 +30,7 @@ ADMIN_ENDPOINTS = [
 
 @contextmanager
 def _client(db_path, monkeypatch, admin_key: str | None):
-    """conftest.client'ın ADMIN_KEY'i seçilebilen (ya da hiç verilmeyen) kopyası."""
+    """conftest.client'ın ADMIN_KEY env'i seçilebilen (ya da hiç verilmeyen) kopyası."""
     monkeypatch.setenv("API_KEY", API_KEY)
     if admin_key is None:
         monkeypatch.delenv("ADMIN_KEY", raising=False)
@@ -96,62 +100,34 @@ def _status(db_conn, match_id: int) -> str:
     return row["status"]
 
 
-# ── 1) ADMIN_KEY yapılandırılmamış → 503 ────────────────────────
+# ── 1) ADMIN_KEY tanımsız: hiçbir şey kapanmaz (GÖREV 41) ──────────
 
 
-def test_admin_endpoints_503_when_key_not_configured(db_path, monkeypatch):
-    with _client(db_path, monkeypatch, admin_key=None) as c:
-        for method, path in ADMIN_ENDPOINTS:
-            r = c.request(method, path)
-            assert r.status_code == 503, f"{method} {path}: {r.status_code}"
-            assert "ADMIN_KEY" in r.json()["detail"]
-
-
-def test_empty_admin_key_counts_as_not_configured(db_path, monkeypatch):
-    """Secret'ta anahtar var ama değeri boş → uçlar herkese AÇILMAZ, kapalıdır."""
-    with _client(db_path, monkeypatch, admin_key="   ") as c:
-        r = c.get("/api/v1/admin/ping")
-        assert r.status_code == 503
-
-
-def test_missing_admin_key_does_not_block_normal_endpoints(db_path, monkeypatch):
-    """503 yalnız idari yüzeyi kapatır; uygulamanın geri kalanı çalışır."""
+def test_missing_admin_key_does_not_block_anything(db_path, monkeypatch):
+    """ADMIN_KEY artık okunmaz: tanımsızken idari uçlar da rolle çalışır."""
     with _client(db_path, monkeypatch, admin_key=None) as c:
         assert c.get("/api/v1/players").status_code == 200
         assert c.get("/api/v1/leaderboard").status_code == 200
+        for method, path in ADMIN_ENDPOINTS[:2]:
+            assert c.request(method, path).status_code in (200, 204)
 
 
-# ── 2) Yanlış/eksik anahtar → 403; API anahtarı katmanı ayrıca sürer ──
+# ── 2) Oturum katmanı ───────────────────────────────────────────
 
 
-def test_admin_endpoints_403_without_header(db_path, monkeypatch):
-    with _client(db_path, monkeypatch, admin_key=ADMIN_KEY) as c:
-        for method, path in ADMIN_ENDPOINTS:
-            r = c.request(method, path)
-            assert r.status_code == 403, f"{method} {path}: {r.status_code}"
-            assert r.json()["detail"]
-
-
-def test_admin_endpoints_403_with_wrong_header(db_path, monkeypatch):
-    with _client(db_path, monkeypatch, admin_key=ADMIN_KEY) as c:
-        for method, path in ADMIN_ENDPOINTS:
-            r = c.request(method, path, headers={"X-Admin-Key": "yanlis"})
-            assert r.status_code == 403, f"{method} {path}: {r.status_code}"
-
-
-def test_api_key_layer_still_applies_on_admin_endpoints(db_path, monkeypatch):
-    """Admin anahtarı EK katmandır: oturum olmadan hâlâ 401 (GÖREV 39: alttaki
-    katman X-API-Key değil oturumdur)."""
-    with _client(db_path, monkeypatch, admin_key=ADMIN_KEY) as c:
+def test_session_required_on_admin_endpoints(db_path, monkeypatch):
+    """Oturum olmadan 401 — eski admin anahtarı header'ı hiçbir şey açmaz."""
+    with _client(db_path, monkeypatch, admin_key="eski-anahtar") as c:
         c.headers.pop("Authorization")
-        r = c.get("/api/v1/admin/ping", headers={"X-Admin-Key": ADMIN_KEY})
-        assert r.status_code == 401
+        for method, path in ADMIN_ENDPOINTS:
+            r = c.request(method, path, headers={"X-Admin-Key": "eski-anahtar"})
+            assert r.status_code == 401, (path, r.status_code)
 
 
-# ── 3) Doğru anahtarla uçlar çalışır ────────────────────────────
+# ── 3) Süper yönetici ile uçlar çalışır ─────────────────────────
 
 
-def test_ping_204_with_correct_key_and_no_side_effect(client, db):
+def test_ping_204_for_admin_and_no_side_effect(client, db):
     """Ping YAN ETKİSİZDİR: rating tarihçesi çağrı öncesi/sonrası birebir aynı."""
     _ingest(client, "ping-1", "2026-08-11T20:00:00Z")
     before = _history(db)
@@ -161,7 +137,7 @@ def test_ping_204_with_correct_key_and_no_side_effect(client, db):
     assert _history(db) == before
 
 
-def test_replay_and_void_and_unvoid_work_with_correct_key(client, db):
+def test_replay_and_void_and_unvoid_work_for_admin(client, db):
     _ingest(client, "ok-1", "2026-08-11T20:00:00Z")
     m2 = _ingest(client, "ok-2", "2026-08-12T20:00:00Z")
 
@@ -329,7 +305,7 @@ def test_void_already_void_does_not_call_replay(client, monkeypatch):
 
 
 def test_void_roulette_match_still_409(client, db):
-    """fix-2 öncesi kural korunur: admin anahtarı doğru olsa da rulet void edilemez."""
+    """fix-2 öncesi kural korunur: admin olsa da rulet void edilemez."""
     m = _ingest(client, "rv-1", "2026-08-11T20:00:00Z")
     conn = db()
     with conn:

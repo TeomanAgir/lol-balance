@@ -111,12 +111,18 @@ def _spy_replays(monkeypatch) -> dict[str, int]:
 
     # **kwargs: ingest replay'leri `join_transaction=True` ile çağırır
     # (GÖREV 30b atomiklik); spy argümanları olduğu gibi iletir.
+    # GÖREV 41: gönderim önizlemesi aynı işleme yolunu grup DB'sinin BELLEK
+    # İÇİ kopyasında koşar (admin_contract §4.3); sayaç yalnız GERÇEK
+    # (dosyadaki) grup DB'sinde koşan replay'leri sayar.
+    def _real(conn) -> bool:
+        return any(row[2] for row in conn.execute("PRAGMA database_list"))
+
     def spy(conn, engine_version, **kwargs):
-        calls["replay"] += 1
+        calls["replay"] += _real(conn)
         return original(conn, engine_version, **kwargs)
 
     def spy_roles(conn, engine_version, **kwargs):
-        calls["replay_roles"] += 1
+        calls["replay_roles"] += _real(conn)
         return original_roles(conn, engine_version, **kwargs)
 
     monkeypatch.setattr(rating_service, "replay", spy)

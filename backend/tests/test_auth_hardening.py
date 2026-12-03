@@ -188,7 +188,8 @@ def test_422_and_403_paths_do_not_count(env, monkeypatch):
 
 
 def test_admin_limiter_concurrent_and_resets_on_success(monkeypatch):
-    """Admin sayacı aynı atomik API'yi kullanır; anlamı değişmedi: başarı SIFIRLAR."""
+    """`reset_on_success` seçeneği (fix-3'teki admin sayacının anlamı; GÖREV 41'de
+    admin sayacı kalktı, seçenek FailureLimiter'da genel olarak durur): başarı SIFIRLAR."""
     from app import deps
 
     lim = deps.FailureLimiter(lambda: 60.0, lambda: 3, reset_on_success=True)

@@ -83,7 +83,9 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
 ## Contract'lar (tek doğruluk kaynağı, READ-ONLY)
 `docs/api_contract.md` · `docs/ingest_contract.md` · `docs/rating_contract.md` ·
 `docs/db_schema.md` · `docs/i18n_contract.md` · `docs/auth_contract.md` (GÖREV 39: hesap,
-oturum, davet, grup çözümleme, sistem profili) · karar günlüğü `docs/CHANGE_REQUESTS.md`
+oturum, davet, grup çözümleme, sistem profili) · `docs/admin_contract.md` (GÖREV 41: grup
+admini rolü, maç onay katmanı, engelleme, süper yönetici paneli — diğer contract'ların ÜSTÜNE
+biner) · karar günlüğü `docs/CHANGE_REQUESTS.md`
 
 ## Genel konvansiyonlar
 - Kullanıcıya görünen metinler i18n'lidir (tr + en, eksik anahtar CI'da test kırar):
@@ -92,8 +94,9 @@ oturum, davet, grup çözümleme, sistem profili) · karar günlüğü `docs/CHA
 - Kod yorumları/log'lar mevcut dosyanın diline uyar (çoğunlukla TR yorum, EN log).
 - Deterministiklik esastır: eşitlik kırılımları contract'ta tanımlanır; testler
   bit-bit eşitlik kanıtlayabilmelidir (replay == incremental gibi).
-- Test tabanları (2026-12-03, GÖREV 40 sonrası): rating 179 · backend 805 · collector 584
-  · webui 174 (`pytest webui/tests`, backend venv'iyle). (GÖREV 39 sonrası backend 759 idi.
+- Test tabanları (2026-12-03, GÖREV 41 sonrası): rating 179 · backend 896 · collector 642
+  · webui 214 (`pytest webui/tests`, backend venv'iyle). (GÖREV 40 sonrası 805 / 584 / 174,
+  GÖREV 39 sonrası backend 759 idi.
   Önceki taban 2026-08-20:
   167 / 473 / 475+4 / 118; GÖREV 30-33 ile rating 179 / backend 480 / webui 118 olmuştu.)
   Worker, taban sayıyı DÜŞÜRMEDEN teslim eder ve önce/sonra sayısını raporlar.
@@ -103,8 +106,10 @@ oturum, davet, grup çözümleme, sistem profili) · karar günlüğü `docs/CHA
   anda koşulurken dosya adları benzersiz olmalıdır (aynı basename = import çakışması).
 
 ## E2E deseni (orkestratör koşar; worker'a bilgi)
-`backend/data/lol_balance.db` scratchpad'e kopyalanır → `API_KEY=e2e-test-key
-ADMIN_KEY=e2e-admin-key DB_PATH=... uvicorn` (port 8123+) → `POST /admin/replay`
-(fix-2'den beri `X-API-Key` YANINDA `X-Admin-Key` ister; ADMIN_KEY verilmezse 503,
-ASCII olmayan değer de 503 — fix-3) → senaryo → tarayıcı doğrulaması.
-Scratchpad oturumlar arası silinir; her seferinde yeniden kurulur.
+`backend/data/lol_balance.db` scratchpad'e kopyalanır → `API_KEY=e2e-test-key DB_PATH=...
+uvicorn` (port 8123+; bu makinede Docker içinde) → `python -m app.cli create-sysadmin` ile
+süper yönetici + şifre → oturumla senaryo (`POST /admin/replay` ve diğer idari uçlar GÖREV
+41'den beri grup admini ROLÜ ister; `X-Admin-Key`/`ADMIN_KEY` KALKTI — süper yönetici her
+grubun örtük adminidir) → tarayıcı doğrulaması. Maç göndermek artık onaya düşer
+(`admin_contract §4`): gönderen hesap maçın oyuncusu olmalı; admin gönderirse kendiliğinden
+onaylanır. Scratchpad oturumlar arası silinir; her seferinde yeniden kurulur.

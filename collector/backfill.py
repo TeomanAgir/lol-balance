@@ -44,7 +44,7 @@ from .normalizer import (
     normalize_match_history_game,
 )
 from .roster import KnownRoster, build_known_roster
-from .sender import Sender
+from .sender import Sender, SendOutcome
 
 log = logging.getLogger("collector.backfill")
 
@@ -70,6 +70,20 @@ class BackfillStats:
     errors: list[str] = field(default_factory=list)
     #: GÖREV 36: grup kimliği → gönderilen maç (yalnız GroupRouter ile dolar).
     sent_by_group: dict[str, int] = field(default_factory=dict)
+    #: GÖREV 41: gönderim sonuçları — `pending`/`approved`/`rejected` (backend durumu),
+    #: `sent` (durumsuz eski backend), `refused` (kalıcı ret → rejected/), `queued` (outbox).
+    results: dict[str, int] = field(default_factory=dict)
+
+
+def record_result(stats: BackfillStats, sender: Any, outcome: SendOutcome) -> None:
+    """Gönderim sonucunu `stats.results`'a işler (sender: Sender ya da GroupRouter)."""
+    if outcome is SendOutcome.OK:
+        key = getattr(sender, "last_status", None) or "sent"
+    elif outcome is SendOutcome.REJECTED:
+        key = "refused"
+    else:
+        key = "queued"
+    stats.results[key] = stats.results.get(key, 0) + 1
 
 
 def _champion_map(lcu: LcuClient) -> Optional[dict[int, str]]:
@@ -190,10 +204,11 @@ def run_backfill(
     # kronolojik sıra). Böylece backfill sonrası manuel replay gerekmez.
     for payload, target in sorted(candidates, key=lambda item: item[0].played_at):
         if router is not None:
-            router.send_or_outbox(payload.model_dump(), target)
+            outcome = router.send_or_outbox(payload.model_dump(), target)
             stats.sent_by_group[target] = stats.sent_by_group.get(target, 0) + 1
         else:
-            sender.send_or_outbox(payload.model_dump())
+            outcome = sender.send_or_outbox(payload.model_dump())
+        record_result(stats, sender, outcome)
         stats.sent += 1
 
     log.info(
@@ -314,7 +329,8 @@ def send_first_setup(
     stats = BackfillStats()
     for candidate in sorted(candidates, key=lambda c: c.played_at):
         archive_raw(config, candidate.game_id, candidate.raw)
-        router.send_or_outbox(dict(candidate.payload), group_id)
+        outcome = router.send_or_outbox(dict(candidate.payload), group_id)
+        record_result(stats, router, outcome)
         stats.sent += 1
         stats.sent_by_group[group_id] = stats.sent_by_group.get(group_id, 0) + 1
     log.info("First-setup send finished: %d matches sent to group '%s'",

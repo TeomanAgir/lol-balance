@@ -17,6 +17,7 @@ from .config import get_settings
 from .auth_deps import ensure_control_db, maybe_cleanup
 from .db import run_migrations
 from .deps import require_group
+from .errors import CodedHTTPException
 from .services import passwords
 from .routers import (
     admin,
@@ -32,6 +33,7 @@ from .routers import (
     players,
     profiles,
     roulette,
+    submissions,
     sysadmin,
 )
 
@@ -160,6 +162,15 @@ def create_app() -> FastAPI:
             status_code=422, content={"detail": _validation_detail(exc)}
         )
 
+    @app.exception_handler(CodedHTTPException)
+    async def coded_http_handler(request: Request, exc: CodedHTTPException):
+        # admin_contract §4.8: detail + sabit code; durum ve başlıklar aynen.
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code},
+            headers=exc.headers,
+        )
+
     @app.exception_handler(passwords.PasswordHashBusy)
     async def password_busy_handler(request: Request, exc: passwords.PasswordHashBusy):
         # auth_contract §3 "Şifre özeti kuyruğu": bekletilmez, 503 + Retry-After.
@@ -175,7 +186,7 @@ def create_app() -> FastAPI:
     for router in (ingest.router, players.router, matches.router,
                    balance.router, admin.router, highlights.router,
                    nemesis.router, health.router, roulette.router,
-                   badges.router, meta.router):
+                   badges.router, meta.router, submissions.router):
         app.include_router(router, prefix="/api/v1", dependencies=api_deps)
 
     # GÖREV 39 (auth_contract §5.1/§5.2): hesap uçları X-API-Key İSTEMEZ;

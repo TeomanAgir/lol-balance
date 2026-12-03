@@ -1,5 +1,11 @@
 # Hesap ve Kimlik Contract — v1
 
+> **GÖREV 41 (Teoman, 2026-12-03) — `admin_contract.md` bu dosyanın üstüne biner:** §4'teki
+> `X-Admin-Key` maddesi KALKTI (yetki grup admini ROLÜNE bağlı); `X-API-Key` altı değil DÖRT
+> uçta ve grup başına şalterle geçerlidir; `GET /auth/me` → `groups[].is_admin`; "sistem
+> yöneticisi" = süper yönetici (her grubun örtük admini); `access` engeli olan hesap giremez ve
+> oturumları geçersizdir; `/sys` uçlarına eklenenler `admin_contract §7`'dedir.
+
 GÖREV 39 ("GÖREV IMPOSSIBLE"ın ilk dilimi). **Teoman onayı: 2026-12-01** (karar günlüğü:
 CHANGE_REQUESTS 2026-12-01). Kimlik doğrulama, grup çözümleme ve hesap/profil uçlarında TEK
 doğruluk kaynağı bu dosyadır; `api_contract.md`'nin `X-API-Key` ile ilgili kuralları §4'teki
@@ -125,9 +131,9 @@ CREATE TABLE profile_showcase (
   cihaz cihaz iptal edilir. Collector şifreyi SAKLAMAZ.
 - **Hız sınırı:** giriş, cihaz girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama,
   şifre değiştirme ve hesap silme — başarısız denemede ~250 ms sabit gecikme; IP başına
-  60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After` (admin sayacıyla aynı mekanizma,
-  AYRI sayaç). Admin sayacından FARKLI olarak başarılı deneme sayacı SIFIRLAMAZ (aksi hâlde
-  kendi hesabıyla araya giriş serpiştiren biri başka hesaba sınırsız deneme yapabilirdi).
+  60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After`. Başarılı deneme sayacı SIFIRLAMAZ
+  (aksi hâlde kendi hesabıyla araya giriş serpiştiren biri başka hesaba sınırsız deneme
+  yapabilirdi). (GÖREV 41: admin anahtarı ve onun ayrı sayacı kalktı.)
   Sıfırlama isteği her çağrıda sayaca yazılır ve gecikme alır (yanıt süresi adresin kayıtlı
   olup olmadığını ele vermez). Sınır EŞZAMANLI isteklerde de tutar: süren (henüz sonuçlanmamış)
   denemeler pencereye sayılır — bir IP'nin aynı anda gönderdiği istekler sınırı aşamaz. Başarıyla

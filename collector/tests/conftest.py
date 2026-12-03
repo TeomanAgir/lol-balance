@@ -38,6 +38,42 @@ def _reset_language():
     i18n.reset_language()
 
 
+class CliFakeProtector:
+    """Platformdan bağımsız sahte DPAPI (CLI testleri; gerçek DPAPI yalnız Windows'ta)."""
+
+    PREFIX = b"FAKE-DPAPI:"
+
+    def protect(self, data: bytes) -> bytes:
+        return self.PREFIX + bytes(b ^ 0x5A for b in data)
+
+    def unprotect(self, data: bytes) -> bytes:
+        if not data.startswith(self.PREFIX):
+            raise OSError("cannot decrypt")
+        return bytes(b ^ 0x5A for b in data[len(self.PREFIX):])
+
+
+@pytest.fixture
+def signed_in(monkeypatch):
+    """GÖREV 41: CLI artık YALNIZ hesapla çalışır. Kayıtlı bir giriş (izole app_dir'de,
+    sahte şifrelemeyle) + çevrimdışı `auth/me` (önbellekteki gruplar: `main`)."""
+    from collector import account as account_mod
+
+    monkeypatch.setattr(account_mod, "default_protector", CliFakeProtector)
+
+    def offline(*args, **kwargs):
+        raise account_mod.AccountError("account.error.unreachable", url="test", error="offline")
+
+    monkeypatch.setattr(account_mod, "fetch_me", offline)
+    session = account_mod.AccountSession(
+        token="cli-test-token",
+        email="cli@example.test",
+        selected="main",
+        groups=[account_mod.AccountGroup(name="main", label="Ana grup", players=["Ali"])],
+    )
+    account_mod.AccountStore().save(session)
+    return session
+
+
 def load_fixture(name: str):
     return json.loads((FIXTURES_DIR / name).read_text(encoding="utf-8"))
 

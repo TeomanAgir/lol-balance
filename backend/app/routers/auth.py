@@ -30,7 +30,9 @@ from ..auth_deps import (
     require_session,
     set_session_cookie,
 )
+from .. import errors
 from ..config import Settings, get_settings
+from ..errors import CodedHTTPException
 from ..deps import AttemptOutcome
 from ..schemas import (
     AccountDeleteIn,
@@ -44,6 +46,7 @@ from ..schemas import (
     ResetRequestIn,
 )
 from ..services import accounts, membership
+from ..services import admin as admin_svc
 from ..services.mailer import Mailer, reset_message, safe_send
 from ..services.passwords import PasswordHashBusy, hash_password, verify_password
 
@@ -94,6 +97,15 @@ def _authenticate(conn: sqlite3.Connection, email: str, password: str
     return row
 
 
+def _reject_suspended(conn: sqlite3.Connection, account_id: int) -> None:
+    """admin_contract §6 (`access` engeli): şifre DOĞRU girildikten SONRA 403.
+    Yanlış şifre bugünkü 401'i alır (hesabın varlığı/engeli sızmaz). Kimlik
+    doğru olduğu için bu 403 başarısız deneme SAYILMAZ (çağıran `attempt`
+    bloğunun DIŞINDA çağırır); oturum oluşturulmaz, son giriş yazılmaz."""
+    if admin_svc.has_access_ban(conn, account_id):
+        raise CodedHTTPException(403, admin_svc.SUSPENDED, errors.ACCOUNT_SUSPENDED)
+
+
 @router.post("/auth/login", status_code=204)
 def login(body: LoginIn, request: Request, response: Response,
           conn: sqlite3.Connection = Depends(get_control_db)) -> None:
@@ -102,6 +114,7 @@ def login(body: LoginIn, request: Request, response: Response,
         if acct is None:
             attempt.fail()
             raise HTTPException(status_code=401, detail=LOGIN_FAILED)
+    _reject_suspended(conn, acct["id"])
     with conn:
         conn.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?",
                      (accounts.now_db(), acct["id"]))
@@ -135,7 +148,10 @@ def me(session: AuthSession = Depends(require_session),
         "email": acct["email"],
         "is_sysadmin": bool(acct["is_sysadmin"]),
         "links": [{"puuid": p, "riot_id": riot.get(p)} for p in puuids],
-        "groups": membership.account_groups(settings, puuids, bool(acct["is_sysadmin"])),
+        # admin_contract §3: groups[].is_admin (süper yönetici için hep true).
+        "groups": membership.account_groups(
+            settings, puuids, bool(acct["is_sysadmin"]),
+            admin_svc.admin_groups(conn, session.account_id)),
     }
 
 
@@ -361,6 +377,7 @@ def device_login(body: DeviceLoginIn, request: Request,
         if acct is None:
             attempt.fail()
             raise HTTPException(status_code=401, detail=LOGIN_FAILED)
+    _reject_suspended(conn, acct["id"])
     with conn:
         conn.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?",
                      (accounts.now_db(), acct["id"]))

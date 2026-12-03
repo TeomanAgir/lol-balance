@@ -28,7 +28,7 @@ from .normalizer import (
     normalize_match_history_game,
 )
 from .groups import GroupRouter
-from .sender import Sender
+from .sender import Sender, describe_match
 
 log = logging.getLogger("collector.live")
 
@@ -127,15 +127,17 @@ class LiveRunner:
             self._sender.send_or_outbox(payload_dict, target)
         else:
             self._sender.send_or_outbox(payload_dict)
-        self._notify_match(game_id)
+        # GÖREV 41: gönderim durumu ("onay bekliyor" / "işlendi" / "reddedilmiş") durum bandında.
+        self._notify_match(describe_match(game_id, getattr(self._sender, "last_status", None)))
         return True
 
-    def _notify_match(self, game_id: str) -> None:
-        """Arayüzün durum bandı için: son işlenen maç. Geri çağrı hatası yutulur."""
+    def _notify_match(self, text: str) -> None:
+        """Arayüzün durum bandı için: son işlenen maç (+ varsa gönderim durumu).
+        Geri çağrı hatası yutulur."""
         if self._on_match is None:
             return
         try:
-            self._on_match(game_id)
+            self._on_match(text)
         except Exception:  # noqa: BLE001 — arayüz hatası toplamayı ASLA durdurmaz
             log.debug("on_match callback failed (ignored)", exc_info=True)
 

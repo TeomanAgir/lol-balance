@@ -59,3 +59,17 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 - Seçili grup değişince sayfa TAM yenilenir (GÖREV 37 kuralı; eski `reloadForKeyChange` deseni).
 - `profile_id`: oyuncu nesnelerinde ve maç katılımcılarında; `/players/{id}/stats`'ta ÜST seviyede.
   `null` → "Bu oyuncu henüz kayıt olmadı".
+
+## Yönetim katmanı (GÖREV 41 — `docs/admin_contract.md` §9)
+- **Yönetim sekmesi** (eski Kontrol Paneli, `cp-`): şifre kapısı YOK; giriş `isGroupAdmin()`'e
+  bağlı (`/auth/me` → `groups[].is_admin`). BÜTÜN admin işlemleri bu sayfadadır — başka ekrana
+  admin'e özel düğme EKLENMEZ. Alt sekmeler: Onay, Reddedilenler, Maçlar, Oyuncular, Bakım, Meta,
+  Engelleme başvurusu. Onay isteyen eylemler sayfa içi `cpAsk()` kullanır (yerel `confirm()` yok).
+- **Geçmiş** `GET /matches?include_pending=1` okur (bu parametreyi YALNIZ Geçmiş kullanır);
+  bekleyen kart/detay rating basmaz, detay `GET /submissions/{id}`.
+- **Collector indir** kutusu: Sağlık görünümü + Hesabım; sürüm GitHub API'den (kimlik bilgisiz).
+- **Süper yönetici paneli** `webui/superadmin/` (ayrı sayfa, aynı oturum): çekirdek `core.js`
+  (`window.SA`), bölümler `sections/*.js`. YENİ BÖLÜM = yeni dosyada `SA.register({id, titleKey,
+  hintKey, mount, show})` + `index.html`'e tek `<script>` satırı + i18n anahtarları (`sa.*`).
+  Bölümler birbirinin durumuna erişmez. Davetler ekranı ana uygulamadan buraya taşındı.
+- Panelden ana uygulamaya derin bağlantı: `#yonetim` (Yönetim sekmesi), `#profil=<id>`.

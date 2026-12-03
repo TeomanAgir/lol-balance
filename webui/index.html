@@ -74,16 +74,19 @@
     <div class="sb-gap" aria-hidden="true"></div>
     <button class="sb-item"        data-view="faq"         type="button" data-i18n="common.tab_faq"></button>
     <button class="sb-item"        data-view="health"      type="button" data-i18n="common.tab_health"></button>
-    <!-- Kontrol Paneli (fix-2): satır herkese görünür, İÇERİK şifre ister. -->
-    <button class="sb-item"        data-view="control"     type="button" data-i18n="common.tab_control"></button>
+    <!-- Yönetim (eski Kontrol Paneli; GÖREV 41): yalnız seçili grubun adminine
+         görünür — app.js acRenderNav /auth/me groups[].is_admin'e göre açar. -->
+    <button class="sb-item"        data-view="control"     type="button" data-i18n="common.tab_control" hidden></button>
 
-    <!-- Hesap bölümü (GÖREV 39). "Davetler" yalnız sistem yöneticisine görünür
-         (app.js is_sysadmin'e göre açar). -->
+    <!-- Hesap bölümü (GÖREV 39). "Süper yönetici paneli" (GÖREV 41) yalnız süper
+         yöneticiye görünür (app.js is_sysadmin'e göre açar); ayrı sayfadır
+         (superadmin/), görünüm değildir — data-view TAŞIMAZ. Davetler ekranı
+         GÖREV 41'de panele taşındı. -->
     <div class="sb-gap" aria-hidden="true"></div>
     <div class="sb-group" data-i18n="common.nav_group_account"></div>
     <button class="sb-item"        data-view="sysprofile"  type="button" data-i18n="common.tab_sysprofile"></button>
     <button class="sb-item"        data-view="account"     type="button" data-i18n="common.tab_account"></button>
-    <button class="sb-item"        data-view="invites"     type="button" data-i18n="common.tab_invites" hidden></button>
+    <a id="sb-superadmin" class="sb-item sb-link" href="superadmin/" data-i18n="common.tab_superadmin" hidden></a>
   </nav>
   <div class="sb-bottom">
     <!-- Dil düğmesi hedef dili gösterir: tr sözlüğünde "EN", en sözlüğünde "TR" —
@@ -376,6 +379,8 @@
        görünüm açılınca bir kez çekilir, "Yenile" düğmesi elle tazeler. Normal
        sekme gibi çözülür (META deseni, GÖREV 17), geri düğmesi yoktur. -->
   <section id="view-health" class="view" hidden>
+    <!-- Collector indir (GÖREV 41, §9.1): düğme + sürüm; app.js dlRender kurar -->
+    <div id="dl-health"></div>
     <p class="view-hint" data-i18n="health.hint"></p>
     <div class="ch-bar">
       <!-- İçerik JS'te kurulur: loadHealth() → "3 cihaz" -->
@@ -386,19 +391,14 @@
     <div id="health-body" aria-live="polite"></div>
   </section>
 
-  <!-- ═══ Kontrol Paneli (fix-2; iç düzen fix-3) — şifre korumalı idari yüzey ═══ -->
-  <!-- Sayfa girişte şifre sorar; şifre YALNIZ bellekte tutulur (localStorage'a
-       YAZILMAZ) ve her sayfa yenilemesinde yeniden istenir. Doğrulama yan
-       etkisiz GET /admin/ping (204) iledir; idari çağrılar oturumun (çerez +
-       X-Group) ÜSTÜNE X-Admin-Key taşır (auth_contract §4). İçerik tamamen
-       app.js'te kurulur (loadControl → renderControlGate | renderControlPanel):
-       sekmeli panel — Maçlar (tüm maçlar + arama/süzgeç, Void/Geri Al, rol
-       düzeltme, rulet bağını çözme) · Oyuncular (ad düzeltme) · Bakım (replay)
-       · Meta (GÖREV 34: tier/counter verisini kaynaktan kontrol et / güncelle /
-       geri al; K2 "Karşılaştırma", cm- öneki).
-       fix-3: aria-live BURADAN KALDIRILDI — 200 satırlık liste her çizimde
-       baştan okunuyordu; canlı bildirim artık sonuç sayacındadır (role=status)
-       ve sonuç metinleri toast'ta duyurulur. -->
+  <!-- ═══ Yönetim (eski Kontrol Paneli; fix-2/fix-3 iç düzeni) — grup admini yüzeyi ═══ -->
+  <!-- GÖREV 41 (admin_contract §3, §9.1): şifre kapısı YOK; yetki hesabın grup
+       admini rolündedir. İçerik tamamen app.js'te kurulur (loadControl →
+       renderControlPanel): sekmeli panel — Onay (bekleyen gönderimler: maç
+       görünümü, gönderenler, yeni oyuncular, rol düzeltme, Onayla/Reddet) ·
+       Reddedilenler · Maçlar (Void/Geri Al, rol düzeltme, rulet bağı) ·
+       Oyuncular (ad düzeltme) · Bakım (replay) · Meta (GÖREV 34) · Engelleme
+       başvurusu. fix-3: aria-live yoktur; canlı bildirim sayaç ve toast'tadır. -->
   <section id="view-control" class="view" hidden>
     <p class="view-hint" data-i18n="control.hint"></p>
     <div id="control-body"></div>
@@ -411,15 +411,6 @@
   <section id="view-account" class="view" hidden>
     <p class="view-hint" data-i18n="account.hint"></p>
     <div id="account-body"></div>
-  </section>
-
-  <!-- ═══ Davetler (GÖREV 39, auth_contract §5.2) — yalnız sistem yöneticisi ═══
-       Grup seç → oyuncu tablosu (kayıtlı / davetli / uygun / uygun değil) →
-       tek ya da toplu davet. Üretilen bağlantılar BİR KEZ gösterilir (token
-       sunucuda saklanmaz). E-posta adresleri YALNIZ bu ekranda görünür. -->
-  <section id="view-invites" class="view" hidden>
-    <p class="view-hint" data-i18n="invites.hint"></p>
-    <div id="invites-body"></div>
   </section>
 
   <!-- ═══ Sistem profili (GÖREV 39 §6, 2. tur; sp- öneki) ═══

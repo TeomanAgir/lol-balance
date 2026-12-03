@@ -130,34 +130,38 @@ def test_leaving_the_editor_asks_for_confirmation():
     text = app_text()
     drop = fn_body(text, "function cpConfirmDropRoles() {")
     assert "if (!cpHasUnsavedRoles()) return true;" in drop
-    assert 'if (!confirm(t("control.unsaved_roles_confirm"))) return false;' in drop, (
-        "kaydedilmemis secim varken onay sorulmali"
-    )
+    # GOREV 41 W3: yerel onay kutusu yerine sayfa ici cpAsk
+    assert ('if (!(await cpAsk({ text: t("control.unsaved_roles_confirm"), okKey: "control.ask_discard", '
+            'danger: true }))) return false;') in drop, "kaydedilmemis secim varken onay sorulmali"
     assert "cp.roleDraft = {};" in drop, "onaylanirsa secimler atilir"
     # Iptal edilirse HICBIR SEY degismez: kapatma/acma isi erken doner.
     click = cp_click_handler()
     i = click.index('btn.classList.contains("cp-rolebtn")')
     branch = click[i:click.index('btn.classList.contains("cp-rsave")', i)]
-    assert "if (!cpConfirmDropRoles()) return;" in branch
-    assert branch.index("if (!cpConfirmDropRoles()) return;") < branch.index("cp.roleOpen ="), (
+    assert "cpToggleRoles(box, id);" in branch
+    toggle = fn_body(text, "async function cpToggleRoles(box, id) {")
+    assert "if (!(await cpConfirmDropRoles())) return;" in toggle
+    assert toggle.index("if (!(await cpConfirmDropRoles())) return;") < toggle.index("cp.roleOpen ="), (
         "onay, duzenleyici durumu degismeden ONCE sorulmali (iptalde secimler yerinde kalir)"
     )
 
 
-def test_tab_switch_and_lock_cover_roles_too():
+def test_tab_switch_covers_roles_too():
     text = app_text()
     leave = fn_body(text, "function cpConfirmLeave(box) {")
     assert "cpHasUnsavedNames(box)" in leave and "cpHasUnsavedRoles()" in leave, (
-        "sekme/kilit onayi hem ad hem rol icin gecerli olmali"
+        "sekme onayi hem ad hem rol icin gecerli olmali"
     )
     for key in ("control.unsaved_both_confirm", "control.unsaved_roles_confirm",
                 "control.unsaved_confirm"):
         assert key in leave, f"{key} onay metni kullanilmali"
     assert "cp.roleDraft = {};" in leave, "onaylanirsa secimler atilir"
     click = cp_click_handler()
-    assert "if (to === cp.tab || !cpConfirmLeave(box)) return;" in click, "sekme degisimi kapili"
-    lock = click[click.index('btn.classList.contains("cp-lock")'):]
-    assert "if (!cpConfirmLeave(box)) return;" in lock, "paneli kilitleme kapili"
+    assert "if (to === cp.tab) return;\n      cpSwitchTab(box, to);" in click, "sekme degisimi kapili"
+    switch = fn_body(text, "async function cpSwitchTab(box, to) {")
+    assert switch.index("if (!(await cpConfirmLeave(box))) return;") < switch.index("cp.tab = to;")
+    # GOREV 41: sifre kapisi ve "Kilitle" dugmesi kalkti (yetki hesap rolunde).
+    assert 'btn.classList.contains("cp-lock")' not in click
 
 
 # ── A3) Kaydetme akisi bozulmadi ────────────────────────────────
@@ -172,9 +176,8 @@ def test_save_sends_only_changed_roles_and_needs_no_admin_key():
     assert 'toast(t("matches.no_changes"), "warn"); return;' in body
     put = re.search(r"api\(`/matches/\$\{matchId\}/positions`,\s*\{([^}]*)\}", body)
     assert put, "PUT /positions cagrisi bulunamadi"
-    assert "admin" not in put.group(1), (
-        "PUT /positions idari anahtar ISTEMEZ (collector bagimliligi) — degistirme"
-    )
+    # GOREV 41: yetki hesabin grup admini rolunden gelir; ek bayrak/baslik yok.
+    assert "admin" not in put.group(1)
     assert "cp.roleOpen = null;" in body, "kaydettikten sonra duzenleyici kapanir"
     assert "delete cp.roleDraft[matchId];" in body, "kaydedilen taslak temizlenir"
 

@@ -717,3 +717,29 @@ class ShowcaseIn(BaseModel):
     # gövde kesilir.
     badges: list[ShowcaseBadgeIn] = Field(default_factory=list, max_length=64)
     pinned_match: Optional[ShowcasePinIn] = None
+
+
+# ── GÖREV 41: yönetim (admin_contract §5/§6/§7) ───────────────────────────
+# Tür ve gerekçe kuralları router'da (Türkçe detail) doğrulanır; burada yalnız
+# aşırı gövde kesilir. Tür serbest metin (genişlemeye açık; v1 kümesi
+# services/admin.BAN_KINDS).
+class BanCreateIn(BaseModel):
+    profile_id: int
+    kind: str = Field(max_length=32)
+    reason: str = Field(max_length=2000)
+
+
+class BanRequestCreateIn(BaseModel):
+    profile_id: int
+    kind: str = Field(max_length=32)
+    reason: str = Field(max_length=2000)
+
+
+class BanRequestAcceptIn(BaseModel):
+    kind: Optional[str] = Field(default=None, max_length=32)
+
+
+class GroupSettingsIn(BaseModel):
+    # Yeni ayar = yeni alan (grup ayarları anahtar-değerdir). En az bir alan
+    # verilmelidir (router'da 422).
+    key_ingest_open: Optional[bool] = None

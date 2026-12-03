@@ -9,6 +9,12 @@ eder ve backend'e POST eder.
 > [`packaging/README.md`](packaging/README.md). Exe ilk açılışta `.env` yoksa
 > sihirbazla sorar ve tüm dosyalarını **exe'nin yanına** yazar.
 
+> **0.5.0 (GÖREV 41): collector yalnız HESAPLA çalışır.** İlk açılışta giriş ekranı gelir
+> (e-posta + şifre), gruplar hesaptan gelir. API anahtarı artık sorulmaz ve normal
+> işleyişte kullanılmaz; tek kullanımı "Yeni grup kurulumu (anahtarla)" gelişmiş
+> seçeneğidir. Gönderilen maçlar sitede **onaya düşer** (grup admini gönderdiyse
+> kendiliğinden onaylanır). Ayrıntı: [Hesap-öncelikli çalışma](#hesap-öncelikli-çalışma-ve-maç-onayı-görev-41-sürüm-050).
+
 ## Kurulum
 
 Gereksinim: Windows 10/11, Python 3.11+, LoL client kurulu.
@@ -17,7 +23,8 @@ Gereksinim: Windows 10/11, Python 3.11+, LoL client kurulu.
 cd lol-balance
 py -m pip install -r collector\requirements.txt
 copy collector\.env.example collector\.env
-notepad collector\.env   # LOL_DIR, BACKEND_URL, API_KEY doldurun
+notepad collector\.env   # LOL_DIR, BACKEND_URL doldurun
+py -m collector login     # hesabınla giriş (e-posta + şifre)
 ```
 
 ### .env alanları
@@ -26,7 +33,7 @@ notepad collector\.env   # LOL_DIR, BACKEND_URL, API_KEY doldurun
 |---|---|---|
 | `LOL_DIR` | evet | LoL kurulum dizini (client açıkken içinde `lockfile` oluşur), ör. `C:\Riot Games\League of Legends` |
 | `BACKEND_URL` | evet | Backend adresi, sondaki `/` olmadan, ör. `http://127.0.0.1:8000` |
-| `API_KEY` | evet | Backend ile paylaşılan `X-API-Key` değeri |
+| `API_KEY` | hayır (eski) | 0.4.0 anahtarlı kurulumdan kalabilir; 0.5.0'da **kullanılmaz** (silinmez de). Hesapla giriş: `account.dat` |
 | `MIN_KNOWN` | hayır (6) | Backfill roster filtresi eşiği: 10 katılımcıdan en az kaçı bilinen oyuncu olmalı |
 | `POLL_INTERVAL_S` | hayır (2.5) | Gameflow polling aralığı (saniye) |
 | `CATCHUP_DAYS` | hayır (14) | Canlı modda açılışta koşan oto-yetişme penceresi (gün); `0` = kapalı |
@@ -42,14 +49,11 @@ kaynaktan çalışırken `collector/`, paketlenmiş exe'de exe'nin bulunduğu kl
 ### Kurulum sihirbazı
 
 `.env` hiç yoksa (ve gerekli alanlar ortam değişkenlerinde de yoksa) program ilk
-açılışta interaktif olarak sorar: backend adresi (varsayılan canlı URL), API anahtarı
-(zorunlu), LoL klasörü — sonuncusu önce kayıt defteri → Riot metadata → bilinen
-yollar sırasıyla otomatik aranır, bulunursa yalnızca onaylatılır — ve cihaz adı
-(`CLIENT_ID`; varsayılan öneri bilgisayar adı, Enter = kabul). Sihirbazı sonradan
-tekrar çalıştırmak için `--setup`.
-
-Her başlangıçta backend'e hızlı bir `GET /api/v1/players` doğrulaması atılır; yanlış
-anahtar/adres ilk saniyede Türkçe raporlanır (program bu yüzden durmaz).
+açılışta interaktif olarak sorar: backend adresi (varsayılan canlı URL), LoL klasörü —
+önce kayıt defteri → Riot metadata → bilinen yollar sırasıyla otomatik aranır, bulunursa
+yalnızca onaylatılır — ve cihaz adı (`CLIENT_ID`; varsayılan öneri bilgisayar adı,
+Enter = kabul). **API anahtarı sorulmaz** (GÖREV 41); ardından hesapla giriş yapılır.
+Sihirbazı sonradan tekrar çalıştırmak için `--setup`.
 
 ## Çalıştırma
 
@@ -67,11 +71,16 @@ Argümansız çalıştırma **tkinter penceresini** açar (sıfır ek bağımlı
 - **Gömülü log alanı** — normalde terminale düşen tüm log satırları pencerenin
   içinde akar (logging handler → thread-safe kuyruk → Text widget). En eski
   satırlar 1500'ü aşınca kırpılır.
-- **Grup bandı (GÖREV 36)** — `Grup:` seçicisi (seçim kalıcıdır) + `Grup Ekle` ·
-  `Yeniden Adlandır` · `Grubu Sil`. Bkz. [Çoklu grup](#çoklu-grup-görev-36).
+- **Hesap bandı** — giriş yoksa giriş paneli; giriş varsa e-posta + gruplar (oyuncu adın,
+  admin olduğun gruplarda "yönetici") + `Çıkış`.
+- **Grup bandı** — `Grup:` seçicisi: hesabının grupları (seçim kalıcıdır). GÖREV 41'den
+  beri anahtar profili ekleme/adlandırma/silme düğmeleri YOK.
 - **Düğmeler** — `Canlı Başlat/Durdur` · `Maçları Tara` (backfill) · `İlk Kurulum
-  Taraması` · `Eşyaları Doldur` · `Rolleri Doldur` · `Ayarlar`. Eşya/rol düğmeleri
-  **önce dry-run** koşar, özeti gösterir ve yalnızca "Uygula" onayıyla gerçeğini koşar.
+  Taraması` · `Ayarlar` · sağda gelişmiş `Yeni grup kurulumu (anahtarla)...`.
+  `Eşyaları Doldur` / `Rolleri Doldur` GÖREV 41'de kalktı (uçlar grup admini rolüne
+  geçti; admin rol düzeltmesini sitedeki Yönetim sekmesinden yapar, CLI komutları duruyor).
+- **Gönderim durumu** — her gönderilen maç için log'da ve durum bandındaki son maç
+  satırında `onay bekliyor` / `işlendi` / `reddedilmiş`.
 - **Sarı güncelleme bandı** — açılışta GitHub Releases'e tek bir istek atılır;
   yeni sürüm varsa "Yeni sürüm X.Y.Z — İndir" görünür ve düğme
   `https://github.com/TeomanAgir/lol-balance/releases/latest` adresini tarayıcıda
@@ -100,7 +109,8 @@ py -m collector --console
 `--console`, GÖREV 16 öncesindeki argümansız davranışın **birebir aynısıdır**
 (pencere açılmaz, log terminale akar, Ctrl+C ile durur). Tüm diğer CLI komutları
 (`backfill`, `backfill-positions`, `backfill-items`, `--setup`, `--dry-run`,
-`--since`) da değişmeden terminalden çalışır.
+`--since`) da terminalden çalışır — GÖREV 41'den beri yalnız **hesapla giriş yapılmışken**
+(`login`/`logout`/`--setup` hariç); giriş yoksa komut ne yapılacağını söyleyip çıkar.
 
 - `gameflow-phase`'i poll'lar; `EndOfGame` fazına **geçişte** bir kez tetiklenir
   (aynı maç için gameId ile dedupe — restart'a dayanıklı, `raw_archive/` üzerinden).
@@ -182,6 +192,9 @@ py -m collector backfill-positions --dry-run   # ne gönderileceğini göster
 py -m collector backfill-positions             # backend'e yaz
 ```
 
+> **GÖREV 41:** `PUT /matches/{id}/positions` grup admini rolü ister. Admin olmayan
+> hesapta ilk maçta 403 alınır; komut "yalnız grup yöneticisi" mesajıyla durur.
+
 `raw_archive/` altındaki **daha önce toplanmış** maçların rollerini çözüp canlı
 backend'e yazar (LCU client'a ihtiyaç duymaz). Arşivde iki format bulunur ve ikisi de
 desteklenir: backfill'den gelen match-history kaydında açık position alanı yoktur
@@ -202,6 +215,8 @@ Komut idempotenttir, tekrar tekrar koşturulabilir.
 py -m collector backfill-items --dry-run   # ne gönderileceğini göster
 py -m collector backfill-items             # backend'e yaz
 ```
+
+> **GÖREV 41:** rol backfill'i gibi yalnız grup admini (aksi 403 → anlaşılır mesajla durur).
 
 Rol backfill'inin birebir aynı deseni, tek fark taşınan veri: `raw_archive/` altındaki
 maçların **maç sonu envanterlerini** canlı backend'e yazar (GÖREV 14; LCU client'a
@@ -262,6 +277,10 @@ roller web UI'daki maç detayından düzeltilir (`PUT /matches/{id}/positions`).
 
 ## Çoklu grup (GÖREV 36)
 
+> **GÖREV 41 notu:** aşağıdaki anahtar profilleri (`.env` `API_KEY` + `groups.json`) 0.4.0
+> içindir; 0.5.0'da normal işleyişte KULLANILMAZ (dosyalar silinmez). Hesap modunda
+> gruplar hesaptan gelir; **otomatik yönlendirme kuralı aynen geçerlidir**.
+
 Spec: `docs/ingest_contract.md` "Çoklu grup — collector tarafı". Backend'de grup = API
 anahtarı; collector birden fazla grubun anahtarını saklayıp her maçı doğru gruba yollar.
 Payload ve uçlar değişmez.
@@ -316,18 +335,51 @@ giriş yapılır; gruplar hesaptan gelir (`groups.json` / anahtar gerekmez).
   kalır, aynı oturumda o grup yeniden denenmez. **429**: bekleyip yeniden dener.
 - **Çıkış:** pencerede "Çıkış" ya da `python -m collector logout` — sunucudaki cihaz
   oturumu iptal edilmeye çalışılır, yerel `account.dat` her durumda silinir.
-- **Anahtar modu sürer:** giriş yapılmamış, `.env`'de `API_KEY` olan kurulum bugünkü gibi
-  çalışır (pencerede "Hesapla giriş yap" önerisi). Anahtar modundan kalan bekleyen
-  kayıtlar hesap modunda gönderilmez/silinmez (log uyarır); anahtar moduna dönülünce gider.
 - İlk açılış sihirbazı API anahtarı SORMAZ; ardından giriş paneli açılır.
+- Anahtar modunun akıbeti: bkz. aşağıdaki GÖREV 41 bölümü.
+
+## Hesap-öncelikli çalışma ve maç onayı (GÖREV 41, sürüm 0.5.0)
+
+Spec: `docs/admin_contract.md` §4, §5, §6, §10.
+
+- **Hesapla giriş tek yoldur.** Giriş yoksa pencere yalnız giriş panelini gösterir, CLI
+  komutları girişe yönlendirir. 0.4.0'dan yükselen (`.env`'de `API_KEY` olan) kurulum
+  anahtarla **sessizce çalışmaz**: giriş paneli bir geçiş notuyla açılır. `.env`,
+  `groups.json` ve outbox **silinmez, değiştirilmez** — yalnız kullanılmaz.
+- **Maçlar onaya düşer.** Gönderim yanıtı `{match_id|null, duplicate, status,
+  submission_id}`; `status` log'da ve durum bandında gösterilir: `onay bekliyor`
+  (`pending`), `işlendi` (`approved` — grup admini/süper yönetici gönderdiyse
+  kendiliğinden), `reddedilmiş` (`rejected`; aynı maç yeniden gönderilirse de öyle kalır).
+  Hiçbir akış `match_id`'nin dolu olmasına dayanmaz. Tarama özetleri durum dağılımını yazar.
+- **Gönderen maçta olmalı.** Backend, hesabın bağlı Riot hesaplarından hiçbiri maçta
+  değilse 403 verir. Collector LoL client'ta açık hesabın puuid'ini `auth/me`'deki bağlı
+  hesaplarla karşılaştırır ve bağlı değilse gönderimden ÖNCE uyarır (ör. bağlanmamış ikinci
+  hesap).
+- **Kalıcı retler (403):** "kendi maçın değil" ve "maç gönderme engeli" kayıtları yeniden
+  denenmez; `rejected/` altına taşınır, yanına sebep dosyası (`<maç>.reason.txt`) yazılır.
+  "Grubun üyesi değil" 403'ü ve 401 (oturum düştü / hesap askıya alındı) eskisi gibi
+  kaydı outbox'ta tutar. Askıya alınmış hesabın girişi ayrı mesajla reddedilir.
+- **Anahtar modundan kalan outbox** (`outbox/*.json`, `outbox/groups/<id>/*.json`): hesap
+  modunda hesabın grupları üzerinden **otomatik yönlendirmeyle** (`MIN_KNOWN` eşiği, tek
+  grupta da) gönderilir. Grubu belirlenemeyen kayıt yerinde kalır, sayısı log'a/pencereye
+  yazılır; hiçbir kayıt silinmez. Deneme en çok 5 dakikada bir yapılır (roster çekimi).
+- **Yeni grup kurulumu (anahtarla)** — gelişmiş düğme, yalnız üyelerinin henüz hesabı
+  olmayan YENİ bir grubu başlatmak için (hesapla giriş YAPMADAN da çalışır). Anahtar
+  girilir → anahtar doğrulanır (hatalıysa ya da grupta anahtar kapalıysa anlaşılır mesaj,
+  LCU taranmaz) → İlk Kurulum Taraması listesi → işaretlenenler anahtarla gönderilir.
+  Bu maçlar sitede **her zaman onay bekler ve "gönderen bilinmiyor"** görünür. Anahtar
+  hiçbir dosyaya yazılmaz; outbox kullanılmaz (gönderilemeyen sayılır, tarama
+  tekrarlanabilir); 401'de gönderim hemen durur.
 
 ## Teslimat garantisi (outbox)
 
 Gönderim başarısız olursa (ağ hatası / 5xx) payload `collector/outbox/`'a JSON olarak
 yazılır; başlangıçta ve her polling döngüsünde yeniden denenir, başarılı olunca dosya
-silinir (at-least-once delivery). Backend'in **reddettiği** payload'lar (401/422) tekrar
-denenmez, `collector/outbox/rejected/` altına taşınır — log'daki `detail` mesajına bakıp
-sorunu giderdikten sonra dosyayı `outbox/`'a geri taşıyarak yeniden deneyebilirsiniz.
+silinir (at-least-once delivery). Backend'in **reddettiği** payload'lar (422; hesap
+modunda 403 "kendi maçın değil"/engel) tekrar denenmez, kaydın dizinindeki `rejected/`
+altına taşınır ve yanına sebep dosyası (`<maç>.reason.txt`) yazılır — sorunu giderdikten
+sonra dosyayı bir üst klasöre geri taşıyarak yeniden deneyebilirsiniz. Hesap modunda 401
+(oturum) kaydı outbox'ta tutar; yeniden girişten sonra gönderilir.
 
 ## Windows başlangıcında otomatik çalıştırma (Task Scheduler)
 
@@ -410,6 +462,8 @@ collector/
   normalizer.py    # ham EOG / match-history → contract
   role_infer.py    # kısıt-çözümlü rol (position) tahmini
   sender.py        # backend POST + outbox retry
+  keysetup.py      # "Yeni grup kurulumu (anahtarla)": anahtar doğrulama + anahtarla gönderim (GÖREV 41)
+  account.py       # hesapla giriş: cihaz token'ı (DPAPI), auth/me, AuthState (GÖREV 39)
   groups.py        # çoklu grup: profiller (groups.json), yönlendirme kuralı, GroupRouter
   gui.py           # tkinter penceresi (tkinter YALNIZ burada)
   commands.py      # CLI/arayüz ortak komut katmanı

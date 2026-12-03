@@ -43,7 +43,9 @@ def test_idempotency_same_payload_twice(client, db):
     r2 = client.post("/api/v1/ingest/match", json=payload)
     assert r1.status_code == 201
     assert r2.status_code == 200
-    assert r2.json() == {"match_id": r1.json()["match_id"], "duplicate": True}
+    # GÖREV 41 (admin_contract §4.1): yanıta status + submission_id eklendi.
+    assert r2.json() == {"match_id": r1.json()["match_id"], "duplicate": True,
+                         "status": "approved", "submission_id": r1.json()["submission_id"]}
 
     conn = db()
     assert conn.execute("SELECT COUNT(*) c FROM matches").fetchone()["c"] == 1
@@ -184,7 +186,10 @@ def test_rename_in_new_match_updates_riot_id_and_display_name(client, db):
     assert row["display_name"] == "Teoman2"
 
 
-def test_rename_on_duplicate_refreshes_names_without_touching_match(client, db):
+def test_rename_on_duplicate_changes_nothing(client, db):
+    """GÖREV 41 (admin_contract §4.7, ingest_contract "İsim tazeleme" revizyonu):
+    duplicate gönderim artık ad TAZELEMEZ — ad yalnız bir gönderim onaylanıp
+    işlenirken tazelenir. Maç verisi de (önceki gibi) değişmez."""
     payload = make_payload()
     r1 = client.post("/api/v1/ingest/match", json=payload)
     assert r1.status_code == 201
@@ -201,12 +206,13 @@ def test_rename_on_duplicate_refreshes_names_without_touching_match(client, db):
         .fetchone()
     )
 
-    # Aynı source_game_id, yeni riot_id → duplicate ama isimler tazelenir.
+    # Aynı source_game_id, yeni riot_id → duplicate; isimler DEĞİŞMEZ.
     r2 = client.post(
         "/api/v1/ingest/match", json=_renamed_payload(payload["source_game_id"])
     )
     assert r2.status_code == 200
-    assert r2.json() == {"match_id": r1.json()["match_id"], "duplicate": True}
+    assert r2.json()["match_id"] == r1.json()["match_id"]
+    assert r2.json()["duplicate"] is True
 
     conn = db()
     assert conn.execute("SELECT COUNT(*) c FROM matches").fetchone()["c"] == 1
@@ -234,8 +240,8 @@ def test_rename_on_duplicate_refreshes_names_without_touching_match(client, db):
     )
 
     row = _player_by_puuid(conn)
-    assert row["riot_id"] == "Teoman2#EUW"
-    assert row["display_name"] == "Teoman2"
+    assert row["riot_id"] == "Teoman#TR1"
+    assert row["display_name"] == "Teoman"
 
 
 def test_custom_display_name_preserved_riot_id_still_refreshed(client, db):

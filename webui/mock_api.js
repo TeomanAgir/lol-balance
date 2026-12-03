@@ -320,19 +320,16 @@
   const err = (status, detail) => json({ detail }, status);
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // ── İdari anahtar (fix-2, api_contract "Admin anahtarı") ──
-  // Mock'ta SABİT SAHTE bir anahtar kullanılır; gerçek şifreyle ilgisi yoktur
-  // ve olamaz (repo public). Kontrol Paneli'ni mock modunda denemek için
-  // giriş ekranına bu değer yazılır.
-  const MOCK_ADMIN_KEY = "mock-admin-key";
-  // Gerçek backend'de ADMIN_KEY yapılandırılmamışsa uçlar 503 döner; mock'ta
-  // bu yolu denemek için aşağıdaki bayrak konsoldan true yapılabilir.
-  window.MOCK_ADMIN_KEY_MISSING = false;
+  // ── İdari uçlar: grup admini ROLÜ (GÖREV 41, admin_contract §3) ──
+  // X-Admin-Key kalktı. Oturumun hesabı seçili grubun (X-Group) admini ya da
+  // süper yönetici olmalı; aksi 403. (mockGroupAdmins / currentSession aşağıda.)
+  const isMockAdmin = (acct, group) => !!acct && (acct.is_sysadmin ||
+    mockGroupAdmins.some(x => x.group === group && x.account_id === acct.id));
   const adminGuard = (opts) => {
-    if (window.MOCK_ADMIN_KEY_MISSING)
-      return err(503, "Yönetim anahtarı sunucuda yapılandırılmamış (ADMIN_KEY); idari uçlar kapalı.");
-    const given = (opts.headers || {})["X-Admin-Key"];
-    if (given !== MOCK_ADMIN_KEY) return err(403, "Yönetim anahtarı eksik veya hatalı.");
+    const cur = currentSession();
+    if (!cur) return err(401, "Oturum gerekli; lütfen giriş yapın.");
+    if (!isMockAdmin(cur.account, (opts.headers || {})["X-Group"]))
+      return err(403, "Bu işlem grup yöneticisine özeldir.");
     return null;
   };
 
@@ -1545,6 +1542,303 @@
   const mockResets = [{ token: "mock-sifirla", account_id: 2, used: false }];
   const authFails = [];   // hız sınırı: başarısız denemelerin zaman damgaları (60 sn pencere)
 
+  // ── Süper yönetici paneli (GÖREV 41, admin_contract §6-§8) ──
+  // Ek hesaplar (şifre yine "mock-password"; e-postalar userNN@example.com kalıbı):
+  //   3 — main'de oyuncu 3, g2'de oyuncu 4; main grubunun admini
+  //   4 — main'de oyuncu 7; etkin "submit" engeli var
+  //   5 — main'de oyuncu 8; etkin "access" engeli var (giriş 403)
+  //   6 — hiçbir grupta oyuncusu yok (davet kullanılmış, oyuncu sonra silinmiş taklidi)
+  // Engel / başvuru / denetim kayıtları sayfa belleğinde yaşar (yenilemede sıfırlanır).
+  mockAccounts.push(
+    { id: 3, email: "user03@example.com", password: MOCK_PASSWORD, is_sysadmin: false,
+      members: [{ group: "main", player_id: 3 }, { group: "g2", player_id: 4 }] },
+    { id: 4, email: "user04@example.com", password: MOCK_PASSWORD, is_sysadmin: false,
+      members: [{ group: "main", player_id: 7 }] },
+    { id: 5, email: "user05@example.com", password: MOCK_PASSWORD, is_sysadmin: false,
+      members: [{ group: "main", player_id: 8 }] },
+    { id: 6, email: "user06@example.com", password: MOCK_PASSWORD, is_sysadmin: false, members: [] },
+  );
+  nextAccountId = 7;
+  const mockCreated = { 1: agoIso(40 * DAY), 2: agoIso(30 * DAY), 3: agoIso(20 * DAY),
+                        4: agoIso(12 * DAY), 5: agoIso(9 * DAY), 6: agoIso(2 * DAY) };
+  const mockLastLogin = { 1: agoIso(3 * MIN), 2: agoIso(5 * HOUR), 3: agoIso(DAY), 4: agoIso(4 * DAY),
+                          5: agoIso(9 * DAY), 6: null };
+  const mockGroupAdmins = [{ group: "main", account_id: 3 }];
+  const mockGroupSettings = { g3: { key_ingest_open: "0" } };
+  const mockPending = { main: { pending: 2, rejected: 1 }, g2: { pending: 0, rejected: 0 }, g3: { pending: 1, rejected: 0 } };
+  const mockBans = [
+    { id: 1, account_id: 4, kind: "submit", reason: "Uydurma maç gönderdi (test kaydı).",
+      created_at: agoIso(3 * DAY), lifted_at: null },
+    { id: 2, account_id: 5, kind: "access", reason: "Hesap paylaşımı <b>şüphesi</b> (kaçış testi).",
+      created_at: agoIso(2 * DAY), lifted_at: null },
+    { id: 3, account_id: 2, kind: "submit", reason: "Yanlışlıkla uygulandı.",
+      created_at: agoIso(8 * DAY), lifted_at: agoIso(7 * DAY) },
+  ];
+  let nextBanId = 4;
+  const mockBanRequests = [
+    { id: 1, group: "main", account_id: 2, requested_by: 3, kind: "submit",
+      reason: "Aynı maçı üç kez farklı rollerle gönderdi.", status: "open", created_at: agoIso(5 * HOUR) },
+    { id: 2, group: "main", account_id: 4, requested_by: 3, kind: "access",
+      reason: "Sohbette hakaret.", status: "open", created_at: agoIso(DAY) },
+    { id: 3, group: "main", account_id: 2, requested_by: 3, kind: "submit",
+      reason: "Yanlış alarm.", status: "dismissed", created_at: agoIso(9 * DAY) },
+    { id: 4, group: "main", account_id: 4, requested_by: 3, kind: "submit",
+      reason: "Uydurma maç.", status: "accepted", created_at: agoIso(4 * DAY) },
+  ];
+  // Denetim akışı: 60 satır (sayfalama denensin diye) + bir BİLİNMEYEN eylem
+  // ("future.something" — panel ham adıyla göstermeli).
+  const AUDIT_SEED = [
+    ["submission.create", "main", "submission:12", 3, { via_key: false }],
+    ["submission.auto_approve", "main", "submission:12", 3, { match_id: 42 }],
+    ["submission.approve", "main", "submission:11", 1, { match_id: 41 }],
+    ["submission.reject", "g3", "submission:4", 1, null],
+    ["match.void", "main", "match:40", 3, null],
+    ["match.positions", "main", "match:39", 3, { changed: 2 }],
+    ["group.admin_grant", "main", "account:3", 1, null],
+    ["group.settings", "g3", null, 1, { key_ingest_open: false }],
+    ["ban.create", null, "account:4", 1, { ban_id: 1, kind: "submit", reason: "Uydurma maç gönderdi (test kaydı)." }],
+    ["ban_request.create", "main", "account:2", 3, { request_id: 1, kind: "submit" }],
+    ["invite.bulk", "g2", null, 1, { count: 3, invite_ids: [4, 5, 6] }],
+    ["account.reset_link", null, "account:2", 1, null],
+    ["future.something", "g2", "widget:9", null, { note: "<i>bilinmeyen eylem</i>" }],
+  ];
+  const mockAudit = [];
+  for (let i = 0; i < 60; i++) {
+    const s = AUDIT_SEED[i % AUDIT_SEED.length];
+    mockAudit.push({ id: i + 1, at: agoIso((60 - i) * 3 * HOUR), action: s[0], group: s[1],
+                     target: s[2], actor_id: s[3], detail: s[4] });
+  }
+  // Gönderimler (GÖREV 41, §4): üç senaryo — (1) bekleyen, oturumla gönderilmiş
+  // (gönderen: Baran), (2) bekleyen, API anahtarıyla gelmiş ve iki YENİ oyunculu
+  // (PlayerNN#FAKE kalıbı), (3) reddedilmiş. Önizleme = mevcut bir maçın
+  // kopyası; rating değişimi null, rulet null. Üç grupta da aynı veri.
+  function mkPreview(src, playedAt, newSlots) {
+    const m = JSON.parse(JSON.stringify(src));
+    m.played_at = playedAt;
+    m.source_game_id = "mock-sub-" + playedAt;
+    m.roulette = null;
+    m.participants.forEach((pp, i) => {
+      pp.rating_change = null;
+      pp.is_new_player = false;
+      // §4.3 (W3): HER katılımcı puuid taşır (gövdede yoksa null). Mock'ta
+      // puuid'siz oyuncu (NO_PUUID: elle eklenmiş) null kalır → rolü kilitli.
+      pp.puuid = NO_PUUID.has(pp.player_id) ? null : "mock-puuid-" + pp.player_id;
+      if (newSlots.includes(i)) {
+        const n = 15 + newSlots.indexOf(i);
+        Object.assign(pp, { player_id: null, is_new_player: true, display_name: `Player${n}`,
+                            riot_id: `Player${n}#FAKE`, puuid: `mock-puuid-new-${n}` });
+      }
+    });
+    return m;
+  }
+  const mockSubs = [
+    { id: 1, state: "pending", via_key: false, sender_ids: [2], created_at: agoIso(2 * HOUR),
+      played_at: agoIso(3 * HOUR), decided_at: null, match_id: null },
+    { id: 2, state: "pending", via_key: true, sender_ids: [], created_at: agoIso(5 * HOUR),
+      played_at: agoIso(6 * HOUR), decided_at: null, match_id: null, newSlots: [2, 7] },
+    { id: 3, state: "rejected", via_key: false, sender_ids: [4], created_at: agoIso(3 * DAY),
+      played_at: agoIso(3 * DAY + HOUR), decided_at: agoIso(2 * DAY), match_id: null },
+  ];
+  mockSubs.forEach((x, i) => { x.match = mkPreview(matches[i % matches.length], x.played_at, x.newSlots || []); });
+  const subRender = (x) => {
+    const m = x.match;
+    return { id: null, source_game_id: m.source_game_id, played_at: m.played_at, duration_s: m.duration_s,
+             winner_team: m.winner_team, status: x.state, roulette: null, submission_id: x.id,
+             participants: m.participants.map(pp => {
+               const o = Object.assign({}, pp);
+               delete o.riot_id;
+               return o;
+             }) };
+  };
+  const subSenders = (x) => x.sender_ids.map(aid => {
+    const a = mockAccounts.find(y => y.id === aid);
+    const mb = a && a.members[0];
+    return { puuid: "mock-puuid-" + (mb ? mb.player_id : aid), display_name: acctName(aid),
+             profile_id: aid, sent_at: x.created_at };
+  });
+
+  function auditPush(actorId, action, group, target, detail) {
+    mockAudit.push({ id: mockAudit.length + 1, at: nowIso(), action, group: group || null,
+                     target: target || null, actor_id: actorId, detail: detail || null });
+  }
+  // Hesabın görünen adı: tercih edilen gruptaki oyuncu adı, yoksa ilk oyuncu adı.
+  const acctName = (id, prefer) => {
+    const a = mockAccounts.find(x => x.id === id);
+    if (!a) return null;
+    const m = a.members.find(x => x.group === prefer) || a.members[0];
+    return m ? pname(m.player_id) : null;
+  };
+  const activeBan = (id, kind) => mockBans.find(b => b.account_id === id && !b.lifted_at && (!kind || b.kind === kind));
+  const BAN_KINDS = ["submit", "access"];
+  function banGuard(body) {
+    if (!BAN_KINDS.includes(body.kind)) return err(422, `Geçersiz engel türü: ${JSON.stringify(body.kind)}.`);
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (!reason) return err(422, "Gerekçe boş olamaz.");
+    if (reason.length > 500) return err(422, "Gerekçe en çok 500 karakter olabilir.");
+    return null;
+  }
+  function createBan(actorId, accountId, kind, reason) {
+    const a = mockAccounts.find(x => x.id === accountId);
+    if (!a) return err(404, "Hesap bulunamadı.");
+    if (a.is_sysadmin) return err(422, "Süper yönetici engellenemez.");
+    if (activeBan(accountId, kind)) return err(409, "Bu hesabın bu türde etkin bir engeli zaten var.");
+    const b = { id: nextBanId++, account_id: accountId, kind, reason, created_at: nowIso(), lifted_at: null };
+    mockBans.push(b);
+    if (kind === "access") mockSessions.forEach(s => { if (s.account_id === accountId) s.revoked = true; });
+    auditPush(actorId, "ban.create", null, `account:${accountId}`, { ban_id: b.id, kind, reason });
+    return b;
+  }
+  const isRegisteredMember = (group, accountId) => {
+    const a = mockAccounts.find(x => x.id === accountId);
+    return !!a && a.members.some(m => m.group === group);
+  };
+  function sysOverview() {
+    const counts = { valid: 0, void: 0, roulette: 0 };
+    matches.forEach(m => { if (counts[m.status] != null) counts[m.status]++; });
+    const last = matches.reduce((acc, m) => (!acc || m.played_at > acc ? m.played_at : acc), null);
+    return {
+      groups: MOCK_GROUPS.map(g => ({
+        name: g.name, label: g.label, players: players.length,
+        registered: sysPlayers(g.name).filter(r => r.account).length,
+        matches: Object.assign({}, counts),
+        pending: mockPending[g.name].pending, rejected: mockPending[g.name].rejected,
+        last_match_at: last,
+        key_ingest_open: ((mockGroupSettings[g.name] || {}).key_ingest_open || "1") !== "0",
+        admins: mockGroupAdmins.filter(x => x.group === g.name)
+          .map(x => ({ profile_id: x.account_id, display_name: acctName(x.account_id, g.name) })),
+      })),
+      totals: {
+        accounts: mockAccounts.length,
+        active_bans: mockBans.filter(b => !b.lifted_at).length,
+        open_ban_requests: mockBanRequests.filter(r => r.status === "open").length,
+      },
+    };
+  }
+  function sysAccounts() {
+    return mockAccounts.map(a => {
+      const groups = [];
+      MOCK_GROUPS.forEach(g => {
+        const isAdmin = a.is_sysadmin || mockGroupAdmins.some(x => x.group === g.name && x.account_id === a.id);
+        const mine = a.members.filter(m => m.group === g.name);
+        mine.forEach(m => groups.push({ name: g.name, label: g.label, player_id: m.player_id,
+                                         display_name: pname(m.player_id), is_admin: isAdmin }));
+        if (!mine.length && a.is_sysadmin) groups.push({ name: g.name, label: g.label, player_id: null,
+                                                         display_name: null, is_admin: true });
+      });
+      const live = mockSessions.filter(s => s.account_id === a.id && !s.revoked);
+      return {
+        profile_id: a.id, email: a.email, is_sysadmin: a.is_sysadmin,
+        created_at: mockCreated[a.id] || nowIso(), last_login_at: mockLastLogin[a.id] || null,
+        links: [...new Set(a.members.map(m => m.player_id))].map(pid => ({
+          puuid: "mock-puuid-" + pid, riot_id: (players.find(p => p.id === pid) || {}).riot_id || null })),
+        groups,
+        bans: mockBans.filter(b => b.account_id === a.id && !b.lifted_at)
+          .map(b => ({ id: b.id, kind: b.kind, reason: b.reason, created_at: b.created_at })),
+        active_sessions: { web: live.filter(s => s.kind === "web").length,
+                           device: live.filter(s => s.kind === "device").length },
+      };
+    });
+  }
+  const banRow = (b) => {
+    const a = mockAccounts.find(x => x.id === b.account_id) || {};
+    return { id: b.id, profile_id: b.account_id, display_name: acctName(b.account_id), email: a.email || null,
+             kind: b.kind, reason: b.reason, created_at: b.created_at, lifted_at: b.lifted_at };
+  };
+  const requestRow = (r) => {
+    const a = mockAccounts.find(x => x.id === r.account_id) || {};
+    return { id: r.id, group: r.group, kind: r.kind, reason: r.reason, status: r.status, created_at: r.created_at,
+             target: { profile_id: r.account_id, display_name: acctName(r.account_id, r.group), email: a.email || null },
+             requested_by: r.requested_by == null ? null
+               : { profile_id: r.requested_by, display_name: acctName(r.requested_by, r.group) } };
+  };
+  function sysPanel(method, path, query, body, cur) {
+    const me = cur.account.id;
+    if (method === "GET" && path === "/sys/overview") return json(sysOverview());
+    if (method === "GET" && path === "/sys/accounts") return json(sysAccounts());
+    const ga = path.match(/^\/sys\/groups\/([^/]+)\/admins\/(\d+)$/);
+    if (ga && (method === "PUT" || method === "DELETE")) {
+      const g = MOCK_GROUPS.find(x => x.name === decodeURIComponent(ga[1]));
+      if (!g) return err(404, "Grup bulunamadı.");
+      const aid = Number(ga[2]);
+      const a = mockAccounts.find(x => x.id === aid);
+      if (!a) return err(404, "Hesap bulunamadı.");
+      const i = mockGroupAdmins.findIndex(x => x.group === g.name && x.account_id === aid);
+      if (method === "PUT") {
+        if (!a.is_sysadmin && !isRegisteredMember(g.name, aid)) return err(422, "Hesap bu grubun üyesi değil.");
+        if (i < 0) { mockGroupAdmins.push({ group: g.name, account_id: aid }); auditPush(me, "group.admin_grant", g.name, `account:${aid}`); }
+      } else if (i >= 0) {
+        mockGroupAdmins.splice(i, 1);
+        auditPush(me, "group.admin_revoke", g.name, `account:${aid}`);
+      }
+      return noBody(204);
+    }
+    const gs = path.match(/^\/sys\/groups\/([^/]+)\/settings$/);
+    if (gs && method === "PUT") {
+      const g = MOCK_GROUPS.find(x => x.name === decodeURIComponent(gs[1]));
+      if (!g) return err(404, "Grup bulunamadı.");
+      if (typeof body.key_ingest_open !== "boolean") return err(422, "En az bir ayar verilmelidir.");
+      mockGroupSettings[g.name] = Object.assign({}, mockGroupSettings[g.name], { key_ingest_open: body.key_ingest_open ? "1" : "0" });
+      auditPush(me, "group.settings", g.name, null, { key_ingest_open: body.key_ingest_open });
+      return noBody(204);
+    }
+    if (method === "GET" && path === "/sys/bans") {
+      const act = query.get("active");
+      const rows = mockBans.filter(b => act == null ? true : (act === "1" || act === "true") ? !b.lifted_at : !!b.lifted_at);
+      return json(rows.slice().sort((x, y) => y.id - x.id).map(banRow));
+    }
+    if (method === "POST" && path === "/sys/bans") {
+      const bad = banGuard(body);
+      if (bad) return bad;
+      const b = createBan(me, Number(body.profile_id), body.kind, body.reason.trim());
+      return b instanceof Response ? b : json({ id: b.id }, 201);
+    }
+    const lb = path.match(/^\/sys\/bans\/(\d+)$/);
+    if (lb && method === "DELETE") {
+      const b = mockBans.find(x => x.id === Number(lb[1]));
+      if (!b) return err(404, "Engel bulunamadı.");
+      if (!b.lifted_at) {
+        b.lifted_at = nowIso();
+        auditPush(me, "ban.lift", null, `account:${b.account_id}`, { ban_id: b.id, kind: b.kind });
+      }
+      return noBody(204);
+    }
+    if (method === "GET" && path === "/sys/ban-requests") {
+      const s = query.get("status");
+      if (s != null && !["open", "accepted", "dismissed"].includes(s)) return err(422, `Geçersiz durum: '${s}'.`);
+      return json(mockBanRequests.filter(r => s == null || r.status === s)
+        .slice().sort((x, y) => y.id - x.id).map(requestRow));
+    }
+    const br = path.match(/^\/sys\/ban-requests\/(\d+)\/(accept|dismiss)$/);
+    if (br && method === "POST") {
+      const r = mockBanRequests.find(x => x.id === Number(br[1]));
+      if (!r) return err(404, "Başvuru bulunamadı.");
+      if (r.status !== "open") return err(409, `Başvuru zaten sonuçlanmış (durum: ${r.status}).`);
+      if (br[2] === "dismiss") {
+        r.status = "dismissed";
+        auditPush(me, "ban_request.dismiss", r.group, `account:${r.account_id}`, { request_id: r.id });
+        return noBody(204);
+      }
+      const kind = body.kind != null ? body.kind : r.kind;
+      if (!BAN_KINDS.includes(kind)) return err(422, `Geçersiz engel türü: ${JSON.stringify(kind)}.`);
+      const b = createBan(me, r.account_id, kind, r.reason);
+      if (b instanceof Response) return b;
+      r.status = "accepted";
+      auditPush(me, "ban_request.accept", r.group, `account:${r.account_id}`, { request_id: r.id, ban_id: b.id, kind });
+      return json({ ban_id: b.id }, 201);
+    }
+    if (method === "GET" && path === "/sys/audit") {
+      const limit = Number(query.get("limit") || 20);
+      if (!(limit >= 1 && limit <= 100)) return err(422, "limit 1–100 olmalı.");
+      const before = query.get("before") ? Number(query.get("before")) : null;
+      const g = query.get("group"), a = query.get("action");
+      const rows = mockAudit.filter(r => (!g || r.group === g) && (!a || r.action === a) && (before == null || r.id < before))
+        .sort((x, y) => y.id - x.id).slice(0, limit);
+      return json(rows.map(r => ({ id: r.id, at: r.at, group: r.group, action: r.action, target: r.target,
+        detail: r.detail, actor: r.actor_id == null ? null : { profile_id: r.actor_id, display_name: acctName(r.actor_id, r.group) } })));
+    }
+    return null;
+  }
+
   const noBody = (status) => new Response(null, { status });
   const pname = (pid) => { const p = players.find(x => x.id === pid); return p ? p.display_name : "?"; };
   const accountOfPlayer = (group, pid) =>
@@ -1614,8 +1908,11 @@
     const out = [];
     MOCK_GROUPS.forEach(g => {
       const mine = acct.members.filter(m => m.group === g.name);
-      mine.forEach(m => out.push({ name: g.name, label: g.label, player_id: m.player_id, display_name: pname(m.player_id) }));
-      if (!mine.length && acct.is_sysadmin) out.push({ name: g.name, label: g.label, player_id: null, display_name: null });
+      const isAdmin = isMockAdmin(acct, g.name);   // GÖREV 41 §3: groups[].is_admin
+      mine.forEach(m => out.push({ name: g.name, label: g.label, player_id: m.player_id,
+                                    display_name: pname(m.player_id), is_admin: isAdmin }));
+      if (!mine.length && acct.is_sysadmin)
+        out.push({ name: g.name, label: g.label, player_id: null, display_name: null, is_admin: true });
     });
     return out;
   }
@@ -1632,7 +1929,9 @@
       invite: inv && !acct ? { id: inv.id, email: inv.email, created_at: inv.created_at, expires_at: inv.expires_at } : null,
     };
   });
-  const linkUrl = (kind, tok) => `${location.origin}${location.pathname}#${kind}=${tok}`;
+  // Bağlantı ana uygulamanın köküne gider (panelden üretilse de: /superadmin/ ayıklanır).
+  const linkUrl = (kind, tok) =>
+    `${location.origin}${location.pathname.replace(/superadmin\/(index\.html)?$/, "")}#${kind}=${tok}`;
   const newToken = () => "mock-" + Math.random().toString(36).slice(2, 12);
   function issueInvite(group, pid, email) {
     mockInvites.forEach(i => {   // bir puuid için en çok BİR etkin davet: yenisi eskisini iptal eder
@@ -1785,6 +2084,8 @@
       if (method === "POST" && path === "/auth/login") {
         const acct = mockAccounts.find(a => a.email.toLowerCase() === String(body.email || "").trim().toLowerCase());
         if (!acct || acct.password !== body.password) return authFail(401, "E-posta veya şifre hatalı.");
+        // admin_contract §6: "access" engeli şifre DOĞRU girildikten sonra 403.
+        if (activeBan(acct.id, "access")) return err(403, "Bu hesap askıya alındı.");
         openSession(acct);
         return noBody(204);
       }
@@ -1886,6 +2187,11 @@
     if (path.startsWith("/sys/")) {
       if (!cur) return err(401, "Oturum gerekli; lütfen giriş yapın.");
       if (!cur.account.is_sysadmin) return err(403, "Bu işlem sistem yöneticisine özeldir.");
+      // GÖREV 41 panel uçları (sorgu dizgisi ayrılarak)
+      const qi = path.indexOf("?");
+      const panel = sysPanel(method, qi < 0 ? path : path.slice(0, qi),
+        new URLSearchParams(qi < 0 ? "" : path.slice(qi + 1)), body, cur);
+      if (panel) return panel;
       if (method === "GET" && path === "/sys/groups") {
         return json(MOCK_GROUPS.map(g => {
           const rows = sysPlayers(g.name);
@@ -2054,8 +2360,118 @@
       return m ? json(matchWithProfiles(group, m)) : err(404, "Maç bulunamadı.");
     }
 
-    if (method === "GET" && path.startsWith("/matches"))
-      return json(matches.map(m => matchWithProfiles(group, m)));
+    // GÖREV 41 (§4.4): include_pending=1 → bekleyen gönderimler played_at
+    // sırasına harmanlanır (aynı anda bekleyen önce). Parametresiz yanıt aynı.
+    if (method === "GET" && path.startsWith("/matches")) {
+      const list = matches.map(m => matchWithProfiles(group, m));
+      if (!/[?&]include_pending=(1|true)(&|$)/.test(path)) return json(list);
+      const pend = mockSubs.filter(x => x.state === "pending").map(subRender);
+      return json(pend.concat(list).sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)
+        || (a.id == null ? -1 : 0) - (b.id == null ? -1 : 0)));
+    }
+
+    // ── Onay katmanı (GÖREV 41, admin_contract §4.4) ──
+    const subOne = path.match(/^\/submissions\/(\d+)$/);
+    if (method === "GET" && subOne) {
+      const sub = mockSubs.find(x => x.id === Number(subOne[1]));
+      if (!sub) return err(404, "Gönderim bulunamadı.");
+      const cur = currentSession();
+      const admin = !!cur && isMockAdmin(cur.account, group);
+      if (sub.state === "approved") return json({ state: "approved", match_id: sub.match_id });
+      if (sub.state === "rejected" && !admin) return err(404, "Gönderim bulunamadı.");
+      return json(Object.assign(subRender(sub), { senders: admin ? subSenders(sub) : null }));
+    }
+    const subList = path.match(/^\/admin\/submissions(?:\?(.*))?$/);
+    if (method === "GET" && subList) {
+      const denied = adminGuard(opts);
+      if (denied) return denied;
+      const st = new URLSearchParams(subList[1] || "").get("state") || "pending";
+      if (!["pending", "rejected"].includes(st)) return err(422, `Geçersiz durum: '${st}'. Geçerli: pending, rejected.`);
+      return json(mockSubs.filter(x => x.state === st)
+        .sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) || b.id - a.id)
+        .map(x => ({ submission_id: x.id, state: x.state, played_at: x.played_at, created_at: x.created_at,
+          decided_at: x.decided_at, via_key: x.via_key, auto_approved: false, senders: subSenders(x),
+          new_players: x.match.participants.filter(pp => pp.is_new_player)
+            .map(pp => ({ riot_id: pp.riot_id, display_name: pp.display_name })),
+          preview: subRender(x) })));
+    }
+    const subAct = path.match(/^\/admin\/submissions\/(\d+)\/(positions|approve|reject)$/);
+    if (subAct) {
+      const denied = adminGuard(opts);
+      if (denied) return denied;
+      const sub = mockSubs.find(x => x.id === Number(subAct[1]));
+      if (!sub) return err(404, "Gönderim bulunamadı.");
+      if (method === "PUT" && subAct[2] === "positions") {
+        if (sub.state === "approved") return err(409, "Gönderim zaten onaylanmış.");
+        let body = {};
+        try { body = JSON.parse(opts.body); } catch { /* gövde JSON değil */ }
+        const positions = (body && body.positions) || {};
+        const todo = [];
+        for (const [key, pos] of Object.entries(positions)) {
+          const part = sub.match.participants.find(pp =>
+            (/^\d+$/.test(key) && String(pp.player_id) === key) || (pp.puuid != null && pp.puuid === key));
+          if (!part) return err(422, `Oyuncu ${key} bu maçta yer almıyor.`);
+          if (pos !== null && !POS.includes(pos)) return err(422, `Geçersiz rol: ${pos}`);
+          todo.push([part, pos]);
+        }
+        todo.forEach(([part, pos]) => { part.position = pos; });
+        return json(Object.assign(subRender(sub), { senders: subSenders(sub) }));
+      }
+      if (method === "POST" && subAct[2] === "approve") {
+        if (sub.state === "approved") return err(409, "Gönderim zaten onaylanmış.");
+        // Onay = maç tablolarına yazılır; yeni oyuncular açılır (rating mock'ta null).
+        const m = JSON.parse(JSON.stringify(sub.match));
+        m.participants.forEach(pp => {
+          if (pp.is_new_player) {
+            const np = { id: Math.max(...players.map(x => x.id)) + 1, display_name: pp.display_name,
+              riot_id: pp.riot_id, puuid: pp.puuid, matches_played: 1,
+              rating: { mu: 25.0, sigma: 8.333, ordinal: 0.0, perf_avg: 1.0, score: 0.0 },
+              role_ratings: POS.reduce((acc, r) => { acc[r] = defaultRole(); return acc; }, {}) };
+            players.push(np);
+            pp.player_id = np.id;
+          }
+          delete pp.is_new_player; delete pp.puuid; delete pp.riot_id;
+        });
+        const match = Object.assign(m, { id: nextMatchId++, status: "valid", roulette: null });
+        matches.push(match);
+        matches.sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at));
+        Object.assign(sub, { state: "approved", match_id: match.id, decided_at: nowIso() });
+        return json({ match_id: match.id, status: "approved" });
+      }
+      if (method === "POST" && subAct[2] === "reject") {
+        if (sub.state !== "pending") return err(409, `Gönderim reddedilemez (durum: ${sub.state}).`);
+        Object.assign(sub, { state: "rejected", decided_at: nowIso() });
+        return noBody(204);
+      }
+    }
+
+    // Engelleme başvurusu (GÖREV 41, §6) — grup admini; e-posta YOK.
+    if (path === "/admin/ban-requests" && (method === "GET" || method === "POST")) {
+      const denied = adminGuard(opts);
+      if (denied) return denied;
+      if (method === "GET") {
+        return json(mockBanRequests.filter(r => r.group === group).slice().sort((a, b) => b.id - a.id)
+          .map(r => ({ id: r.id, target: { profile_id: r.account_id, display_name: acctName(r.account_id, group) },
+                       kind: r.kind, reason: r.reason, status: r.status, created_at: r.created_at,
+                       decided_at: r.status === "open" ? null : (r.decided_at || r.created_at) })));
+      }
+      let body = {};
+      try { body = JSON.parse(opts.body); } catch { /* gövde JSON değil */ }
+      const bad = banGuard(body);
+      if (bad) return bad;
+      const target = mockAccounts.find(a => a.id === Number(body.profile_id));
+      if (!target || !isRegisteredMember(group, target.id)) return err(422, "Hedef bu grubun kayıtlı üyesi değil.");
+      if (target.is_sysadmin) return err(422, "Süper yönetici engellenemez.");
+      if (mockBanRequests.some(r => r.group === group && r.account_id === target.id && r.status === "open"))
+        return err(409, "Bu hesap için bu grupta açık bir başvuru zaten var.");
+      const cur = currentSession();
+      const r = { id: Math.max(0, ...mockBanRequests.map(x => x.id)) + 1, group, account_id: target.id,
+                  requested_by: cur.account.id, kind: body.kind, reason: body.reason.trim(),
+                  status: "open", created_at: nowIso() };
+      mockBanRequests.push(r);
+      auditPush(cur.account.id, "ban_request.create", group, `account:${target.id}`, { request_id: r.id, kind: r.kind });
+      return json({ id: r.id }, 201);
+    }
 
     if (method === "POST" && path === "/balance") {
       const body = JSON.parse(opts.body);
@@ -2089,6 +2505,8 @@
     // ham ingest ve ana rating evreni etkilenmez.
     const posMatch = path.match(/^\/matches\/(\d+)\/positions$/);
     if (method === "PUT" && posMatch) {
+      const deniedPos = adminGuard(opts);   // GÖREV 41 §3: rol düzeltme admin rolüne geçti
+      if (deniedPos) return deniedPos;
       const match = matches.find(m => m.id === Number(posMatch[1]));
       if (!match) return err(404, "Maç bulunamadı.");
       let body = {};

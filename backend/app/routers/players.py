@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from rating import ROLES, Engine, Rating
 
 from ..config import Settings, get_settings
-from ..deps import get_db, require_admin_key
+from ..deps import AdminContext, get_db, require_group_admin
 from ..schemas import (
     LeaderboardPlayerOut,
     PlayerBadgesOut,
@@ -19,6 +19,7 @@ from ..schemas import (
     RatingOut,
     RoleRatingOut,
 )
+from ..services import audit
 from ..services.badges import player_badges
 from ..services.membership import profile_ids
 from ..services.player_stats import player_stats
@@ -207,42 +208,44 @@ def player_badge_list(
     return badges
 
 
-@router.post(
-    "/players", status_code=201, dependencies=[Depends(require_admin_key)]
-)
+@router.post("/players", status_code=201)
 def create_player(
     body: PlayerCreate,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     """Roster'a elle oyuncu ekler (api_contract §2).
 
-    fix-3: `X-Admin-Key` İSTER — giriş noktası Kontrol Paneli'dir. Collector
-    bu ucu KULLANMAZ (yalnız `GET /players` okur), bu yüzden korumaya alınması
-    arkadaşların exe'sini etkilemez.
+    Grup admini rolü İSTER (GÖREV 41; önceden fix-3 `X-Admin-Key`) — giriş
+    noktası Yönetim sekmesidir. Collector bu ucu KULLANMAZ.
     """
     with conn:
         cur = conn.execute(
             "INSERT INTO players (riot_id, display_name) VALUES (?, ?)",
             (body.riot_id, body.display_name),
         )
+    audit.record(settings, "player.create", actor_id=admin.actor_id,
+                 group=admin.group_name, target=f"player:{cur.lastrowid}",
+                 detail={"display_name": body.display_name, "riot_id": body.riot_id})
     return {"id": cur.lastrowid}
 
 
-@router.patch(
-    "/players/{player_id}", dependencies=[Depends(require_admin_key)]
-)
+@router.patch("/players/{player_id}")
 def patch_player(
     player_id: int,
     body: PlayerPatch,
+    admin: AdminContext = Depends(require_group_admin),
     conn: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     """Oyuncu adını düzeltir (api_contract §2).
 
-    fix-3: `X-Admin-Key` İSTER — ad düzeltme yalnız Kontrol Paneli'nden yapılır.
+    Grup admini rolü İSTER (GÖREV 41; önceden fix-3 `X-Admin-Key`).
     Collector bu ucu KULLANMAZ.
     """
     row = conn.execute(
-        "SELECT id FROM players WHERE id = ?", (player_id,)
+        "SELECT id, display_name FROM players WHERE id = ?", (player_id,)
     ).fetchone()
     if row is None:
         raise HTTPException(404, detail=f"Oyuncu bulunamadı: {player_id}.")
@@ -252,6 +255,9 @@ def patch_player(
                 "UPDATE players SET display_name = ? WHERE id = ?",
                 (body.display_name, player_id),
             )
+        audit.record(settings, "player.rename", actor_id=admin.actor_id,
+                     group=admin.group_name, target=f"player:{player_id}",
+                     detail={"from": row["display_name"], "to": body.display_name})
     updated = conn.execute(
         "SELECT id, display_name, riot_id FROM players WHERE id = ?", (player_id,)
     ).fetchone()

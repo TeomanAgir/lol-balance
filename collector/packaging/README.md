@@ -39,9 +39,11 @@ collector\packaging\.build_venv\Scripts\python.exe -m PyInstaller --noconfirm --
 
 ### Arkadaşa gönderirken
 
-- **Yalnız `LoLBalanceCollector.exe` dosyasını gönder.** Yanına `.env` KOYMA —
-  kendi API anahtarın ve klasör yolun sızmasın; exe ilk açılışta sihirbazla sorar.
-- API anahtarını ayrı kanaldan ilet (exe'nin içinde anahtar yoktur).
+- **Yalnız `LoLBalanceCollector.exe` dosyasını gönder.** Yanına `.env` / `account.dat`
+  KOYMA — klasör yolun ve girişin sızmasın; exe ilk açılışta sihirbazla sorar.
+- 0.5.0'dan (GÖREV 41) beri arkadaşın **kendi hesabıyla** giriş yapar (davet bağlantısıyla
+  açtığı site hesabı); API anahtarı gerekmez. Anahtar yalnız henüz kimsenin hesabı
+  olmayan yeni bir grubu başlatan kişiye, "Yeni grup kurulumu (anahtarla)" için verilir.
 - Exe imzasızdır: Windows SmartScreen "bilinmeyen yayımcı" uyarısı verir. Bu bilinen
   ve kabul edilmiş bir ödünleşimdir (bkz. `docs/CHANGE_REQUESTS.md`, GÖREV 5).
 
@@ -64,22 +66,29 @@ sabitlenmiştir (`collector/tests/test_packaging.py`).
 2. Çift tıkla — program penceresi açılır. İlk açılışta küçük kutularla sorar:
    - **Dil** → `tr` ya da `en`.
    - **Backend adresi** → boş bırakıp Tamam'a bas (varsayılan doğru adres).
-   - **API anahtarı** → Teoman'ın verdiği anahtarı yapıştır (Ctrl+V).
    - **LoL klasörü** → otomatik bulunur, doğruysa **Evet**.
    - **Cihaz adı** → boş bırakırsan bilgisayarının adı kullanılır.
-   Windows "Bilgisayarınız korundu" uyarısı verirse: **Ek bilgi → Yine de çalıştır**.
+   Ardından pencerede **site hesabınla giriş yap** (e-posta + şifre; şifre kaydedilmez).
+   Grupların hesabından gelir. Windows "Bilgisayarınız korundu" uyarısı verirse:
+   **Ek bilgi → Yine de çalıştır**.
 3. **Canlı Başlat**'a bas ve custom maçları oyna. Maç biter bitmez otomatik
-   gönderilir; olan biten pencerenin içindeki log alanında akar. Durdurmak için
-   **Canlı Durdur** ya da pencereyi kapat. Oyun akşamı başında tekrar aç.
+   gönderilir ve sitede **onay bekler** (grup yöneticisi onaylar; yönetici gönderdiyse
+   kendiliğinden işlenir) — log'da "onay bekliyor" / "işlendi" yazar. LoL client'ta site
+   hesabına bağlı Riot hesabınla oyna: bağlı olmayan hesabın maçları kabul edilmez
+   (pencere bunu önceden uyarır). Durdurmak için **Canlı Durdur** ya da pencereyi kapat.
+
+> **0.4.0'dan yükseltiyorsan:** yeni exe'yi eskisinin üzerine kopyala. Açılışta giriş
+> ekranı gelir; eski anahtar ayarın silinmez ama artık kullanılmaz. Gönderilememiş eski
+> maçlar girişten sonra kendiliğinden gönderilir.
 
 Penceredeki diğer düğmeler:
 
 | Düğme | Ne yapar |
 |---|---|
 | **Maçları Tara** | LoL client açıkken maç geçmişini geriye tarar (`--backfill` ile aynı) |
-| **Eşyaları Doldur** | Önce dry-run listeler, "Uygula" dersen eski maçların eşyalarını yükler |
-| **Rolleri Doldur** | Aynı dry-run→uygula deseni, roller için |
+| **İlk Kurulum Taraması** | Son 30+ günün custom maçlarını filtresiz listeler; işaretlediklerin seçili gruba gider |
 | **Ayarlar** | Kurulum sihirbazını yeniden çalıştırır (`--setup` ile aynı) |
+| **Yeni grup kurulumu (anahtarla)...** | GELİŞMİŞ: hesabı olmayan yeni bir grubu anahtarla başlatır; maçlar onay bekler, gönderen bilinmiyor görünür |
 
 Yeni bir sürüm çıkmışsa pencerenin üstünde **sarı bir bant** belirir; "İndir"
 düğmesi indirme sayfasını tarayıcıda açar (indirme otomatik DEĞİLDİR — yeni exe'yi
@@ -93,17 +102,18 @@ geçer. Yani exe'yi kapalı bırakmış olman maç kaybettirmez. Pencereyi başk
 ayarlayabilirsin; `CATCHUP_DAYS=0` bu taramayı kapatır. Tarama bir sebeple
 başarısız olursa canlı mod yine de başlar.
 
-Program açılırken backend'e bağlanıp anahtarı dener; bir sorun varsa ilk saniyede
-Türkçe yazar (`API anahtarı REDDEDİLDİ`, `Backend'e ULAŞILAMADI` gibi).
+Program açılırken hesabının gruplarını sunucudan tazeler; sunucuya ulaşamazsa son
+bilinen gruplarla devam eder ve bunu log'a yazar.
 
 ### Sık sorulanlar
 
 | Durum | Ne yapmalı |
 |---|---|
-| Yanlış anahtar/adres girdim | Exe'yi `--setup` ile çalıştır ya da yanındaki `.env`'i düzenle |
+| Yanlış adres girdim | Exe'yi `--setup` ile çalıştır ya da yanındaki `.env`'i düzenle |
+| "Kendi maçın değil" / "bağlı değil" uyarısı | LoL'de açık Riot hesabı site hesabına bağlı değil; sitedeki hesabından bağla ya da bağlı hesapla oyna |
 | Programı kapalıyken maç oynadım | Maçlar kaçmaz: exe açılışta son 14 günü kendi tarar; daha eskisi için `--backfill` |
-| Rolleri sonradan düzeltmek | Penceredeki **Rolleri Doldur** (ya da `backfill-positions --dry-run`) |
-| Eski maçlarda eşyalar görünmüyor | Penceredeki **Eşyaları Doldur** (ya da `backfill-items --dry-run`) |
+| Rolleri sonradan düzeltmek | Grup yöneticisi sitedeki Yönetim sekmesinden düzeltir (yönetici CLI'dan `backfill-positions` da koşabilir) |
+| Eski maçlarda eşyalar görünmüyor | Grup yöneticisi `backfill-items --dry-run` koşabilir |
 | Pencere hiç açılmıyor | Klasördeki `.env` bozulmuş olabilir; komut isteminden `LoLBalanceCollector.exe --setup` |
 
 Argümanlı çalıştırmak için klasörde bir komut istemi aç:

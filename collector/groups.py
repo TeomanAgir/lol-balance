@@ -27,6 +27,16 @@ GÖREV 39 — hesap modu (`account_settings`): profiller `GET /auth/me` gruplar�
 `outbox/account/<grup>/` (anahtar modu kayıtlarıyla karışmaz; eski exe oraya bakmaz).
 Yönlendirme kuralı (`choose_group`) ve router iki modda AYNIDIR; `seed_roster.json`
 iki modda da listedeki İLK profile eklenir.
+
+GÖREV 41 (admin_contract §10) — anahtar modu artık normal işleyişte KULLANILMAZ; anahtar
+modundan kalan outbox kayıtları (kök `outbox/*.json` + `outbox/groups/<id>/*.json`) hesap
+modunda GÖNDERİLİR (`GroupRouter._flush_legacy`):
+- Hedef, hesabın grupları üzerinden `choose_group` ile (MIN_KNOWN eşiği) seçilir — tek grupta
+  da eşik uygulanır (canlı moddaki "tek profil filtresiz" istisnası BURADA YOK): kaydın hangi
+  anahtarlı gruba ait olduğu artık bilinmez, eşik yanlış gruba gitmeyi önler.
+- Belirlenemeyen kayıt SİLİNMEZ, yerinde kalır; sayısı log'a/pencereye yazılır.
+- Kalıcı ret (403 "kendi maçın değil"/engel, 422) → kaydın kendi dizinindeki `rejected/`'a.
+- Roster çekimi pahalıdır: deneme en çok `LEGACY_RETRY_S`'de bir yapılır.
 """
 
 from __future__ import annotations
@@ -34,17 +44,21 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 import httpx
 
 from .config import Config
 from .i18n import msg
 from .roster import KnownRoster, fetch_players, load_seed_roster, roster_from_players
-from .sender import Sender, SendOutcome
+from .sender import Sender, SendOutcome, move_to_rejected
+
+#: GÖREV 41: anahtar modundan kalan outbox kayıtlarının yeniden deneme aralığı (sn).
+LEGACY_RETRY_S = 300.0
 
 log = logging.getLogger("collector.groups")
 
@@ -417,6 +431,7 @@ class GroupRouter:
         settings: Optional[GroupSettings] = None,
         *,
         transport: httpx.BaseTransport | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.config = config
         self.settings = settings if settings is not None else load_groups(config)
@@ -427,6 +442,12 @@ class GroupRouter:
         }
         self._roster_cache: dict[str, KnownRoster] = {}
         self._warned_orphans: set[str] = set()
+        self._clock = clock
+        #: GÖREV 41: anahtar modundan kalan kayıtların son deneme anı / son uyarılan sayı.
+        self._legacy_last_try: Optional[float] = None
+        self._legacy_warned: Optional[int] = None
+        #: Son gönderimin durumu (`Sender.last_status` ile aynı anlam).
+        self.last_status: Optional[str] = None
 
     # --- erişim ---
 
@@ -530,16 +551,26 @@ class GroupRouter:
                 "Sending %s to group '%s'",
                 payload.get("source_game_id", "?"), self.settings.label_of(target),
             )
-        return self._senders[target].send_or_outbox(payload)
+        sender = self._senders[target]
+        outcome = sender.send_or_outbox(payload)
+        self.last_status = sender.last_status
+        return outcome
 
     def flush_outbox(self) -> None:
         """Her profilin outbox'ı YALNIZ kendi anahtarıyla denenir; silinmiş profilin
-        kayıtları gönderilmez/silinmez, uyarılır (her grup için bir kez)."""
+        kayıtları gönderilmez/silinmez, uyarılır (her grup için bir kez).
+
+        Hesap modunda ardından anahtar modundan kalan kayıtlar yönlendirilerek gönderilir."""
         for profile in self.settings.profiles:
             try:
                 self._senders[profile.id].flush_outbox()
             except Exception as exc:  # noqa: BLE001 — bir grubun hatası diğerini durdurmaz
                 log.warning("Outbox flush failed for group '%s': %s", profile.label, exc)
+        if self.settings.account:
+            try:
+                self._flush_legacy()
+            except Exception as exc:  # noqa: BLE001 — eski kayıtlar canlı akışı bozmaz
+                log.warning("Could not send the records left from the API key setup: %s", exc)
         for orphan_id, count in orphan_outbox_counts(self.config, self.settings).items():
             if orphan_id in self._warned_orphans:
                 continue
@@ -549,8 +580,62 @@ class GroupRouter:
                 count, orphan_id,
             )
 
+    def _flush_legacy(self) -> None:
+        """GÖREV 41: anahtar modundan kalan kayıtları hesabın gruplarına yönlendirip gönderir.
+
+        Hedef = `choose_group` (MIN_KNOWN eşiği, tek grupta da). Belirlenemeyen kayıt
+        yerinde kalır (veri kaybı yok); oturum düşmüş/sunucu erişilemezse tur kesilir.
+        """
+        files = legacy_outbox_files(self.config)
+        if not files or not self.settings.profiles:
+            return
+        now = self._clock()
+        if self._legacy_last_try is not None and now - self._legacy_last_try < LEGACY_RETRY_S:
+            return
+        auth = getattr(self.config, "auth", None)
+        if auth is not None and auth.expired:
+            auth.refresh_if_expired()
+            if auth.expired:
+                return  # oturum düştü: yeniden girişten sonra denenir (zamanlayıcı ilerlemez)
+        self._legacy_last_try = now
+        rosters = self.build_rosters()
+        unroutable = 0
+        for path in files:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                log.error("Could not read outbox file, skipping: %s (%s)", path.name, exc)
+                continue
+            pairs = [
+                (participant.get("puuid"), participant.get("riot_id"))
+                for participant in (payload.get("participants") or [])
+                if isinstance(participant, dict)
+            ]
+            target = choose_group(
+                self.known_counts(pairs, rosters), self.config.min_known, self.selected_id
+            )
+            if target is None:
+                unroutable += 1
+                continue
+            sender = self._senders[target]
+            log.info(msg("groups.legacy_sending", game=payload.get("source_game_id", "?"),
+                         label=self.settings.label_of(target)))
+            outcome = sender.send(payload)
+            if outcome is SendOutcome.OK:
+                path.unlink(missing_ok=True)
+            elif outcome is SendOutcome.REJECTED:
+                move_to_rejected(path, sender.last_reason)
+            else:
+                break  # sunucu erişilemez / oturum düştü / üyelik yok: kalanlar sonra
+        if unroutable and unroutable != self._legacy_warned:
+            log.warning(msg("groups.legacy_unroutable", count=unroutable))
+        self._legacy_warned = unroutable
+
     def outbox_pending_count(self) -> int:
-        return sum(sender.outbox_pending_count() for sender in self._senders.values())
+        total = sum(sender.outbox_pending_count() for sender in self._senders.values())
+        if self.settings.account:
+            total += legacy_outbox_count(self.config)
+        return total
 
     def send_heartbeat(self, reason: str = "") -> bool:
         """Her profile ayrı heartbeat; biri hata verse diğerleri etkilenmez."""
@@ -580,17 +665,21 @@ def needs_router(config: Config, settings: GroupSettings) -> bool:
     return settings.is_multi or bool(orphan_outbox_counts(config, settings))
 
 
-def legacy_outbox_count(config: Config) -> int:
-    """Hesap modunda: anahtar modundan kalan bekleyen kayıtlar (`outbox/*.json` +
-    `outbox/groups/*/`). Hesap modu bunları GÖNDERMEZ (hedef grubu bilinmez, anahtar
-    kullanılmaz); silinmez, anahtar moduna dönülünce gönderilir."""
-    total = 0
+def legacy_outbox_files(config: Config) -> list[Path]:
+    """Anahtar modundan kalan bekleyen kayıtlar (`outbox/*.json` + `outbox/groups/*/*.json`),
+    `rejected/` alt dizinleri HARİÇ. GÖREV 41: hesap modunda yönlendirilerek gönderilirler."""
+    files: list[Path] = []
     try:
         if config.outbox_dir.is_dir():
-            total += sum(1 for p in config.outbox_dir.glob("*.json") if p.is_file())
+            files += sorted(p for p in config.outbox_dir.glob("*.json") if p.is_file())
         root = group_outbox_root(config)
         if root.is_dir():
-            total += sum(1 for p in root.glob("*/*.json") if p.is_file())
+            files += sorted(p for p in root.glob("*/*.json") if p.is_file())
     except OSError as exc:
-        log.debug("Could not count legacy outbox files: %s", exc)
-    return total
+        log.debug("Could not list legacy outbox files: %s", exc)
+    return files
+
+
+def legacy_outbox_count(config: Config) -> int:
+    """Anahtar modundan kalan bekleyen kayıt sayısı (bkz. `legacy_outbox_files`)."""
+    return len(legacy_outbox_files(config))

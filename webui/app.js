@@ -23,10 +23,6 @@
     sysProfileId: null,         // açık sistem profili (openSystemProfile; bu turda yer tutucu)
     sysProfileFrom: null,       // sistem profili hangi görünümden açıldı (null = sol panelden)
     sysProfileTab: null,        // yanan sekme için kök görünüm (sistem profilleri arası geçişte korunur)
-    // Kontrol Paneli şifresi (fix-2). BİLEREK localStorage/sessionStorage'a
-    // YAZILMAZ: yalnız bu sekmenin belleğinde yaşar, sayfa yenilenince silinir
-    // ve panel şifreyi yeniden sorar (api_contract "Admin anahtarı").
-    adminKey: "",
     roster: [],                 // GET /players sonucu
     board: [],                  // GET /leaderboard sonucu (harita ekranı, GÖREV 4)
     selected: new Set(),        // dengeleme seçimi (player_id)
@@ -58,20 +54,19 @@
   //     (geçersiz anahtar oturum olsa bile 401 üretirdi);
   //   · grup uçları X-Group taşır; /auth, /sys, /profiles grup istemez;
   //   · GET dışı HER istek X-Requested-With taşır (istek sahteciliği koruması);
-  //   · admin:true → idari uç: oturumun ÜSTÜNE X-Admin-Key (Kontrol Paneli
-  //     şifresi). adminKey argümanı yalnız şifre doğrulama anında verilir.
+  //   · idari uçların yetkisi HESABIN grup admini rolündedir (GÖREV 41,
+  //     admin_contract §3): ek başlık YOK, Kontrol Paneli şifresi kalktı.
   // 401 → oturum düştü: giriş ekranına dönülür. authFlow:true olan çağrılar
   // (giriş, davet, sıfırlama, /auth/me yoklaması) 401'i KENDİLERİ yorumlar.
   // 429 → hata nesnesi retryAfter (saniye) taşır, mesaj bekleme süresini söyler.
   const AC_GROUPLESS = /^\/(auth|sys|profiles)(\/|$)/;
   // group: X-Group'u bu çağrı için ezer (GÖREV 39 2. tur: vitrin düzenleyicisi
   // her grubun rozet ucunu KENDİ grubuyla çağırır; seçili grup değişmez).
-  async function api(path, { method = "GET", body, admin = false, adminKey, authFlow = false, group } = {}) {
+  async function api(path, { method = "GET", body, authFlow = false, group } = {}) {
     const headers = {};
     const xGroup = group !== undefined ? group : state.group;
     if (!AC_GROUPLESS.test(path) && xGroup) headers["X-Group"] = xGroup;
     if (method !== "GET") headers["X-Requested-With"] = "lol-balance";
-    if (admin) headers["X-Admin-Key"] = adminKey !== undefined ? adminKey : state.adminKey;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const doFetch = CONFIG.USE_MOCK ? window.mockFetch : window.fetch.bind(window);
     let res;
@@ -453,7 +448,7 @@
     if (e.key === "Escape") { sbCloseNav(true); return; }
     if (e.key !== "Tab") return;
     // Basit odak tuzağı: Tab sırası çekmecedeki düğmeler arasında döner.
-    const focusables = sbNav.querySelectorAll("button:not([disabled])");
+    const focusables = sbNav.querySelectorAll("button:not([disabled]), a[href]:not([hidden])");
     if (!focusables.length) return;
     const first = focusables[0], last = focusables[focusables.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -474,7 +469,7 @@
     matchdetail: loadMatchDetail, health: loadHealth, meta: loadMeta,
     faq: loadFaq, faqdetail: loadFaqDetail, pick: loadPick, matchup: loadMatchup,
     control: loadControl,
-    account: loadAccount, invites: loadInvites, sysprofile: loadSysProfile,
+    account: loadAccount, sysprofile: loadSysProfile,
   };
   // Sekmesi olmayan "detay" görünümleri (GÖREV 1: profil, GÖREV 4: harita) hangi sekmeyi
   // aktif tutar. İkisi de birden çok yerden açılır → geldiği görünümün sekmesi yanar,
@@ -541,7 +536,9 @@
   // (yeni zincir sıfırdan kurulur, bayat kare geri düğmesine karışmaz).
   // Mobil çekmece seçimden sonra kapanır (masaüstünde sbCloseNav no-op).
   // "Sistem profilim" (GÖREV 39) ortak giriş noktasından geçer: hep KENDİ profilim.
-  document.querySelectorAll(".sb-item").forEach(tb =>
+  // data-view taşımayan .sb-item (GÖREV 41: süper yönetici paneli bağlantısı)
+  // görünüm değil, düz sayfa bağlantısıdır → burada dinlenmez.
+  document.querySelectorAll(".sb-item[data-view]").forEach(tb =>
     tb.addEventListener("click", () => {
       clearBack();
       if (tb.dataset.view === "sysprofile") openSystemProfile(state.me ? state.me.profile_id : null, true);
@@ -3777,18 +3774,28 @@
       ? `${stats.kills}/${stats.deaths}/${stats.assists}`
       : null;
 
+  // GÖREV 41 (admin_contract §4.6): onay bekleyen / reddedilmiş gönderim etiketi.
+  const pendBadgeHtml = (status) => status === "rejected"
+    ? `<span class="pend-badge rejected">${esc(t("matches.rejected_badge"))}</span>`
+    : `<span class="pend-badge">${esc(t("matches.pending_badge"))}</span>`;
+
   async function loadMatches() {
     await fetchRoster();
     // Sözlükler bir kez yüklenir ve reject etmez; yoksa portreler yer tutucu
     // moduna düşer (maç listesi varlık yokluğunda BLOKE OLMAZ).
     await loadAssets();
-    const list = await api("/matches?limit=20");
-    state.matches = list;   // GÖREV 10: profil grafiğinden detaya atlarken önbellek
+    // GÖREV 41 (admin_contract §4.6): Geçmiş BEKLEYEN gönderimleri de gösterir
+    // (id null, status "pending", submission_id). Yalnız burada — diğer maç
+    // listesi çağrıları include_pending KULLANMAZ.
+    const list = await api("/matches?limit=20&include_pending=1");
+    // GÖREV 10: profil grafiğinden detaya atlarken önbellek — yalnız işlenmiş maçlar.
+    state.matches = list.filter(m => m.id != null);
     const box = $("#match-list");
     box.innerHTML = list.length ? "" : `<p class='empty'>${t("matches.empty")}</p>`;
 
     for (const m of list) {
       const voided = m.status === "void";
+      const pending = m.id == null;
       const teamCol = (team) => {
         const members = m.participants.filter(p => p.team === team)
           .sort((a, b) => roleOrder(a.position) - roleOrder(b.position));
@@ -3804,9 +3811,11 @@
                   ? rc.score_after - rc.score_before
                   : rc.mu_after - rc.mu_before)
               : null;
-            const deltaHtml = rc
-              ? `<span class="delta ${rcDelta >= 0 ? "up" : "down"}">${fmtDelta(rcDelta)}</span>`
-              : `<span class="delta none">—</span>`;
+            // Bekleyen maçta rating değişimi YOKTUR (§4.3): delta sütunu hiç basılmaz.
+            const deltaHtml = pending ? ""
+              : rc
+                ? `<span class="delta ${rcDelta >= 0 ? "up" : "down"}">${fmtDelta(rcDelta)}</span>`
+                : `<span class="delta none">—</span>`;
             // GÖREV 19: ham K/D/A adla delta ARASINDA ayrı (soluk) bir sütundur —
             // .p-who'nun içine girmez ki adın ellipsis'i KDA'yı kırpmasın; null'da
             // span hiç basılmaz (yer tutucu yok, satır eski haliyle çizilir).
@@ -3816,28 +3825,27 @@
             const me = isMe(p.player_id);
             return `<li${me ? ` class="ac-me"` : ""}>${mcRoleHtml(p.position)}` +
                    mcChampHtml(p.champion) +
-                   `<span class="p-who">${esc(p.display_name)}${me ? acMeTag() : ""}</span>${kdaHtml}${deltaHtml}</li>`;
+                   `<span class="p-who">${esc(p.display_name)}${me ? acMeTag() : ""}` +
+                   `${p.is_new_player ? " " + mdNewTagHtml() : ""}</span>${kdaHtml}${deltaHtml}</li>`;
           }).join("") + "</ul>";
       };
       // GÖREV 23: status üç değerlidir (valid | void | roulette). Rulet maçı
       // geçmişte RULET rozetiyle + kazanan etiketiyle görünür.
       // fix-2: HERKESE AÇIK void düğmesi bu karttan KALDIRILDI (yanlışlıkla
-      // void'lanan maç olayı) — void/unvoid yalnız şifre korumalı Kontrol
-      // Paneli'ndedir.
-      // fix-3: ROL DÜZENLEYİCİ de karttan kaldırıldı. Uç (PUT /positions)
-      // contract gereği admin anahtarı İSTEMEZ (collector backfill'i onu
-      // arkadaşların PC'sinden çağırıyor), ama "yanlış tıklayan arkadaş"
-      // riski arayüzü panele taşıyarak kapatılır (api_contract "Admin
-      // anahtarı" → bilinçli olarak açık kalanlar).
+      // void'lanan maç olayı) — void/unvoid yalnız Yönetim sekmesindedir.
+      // fix-3: ROL DÜZENLEYİCİ de karttan kaldırıldı; GÖREV 41'den beri uç
+      // (PUT /positions) da grup admini rolü ister (admin_contract §3).
       const isRoulette = m.status === "roulette";
       const winTag = `<span class="win-tag ${m.winner_team === 100 ? "blue" : "red"}">${m.winner_team === 100 ? t("matches.win_blue") : t("matches.win_red")}</span>`;
-      const headBadge = voided
+      const headBadge = pending
+        ? `<span class="mh-badges">${pendBadgeHtml(m.status)}${winTag}</span>`
+        : voided
         ? `<span class="void-badge">${t("matches.void_badge")}</span>`
         : isRoulette
           ? `<span class="mh-badges"><span class="rlt-badge">${t("roulette.badge")}</span>${winTag}</span>`
           : winTag;
       const card = document.createElement("article");
-      card.className = "match-card" + (voided ? " voided" : "");
+      card.className = "match-card" + (voided ? " voided" : "") + (pending ? " pending" : "");
       card.innerHTML =
         `<header class="match-head">
            <button class="md-open" type="button" title="${t("matches.open_detail")}">${fmtDate(m.played_at)} · ${fmtDuration(m.duration_s)}</button>
@@ -3848,11 +3856,12 @@
       // Karta tıklama maç detayını açar (GÖREV 8). Düğme içindeki tıklamalar
       // detayı AÇMAZ. Klavye erişimi başlıktaki .md-open düğmesindedir
       // (kartın kendisi odaklanabilir bir öğe değildir).
+      const open = () => (pending ? openPendingDetail(m) : openMatchDetail(m));
       card.addEventListener("click", (e) => {
         if (e.target.closest("button, select, label")) return;
-        openMatchDetail(m);
+        open();
       });
-      card.querySelector(".md-open").addEventListener("click", () => openMatchDetail(m));
+      card.querySelector(".md-open").addEventListener("click", open);
 
       box.appendChild(card);
     }
@@ -3920,8 +3929,8 @@
   // id = player_id (contract §3 katılımcı alanı): ad düğmesi profili buradan açar.
   const mdSide = (p, key) =>
     p ? { id: p.player_id, name: p.display_name, champ: p.champion, value: mdValue(p, key),
-          kda: kdaText(p.stats) }
-      : { id: null, name: "—", champ: null, value: null, kda: null };
+          kda: kdaText(p.stats), isNew: !!p.is_new_player }
+      : { id: null, name: "—", champ: null, value: null, kda: null, isNew: false };
 
   // KDA parçası (GÖREV 19) — oyuncu satırı ad hücresinin KALICI parçasıdır:
   // beş sekmenin ortak satır başlığında durur, sekme değişince kaybolmaz.
@@ -3972,8 +3981,14 @@
   // kimlik profile_id'den okunur: düğme data-profile taşır, "kendi satırım"
   // izleyenin profile_id'siyle eşleşir. Yalnız spDetailHtml çizim süresince doludur.
   let mdCtx = null;   // { profiles: Map(player_id → profile_id|null), me: profile_id }
+  // mdPlain (GÖREV 41): Yönetim › Onay kartında maç görünümü profil bağlantısız
+  // çizilir (inceleme kartından sayfa değişmez). Yalnız kart çizimi süresince true.
+  let mdPlain = false;
+  // Onay bekleyen maçta grupta YENİ açılacak oyuncu (player_id null,
+  // is_new_player): profil bağlantısı yok, küçük "yeni" işareti var.
+  const mdNewTagHtml = () => `<span class="md-new-tag">${esc(t("matches.new_player_tag"))}</span>`;
   function mdNameHtml(side, id, inner) {
-    if (id == null) return `<span class="md-name ${side}">${inner}</span>`;
+    if (id == null || mdPlain) return `<span class="md-name ${side}">${inner}</span>`;
     // GÖREV 39: kendi satırım (beş sekmede de aynı şablon → tek yerde işaretlenir).
     const pid = mdCtx ? mdCtx.profiles.get(id) : undefined;
     const mine = mdCtx ? pid != null && pid === mdCtx.me : isMe(id);
@@ -3997,12 +4012,13 @@
     return `<div class="md-row">
         <div class="md-row-names">
           ${mdNameHtml("blue", left.id,
-            esc(left.name) + (left.champ ? ` <span class="md-champ">· ${esc(left.champ)}</span>` : "")
+            esc(left.name) + (left.isNew ? " " + mdNewTagHtml() : "") + (left.champ ? ` <span class="md-champ">· ${esc(left.champ)}</span>` : "")
             + mdKdaHtml(left.kda, "blue"))}
           ${roleHtml}
           ${mdNameHtml("red", right.id,
             mdKdaHtml(right.kda, "red")
-            + (right.champ ? `<span class="md-champ">${esc(right.champ)} · </span>` : "") + esc(right.name))}
+            + (right.champ ? `<span class="md-champ">${esc(right.champ)} · </span>` : "") + esc(right.name)
+            + (right.isNew ? " " + mdNewTagHtml() : ""))}
         </div>
         <div class="md-bars">
           <span class="md-val left${mdLead(lv, rv)}">${star(isMax(lv))} ${mdFmt(stat, lv)}</span>
@@ -4113,8 +4129,10 @@
     const cell = (p, side) =>
       mdNameHtml(side, p ? p.player_id : null,
         side === "blue"
-          ? esc(p ? p.display_name : "—") + mdKdaHtml(p ? kdaText(p.stats) : null, "blue")
-          : mdKdaHtml(p ? kdaText(p.stats) : null, "red") + esc(p ? p.display_name : "—"));
+          ? esc(p ? p.display_name : "—") + (p && p.is_new_player ? " " + mdNewTagHtml() : "")
+            + mdKdaHtml(p ? kdaText(p.stats) : null, "blue")
+          : mdKdaHtml(p ? kdaText(p.stats) : null, "red") + esc(p ? p.display_name : "—")
+            + (p && p.is_new_player ? " " + mdNewTagHtml() : ""));
     return `<div class="md-row mb-row">
         <div class="md-row-names">
           ${cell(blue, "blue")}
@@ -4200,7 +4218,7 @@
       })
       .map(a => rlDetailRow(a, byId.get(a.player_id)));
     // fix-3: "Rulet bağlantısını çöz" düğmesi buradan KALDIRILDI — uç artık
-    // idaridir (POST /matches/{id}/roulette/unlink, X-Admin-Key) ve arayüzü
+    // idaridir (POST /matches/{id}/roulette/unlink, grup admini) ve arayüzü
     // Kontrol Paneli'nin Maçlar sekmesindedir.
     return `<section class="rlt-sec">
         <h3 class="ps-title">${t("roulette.section_title")}</h3>
@@ -4221,9 +4239,13 @@
           m.winner_team === 100 ? t("matches.win_blue") : t("matches.win_red")}</span>`;
     const rltTag = m.status === "roulette"
       ? ` <span class="rlt-badge">${t("roulette.badge")}</span>` : "";
+    // GÖREV 41: onay bekleyen / reddedilmiş gönderimin önizlemesi (id null) —
+    // maç numarası yoktur; rating değişimi alanları null'dır (zaten çizilmez).
+    const pend = m.id == null;
     const head =
       `<header class="md-head">
-         <div class="md-title">${t("matchdetail.title", { id: m.id })} — ${outcome}${rltTag}</div>
+         <div class="md-title">${pend ? esc(t(m.status === "rejected" ? "matchdetail.title_rejected" : "matchdetail.title_pending"))
+           : t("matchdetail.title", { id: m.id })} — ${outcome}${rltTag}${pend ? " " + pendBadgeHtml(m.status) : ""}</div>
          <div class="md-meta">${fmtDate(m.played_at)} · ${fmtDuration(m.duration_s)}</div>
        </header>`;
     const statbar =
@@ -4253,6 +4275,28 @@
        </div>`;
     return head + statbar + `<div class="md-graph">${rows}${mdTotalHtml(m, stat)}</div>` +
       keys + `<p class="md-hint">${t("matchdetail.hint")}</p>` + rltSec;
+  }
+
+  // Bekleyen maçın detayı (GÖREV 41, §4.4): GET /submissions/{id}. Bu arada
+  // onaylandıysa yanıt {state: "approved", match_id} → işlenmiş maç açılır;
+  // reddedildiyse üyeye 404 döner → liste tazelenir. Detayda admin'e özel
+  // düğme YOKTUR (onay yalnız Yönetim sekmesinde).
+  async function openPendingDetail(m) {
+    let d;
+    try {
+      d = await api(`/submissions/${Number(m.submission_id)}`);
+    } catch (e) {
+      if (e.status === 401) return;
+      toast(e.status === 404 ? t("matches.pending_gone") : e.message, e.status === 404 ? "warn" : "error");
+      if (e.status === 404 && currentView === "matches") loadMatches().catch(err => toast(err.message));
+      return;
+    }
+    if (d && d.state === "approved" && d.match_id != null) {
+      try { openMatchDetail(await api(`/matches/${Number(d.match_id)}`)); }
+      catch (e) { if (e.status !== 401) toast(e.message); }
+      return;
+    }
+    openMatchDetail(d);
   }
 
   // from: detayın hangi görünümden açıldığı — "matches" (Geçmiş kartı) ya da
@@ -4384,7 +4428,50 @@
       </article>`;
   }
 
+  // ── Collector indir (GÖREV 41, admin_contract §9.1) ───────────
+  // Düğme doğrudan GitHub'daki SON sürümün exe'sini indirir (sayfa açılmaz).
+  // Sürüm numarası tarayıcıdan GitHub API'siyle okunur: kimlik bilgisi/çerez
+  // TAŞIMAZ (credentials: "omit"), sonuç oturum boyunca bellekte önbelleklenir;
+  // okunamazsa (hız sınırı, ağ) sürüm yazısı GİZLENİR, düğme yine çalışır.
+  // Mock modunda GitHub'a istek atılmaz (sahte sürüm).
+  const DL_URL = "https://github.com/TeomanAgir/lol-balance/releases/latest/download/LoLBalanceCollector.exe";
+  const DL_API = "https://api.github.com/repos/TeomanAgir/lol-balance/releases/latest";
+  let dlVersionPromise = null;
+  function dlVersion() {
+    if (!dlVersionPromise) {
+      dlVersionPromise = CONFIG.USE_MOCK
+        ? Promise.resolve("v0.5.0-mock")
+        : window.fetch(DL_API, { credentials: "omit", referrerPolicy: "no-referrer",
+                                 headers: { Accept: "application/vnd.github+json" } })
+          .then(r => (r.ok ? r.json() : null))
+          .then(j => (j && typeof j.tag_name === "string" ? j.tag_name : null))
+          .catch(() => null);
+    }
+    return dlVersionPromise;
+  }
+  function dlHtml() {
+    return `<div class="dl-box">
+        <div class="dl-row">
+          <a class="btn-primary dl-btn" href="${DL_URL}" rel="noopener">${esc(t("dl.btn"))}</a>
+          <span class="dl-ver" hidden></span>
+        </div>
+        <p class="dl-note">${esc(t("dl.note"))}</p>
+      </div>`;
+  }
+  // Kutuyu çizer; sürüm gelince yazar (gelmezse gizli kalır).
+  function dlRender(slot) {
+    if (!slot) return;
+    slot.innerHTML = dlHtml();
+    dlVersion().then(v => {
+      const el = slot.querySelector(".dl-ver");
+      if (!el || !v) return;
+      el.textContent = t("dl.version", { v });
+      el.hidden = false;
+    });
+  }
+
   async function loadHealth() {
+    dlRender($("#dl-health"));
     const box = $("#health-body");
     const btn = $("#btn-health-refresh");
     const count = $("#health-count");
@@ -4425,31 +4512,26 @@
   $("#btn-health-refresh").addEventListener("click", () =>
     loadHealth().catch(e => toast(e.message)));
 
-  // ── 5) Kontrol Paneli (fix-2; iç düzen fix-3'te yeniden kuruldu) ──
-  // Şifre korumalı İDARİ yüzey (api_contract "Admin anahtarı"). Şifre YALNIZ
-  // bellekte (state.adminKey) yaşar: localStorage/sessionStorage'a BİLEREK
-  // yazılmaz, sayfa her yenilendiğinde yeniden sorulur. Doğrulama yan etkisiz
-  // GET /admin/ping (204) iledir; 503 = sunucuda ADMIN_KEY hiç yapılandırılmamış
-  // (şifre yanlış DEĞİL — ayrı mesaj), 403 = şifre yanlış.
+  // ── 5) Yönetim (eski Kontrol Paneli; fix-2/fix-3 iç düzeni, GÖREV 41 rolü) ──
+  // İDARİ yüzey. GÖREV 41 (admin_contract §3, §9.1): yetki HESABIN grup admini
+  // rolündedir (/auth/me → groups[].is_admin; süper yönetici her grupta admin).
+  // Şifre kapısı, bellekteki anahtar ve X-Admin-Key KALKTI. Menü girişi yalnız
+  // seçili grubun adminine görünür; adresle gelen admin olmayana düz "yetkin yok".
+  // Bütün admin işlemleri BU sayfadadır — başka ekranda admine özel düğme yok.
   //
   // fix-3 iç mimarisi (Teoman: "verileri rahat görebildiğimiz, sayfayı sürekli
   // aşağı kaydırmak zorunda olmadığımız bir yapı; geçmişteki TÜM maçlar"):
-  //   cp-top  — sticky başlık: yetkili rozeti + kilit + SEKME şeridi
+  //   cp-top  — sticky SEKME şeridi
   //   cp-pane — aynı anda TEK bölüm; uzun liste .cp-scroll içinde KENDİ
   //             alanında kayar, böylece sayfanın kendisi kısa kalır.
-  // Sekmeler: Maçlar · Oyuncular · Bakım. Seçili sekme, aramalar ve açık rol
+  // Sekmeler (GÖREV 41): Onay (varsayılan) · Reddedilenler · Maçlar · Oyuncular
+  // · Bakım · Meta · Engelleme başvurusu. Seçili sekme, aramalar ve açık rol
   // düzenleyici `cp` nesnesinde (bellekte) tutulur → panel yeniden çizilince
   // kullanıcı aynı yerde kalır.
   //
-  // Panelde toplanan eylemler ve yetki gereksinimleri (api_contract "Korunan
-  // uçların TAM listesi", fix-3):
-  //   void · unvoid · roulette/unlink · PATCH /players/{id} · admin/replay
-  //   admin/meta/status|refresh|history|activate (GÖREV 34, Meta sekmesi)
-  //     → X-Admin-Key ister (api çağrısında admin: true).
-  //   PUT /matches/{id}/positions (rol düzeltme)
-  //     → admin anahtarı İSTEMEZ (collector backfill-positions bu ucu
-  //       arkadaşların PC'sinden çağırıyor); yine de arayüzü artık YALNIZ
-  //       burada durur — "yanlış tıklayan arkadaş" riski böyle kapanır.
+  // Paneldeki uçların hepsi grup admini ister (require_group_admin): void ·
+  // unvoid · roulette/unlink · PUT positions · PATCH /players/{id} ·
+  // admin/replay · admin/meta/* · admin/submissions/* · admin/ban-requests.
   const CP_STATUS_KEY = {
     valid: "control.status_valid",
     void: "control.status_void",
@@ -4458,17 +4540,20 @@
   const cpStatusLabel = (s) => (CP_STATUS_KEY[s] ? t(CP_STATUS_KEY[s]) : s);
 
   const CP_TABS = [
+    { id: "approve", label: "control.tab_approve" },
+    { id: "rejected", label: "control.tab_rejected" },
     { id: "matches", label: "control.tab_matches" },
     { id: "players", label: "control.tab_players" },
     { id: "maint", label: "control.tab_maint" },
     { id: "meta", label: "control.tab_meta" },
+    { id: "banreq", label: "control.tab_banreq" },
   ];
   const CP_FILTERS = ["all", "valid", "void", "roulette"];
 
-  // Panel oturum durumu. BİLEREK state'e girmez: kilitlenince/sayfa yenilenince
-  // sıfırlanması doğru davranıştır (şifre de öyle yaşar).
+  // Panel oturum durumu. BİLEREK state'e girmez: grup değişimi sayfayı TAM
+  // yenilediği için sıfırlanması doğru davranıştır.
   const cp = {
-    tab: "matches",
+    tab: "approve",
     q: "",             // maç araması: oyuncu adı veya #id (istemci tarafı)
     status: "all",     // durum süzgeci: CP_FILTERS elemanı
     pq: "",            // oyuncu araması
@@ -4486,71 +4571,49 @@
     // fark tablosu ve "Güncelle" kapısı ondan okunur. Yazma/geri alma sonrası
     // check DÜŞER: fark, artık değişmiş etkin veriye göre bayattır.
     meta: { status: null, history: null, check: null, err: null },
+    // GÖREV 41 — onay katmanı (admin_contract §4.4): bekleyen / reddedilen
+    // gönderimler (null = henüz çekilmedi), kart başına stat seçimi, açık rol
+    // düzenleyicisi + taslağı (gönderim id → { anahtar: rol }; anahtar mevcut
+    // oyuncunun id'si), ret onayı bekleyen kart.
+    subs: { pending: null, rejected: null, err: "" },
+    subStat: {},
+    subRoleOpen: null,
+    subDraft: {},
+    subRejectAsk: null,
+    // Engelleme başvurusu (admin_contract §6): bu grubun başvuruları + form taslağı.
+    banreq: { list: null, err: "", draft: { target: "", kind: "submit", reason: "" } },
   };
   const cpMetaFresh = () => ({ status: null, history: null, check: null, err: null });
 
   // Aramada büyük/küçük harf katlaması dile duyarlıdır (TR'de I/İ tuzağı).
   const cpNorm = (v) => String(v == null ? "" : v).toLocaleLowerCase(uiLocale());
 
+  // Seçili grupta admin miyim (menü girişi + sayfa erişimi). Süper yönetici
+  // için backend is_admin'i zaten hep true döner; yine de açıkça sayılır.
+  function isGroupAdmin() {
+    const me = state.me;
+    if (!me) return false;
+    if (me.is_sysadmin) return true;
+    return (me.groups || []).some(g => g.name === state.group && g.is_admin === true);
+  }
+
   async function loadControl() {
     const box = $("#control-body");
-    if (!state.adminKey) { renderControlGate(box); return; }
+    if (!isGroupAdmin()) {
+      box.innerHTML = `<p class="empty cp-forbidden">${esc(t("control.forbidden"))}</p>`;
+      return;
+    }
     await renderControlPanel(box);
   }
 
-  // Yetki hatasında panel KİLİTLENİR: bellekteki şifre artık geçerli değildir
-  // (anahtar döndü ya da sunucu yapılandırması değişti) → giriş ekranına dön.
+  // Hata: mesaj toast'ta. 403 = bu arada adminlik kalktı → sayfa "yetkin yok"a
+  // döner (bellekteki /auth/me bayattır; yenileme rolü yeniden okur).
   function cpFail(e) {
-    if (e.status === 403 || e.status === 503) {
-      state.adminKey = "";
-      toast(e.status === 503 ? t("control.err_not_configured") : t("control.err_wrong"));
-      renderControlGate($("#control-body"));
-      return;
-    }
+    if (e.status === 401) return;   // giriş ekranı zaten açıldı
     toast(e.message);
-  }
-
-  function renderControlGate(box) {
-    box.innerHTML = `<form class="cp-gate" autocomplete="off">
-        <h2 class="cp-gate-title">${t("control.gate_title")}</h2>
-        <p class="cp-gate-desc">${t("control.gate_desc")}</p>
-        <input class="cp-gate-input" type="password" autocomplete="off"
-               placeholder="${esc(t("control.gate_placeholder"))}"
-               aria-label="${esc(t("control.gate_placeholder"))}" required>
-        <button class="btn-primary cp-gate-btn" type="submit">${t("control.gate_btn")}</button>
-        <p class="cp-gate-err" role="alert" hidden></p>
-      </form>`;
-    const form = box.querySelector(".cp-gate");
-    const input = box.querySelector(".cp-gate-input");
-    const btn = box.querySelector(".cp-gate-btn");
-    const errBox = box.querySelector(".cp-gate-err");
-    input.focus();
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const candidate = input.value;
-      if (!candidate) return;
-      btn.disabled = true;
-      btn.textContent = t("control.gate_checking");
-      errBox.hidden = true;
-      try {
-        // Aday şifre state'e YAZILMADAN denenir: yanlışsa bellekte iz kalmaz.
-        await api("/admin/ping", { admin: true, adminKey: candidate });
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = t("control.gate_btn");
-        errBox.hidden = false;
-        errBox.textContent =
-          err.status === 503 ? t("control.err_not_configured")
-            : err.status === 403 ? t("control.err_wrong")
-            : err.message;
-        input.select();
-        return;
-      }
-      state.adminKey = candidate;
-      input.value = "";           // DOM'da da kalmasın
-      toast(t("control.unlocked"), "ok");
-      renderControlPanel(box).catch(cpFail);
-    });
+    if (e.status === 403) {
+      $("#control-body").innerHTML = `<p class="empty cp-forbidden">${esc(t("control.forbidden"))}</p>`;
+    }
   }
 
   // ── Veri ──────────────────────────────────────────────────────
@@ -4558,13 +4621,21 @@
   // kapı arkasına alır. limit=200 contract'ın ÜST SINIRIDIR (api_contract §3:
   // "Kontrol Paneli tüm maçlar için üst sınırı kullanır"); 200 aşılırsa
   // sayfalama ayrı bir karardır, burada sessizce kırpma yapılmaz.
+  // GÖREV 41: bekleyen gönderimler de çekilir (Onay sekmesi varsayılandır ve
+  // sekme adındaki sayaç her tazelemede doğru kalmalı). Reddedilenler ve
+  // başvurular yalnız kendi sekmeleri açıldığında çekilir. Maç listesi
+  // include_pending KULLANMAZ: bekleyen maçlar yalnız Geçmiş'te görünür.
   async function cpFetchData() {
-    const [matches, players] = await Promise.all([
+    const [matches, players, pending] = await Promise.all([
       api("/matches?limit=200"),
       api("/players"),
+      api("/admin/submissions?state=pending"),
     ]);
     cp.matches = matches;
     cp.players = players;
+    cp.subs.pending = Array.isArray(pending) ? pending : [];
+    if (cp.tab === "rejected") await cpSubsFetch("rejected");
+    if (cp.tab === "banreq") await cpBanReqFetch();
   }
 
   // Takım özeti: rol sırasına göre adlar (maç kartlarındaki sırayla aynı kural).
@@ -4603,20 +4674,22 @@
   }
 
   // ── İskelet + sekmeler ────────────────────────────────────────
+  // Onay sekmesinin adı bekleyen sayısını taşır ("Onay (2)").
+  function cpTabLabel(tb) {
+    const n = tb.id === "approve" && cp.subs.pending ? cp.subs.pending.length : 0;
+    return n ? t("control.tab_count", { label: t(tb.label), n }) : t(tb.label);
+  }
+
   function cpShellHtml() {
     const tabs = CP_TABS.map(tb => {
       const on = tb.id === cp.tab;
       return `<button class="cp-tab${on ? " active" : ""}" type="button" role="tab"
                 id="cp-tab-${tb.id}" data-tab="${tb.id}" data-fk="tab-${tb.id}"
                 aria-selected="${on}" aria-controls="cp-pane"
-                tabindex="${on ? 0 : -1}">${t(tb.label)}</button>`;
+                tabindex="${on ? 0 : -1}">${esc(cpTabLabel(tb))}</button>`;
     }).join("");
     return `<div class="cp-shell">
         <div class="cp-top">
-          <div class="cp-head">
-            <span class="cp-badge">${t("control.unlocked_badge")}</span>
-            <button class="cp-lock" type="button" data-fk="lock">${t("control.lock_btn")}</button>
-          </div>
           <div class="cp-tabs" role="tablist" aria-label="${esc(t("control.tabs_aria"))}">${tabs}</div>
         </div>
         <div class="cp-pane" id="cp-pane" role="tabpanel" tabindex="-1"
@@ -4777,17 +4850,24 @@
       tb.classList.toggle("active", on);
       tb.setAttribute("aria-selected", String(on));
       tb.tabIndex = on ? 0 : -1;
+      const def = CP_TABS.find(x => x.id === tb.dataset.tab);
+      if (def) tb.textContent = cpTabLabel(def);
     });
     pane.setAttribute("aria-labelledby", "cp-tab-" + cp.tab);
     pane.innerHTML = cp.tab === "players" ? cpPlayersPaneHtml()
       : cp.tab === "maint" ? cpMaintPaneHtml()
         : cp.tab === "meta" ? cpMetaPaneHtml()
-          : cpMatchesPaneHtml();
+          : cp.tab === "approve" || cp.tab === "rejected" ? cpSubsPaneHtml(cp.tab)
+            : cp.tab === "banreq" ? cpBanReqPaneHtml()
+              : cpMatchesPaneHtml();
+    if (cp.tab === "approve" || cp.tab === "rejected") cpBindSubs(box);
     if (cp.tab === "matches") cpRenderList(box);
     else if (cp.tab === "players") cpRenderPlayers(box);
     // Meta verisi yoksa (ilk açılış / sekmeye dönüş / yeniden dene) çekilir;
     // yükleme bitince pane yeniden çizilir.
     else if (cp.tab === "meta" && !cp.meta.status && !cp.meta.err) cpMetaLoad(box);
+    else if (cp.tab === "rejected" && !cp.subs.rejected && !cp.subs.err) cpSubsLoad(box, "rejected");
+    else if (cp.tab === "banreq" && !cp.banreq.list && !cp.banreq.err) cpBanReqLoad(box);
   }
 
   async function renderControlPanel(box) {
@@ -4795,8 +4875,7 @@
     try {
       await cpFetchData();
     } catch (e) {
-      // Yetki hatasında cpFail giriş ekranını çizer; ağ/HTTP hatasında oturum
-      // hâlâ geçerlidir → ekran boş kalmasın, sebep yazılı dursun.
+      // Ekran boş kalmasın, sebep yazılı dursun (403'te cpFail "yetkin yok" çizer).
       box.innerHTML = `<p class='cp-none'>${esc(e.message)}</p>`;
       cpFail(e);
       return;
@@ -4867,24 +4946,78 @@
         .some(pid => cp.roleDraft[mid][pid] !== cpRoleOriginal(mid, pid)));
   }
 
+  // ── Sayfa içi onay kutusu (GÖREV 41 W3) ───────────────────────
+  // Yönetim sekmesinin BÜTÜN onayları buradan geçer; tarayıcının yerel onay
+  // kutusu kullanılmaz (otomasyonla doğrulamayı kilitler). cpAsk → Promise<bool>.
+  // Esc / Vazgeç / karartma tıkı = false. Odak kapanınca açan öğeye döner —
+  // cpAction odak kimliğini (data-fk) ondan okur.
+  let cpAskClose = null;
+  function cpAsk({ text, okKey = "control.ask_ok", danger = false }) {
+    if (cpAskClose) cpAskClose(false);
+    let back = $("#cp-ask");
+    if (!back) {
+      back = document.createElement("div");
+      back.id = "cp-ask";
+      back.className = "modal-backdrop";
+      back.hidden = true;
+      document.body.appendChild(back);
+    }
+    const opener = document.activeElement;
+    back.innerHTML =
+      `<div class="modal cp-ask" role="alertdialog" aria-modal="true"
+            aria-labelledby="cp-ask-title" aria-describedby="cp-ask-text">
+         <h2 id="cp-ask-title">${esc(t("control.ask_title"))}</h2>
+         <p id="cp-ask-text">${esc(text)}</p>
+         <div class="cp-ask-act">
+           <button type="button" class="cp-btn" data-ask="no">${esc(t("control.ask_cancel"))}</button>
+           <button type="button" class="cp-btn ${danger ? "cp-danger cp-ask-danger" : "cm-primary"}" data-ask="yes">${esc(t(okKey))}</button>
+         </div>
+       </div>`;
+    back.hidden = false;
+    // Yıkıcı onayda varsayılan odak Vazgeç'tedir (yanlışlıkla Enter'a karşı).
+    back.querySelector(`[data-ask="${danger ? "no" : "yes"}"]`).focus();
+    return new Promise((resolve) => {
+      const close = (val) => {
+        back.hidden = true;
+        back.innerHTML = "";
+        document.removeEventListener("keydown", onKey, true);
+        back.removeEventListener("click", onClick);
+        cpAskClose = null;
+        if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+      };
+      const onClick = (e) => {
+        if (e.target === back) { close(false); return; }
+        const b = e.target.closest("[data-ask]");
+        if (b) close(b.dataset.ask === "yes");
+      };
+      cpAskClose = close;
+      document.addEventListener("keydown", onKey, true);
+      back.addEventListener("click", onClick);
+    });
+  }
+
   // Yalnız rol seçimleri için onay (düzenleyiciyi kapatma / başka maçın
   // düzenleyicisini açma). Onaylanırsa taslak atılır, iptalde yerinde kalır.
-  function cpConfirmDropRoles() {
+  async function cpConfirmDropRoles() {
     if (!cpHasUnsavedRoles()) return true;
-    if (!confirm(t("control.unsaved_roles_confirm"))) return false;
+    if (!(await cpAsk({ text: t("control.unsaved_roles_confirm"), okKey: "control.ask_discard", danger: true }))) return false;
     cp.roleDraft = {};
     return true;
   }
 
   // Bölümü terk etme (sekme değişimi, paneli kilitleme): ad kutuları ve rol
   // seçimleri aynı onay kapısından geçer; hangisi kaydedilmemişse o söylenir.
-  function cpConfirmLeave(box) {
+  async function cpConfirmLeave(box) {
     const names = cpHasUnsavedNames(box);
     const roles = cpHasUnsavedRoles();
     if (!names && !roles) return true;
     const key = names && roles ? "control.unsaved_both_confirm"
       : roles ? "control.unsaved_roles_confirm" : "control.unsaved_confirm";
-    if (!confirm(t(key))) return false;
+    if (!(await cpAsk({ text: t(key), okKey: "control.ask_discard", danger: true }))) return false;
     cp.roleDraft = {};
     return true;
   }
@@ -4939,43 +5072,43 @@
     }
   }
 
-  function cpVoid(btn, matchId, box) {
-    if (!confirm(t("control.void_confirm", { id: matchId }))) return;
+  async function cpVoid(btn, matchId, box) {
+    if (!(await cpAsk({ text: t("control.void_confirm", { id: matchId }), okKey: "control.void_btn", danger: true }))) return;
     cpAction(btn, box, "control.working", async () => {
-      const res = await api(`/matches/${matchId}/void`, { method: "POST", admin: true });
+      const res = await api(`/matches/${matchId}/void`, { method: "POST" });
       toast(t("control.void_done", { id: matchId, replayed: res.matches_replayed }), "ok");
     });
   }
 
-  function cpUnvoid(btn, matchId, box) {
-    if (!confirm(t("control.unvoid_confirm", { id: matchId }))) return;
+  async function cpUnvoid(btn, matchId, box) {
+    if (!(await cpAsk({ text: t("control.unvoid_confirm", { id: matchId }), okKey: "control.unvoid_btn" }))) return;
     cpAction(btn, box, "control.working", async () => {
-      const res = await api(`/matches/${matchId}/unvoid`, { method: "POST", admin: true });
+      const res = await api(`/matches/${matchId}/unvoid`, { method: "POST" });
       toast(t("control.unvoid_done", { id: matchId, replayed: res.matches_replayed }), "ok");
     });
   }
 
   // Rulet bağını çözme (api_contract §4.5): maç valid olur ve HER İKİ evren
-  // backend'de auto-replay koşar. Uç fix-3'te idariye alındı → admin: true.
-  function cpUnlink(btn, matchId, box) {
-    if (!confirm(t("roulette.unlink_confirm"))) return;
+  // backend'de auto-replay koşar. Uç idaridir (GÖREV 41'den beri grup admini rolü).
+  async function cpUnlink(btn, matchId, box) {
+    if (!(await cpAsk({ text: t("roulette.unlink_confirm"), okKey: "roulette.unlink_btn", danger: true }))) return;
     cpAction(btn, box, "control.working", async () => {
       const res = await api(`/matches/${matchId}/roulette/unlink`,
-        { method: "POST", admin: true });
+        { method: "POST" });
       toast(t("roulette.unlink_done", { n: res.matches_replayed }), "ok");
     });
   }
 
-  function cpReplay(btn, box) {
-    if (!confirm(t("control.replay_confirm"))) return;
+  async function cpReplay(btn, box) {
+    if (!(await cpAsk({ text: t("control.replay_confirm"), okKey: "control.replay_btn" }))) return;
     cpAction(btn, box, "control.replay_running", async () => {
-      const res = await api("/admin/replay", { method: "POST", admin: true });
+      const res = await api("/admin/replay", { method: "POST" });
       toast(t("control.replay_done",
         { matches: res.matches_replayed, roles: res.role_matches_replayed }), "ok");
     });
   }
 
-  // Rol kaydetme: uç admin anahtarı İSTEMEZ (collector bağımlılığı), yalnız
+  // Rol kaydetme: GÖREV 41'den beri grup admini rolü ister (admin_contract §3);
   // arayüzü paneldedir. Rol evreni replay'i koştuğu için önbellekler düşer.
   function cpSaveRoles(btn, box, matchId) {
     const row = box.querySelector(`.cp-row[data-match="${matchId}"]`);
@@ -4997,7 +5130,7 @@
   }
 
   // Oyuncu adı düzeltme: PATCH /players/{id} fix-3'te İDARİ uç oldu
-  // (X-Admin-Key; admin: true olmadan 403 gelir). Panel yeniden ÇİZİLMEZ —
+  // (GÖREV 41: grup admini rolü; değilse 403). Panel yeniden ÇİZİLMEZ —
   // yalnız o satır ve bellekteki kopyalar güncellenir, kullanıcı listede kalır.
   async function cpSaveName(btn, box) {
     if (cp.busy) return;
@@ -5015,7 +5148,7 @@
     btn.textContent = t("common.saving");
     try {
       const res = await api(`/players/${pid}`,
-        { method: "PATCH", body: { display_name: name }, admin: true });
+        { method: "PATCH", body: { display_name: name } });
       input.dataset.original = res.display_name;
       input.value = res.display_name;
       const p = cp.players.find(x => String(x.id) === String(pid));
@@ -5039,7 +5172,7 @@
   // Üst şerit: durum pili + özet + "Kontrol et" (dry_run, yazmaz) + "Güncelle"
   // (yalnız başarılı kontrol sonrası açık; data-lock). Altında YÜKLÜ | KAYNAK
   // kartları, koridor başına fark tablosu (kendi yatay kaydırma kabında),
-  // uyarılar ve anlık görüntü listesi (geri al). Tüm uçlar admin: true;
+  // uyarılar ve anlık görüntü listesi (geri al). Tüm uçlar grup admini ister;
   // eylemler cpAction kalıbından geçer (meşgul kilidi, odak iadesi, cpFail).
   // Veri kaynağı rating'den bağımsızdır: hiçbir meta eylemi replay koşturmaz.
   const CM_LANES = ["top", "jungle", "middle", "bottom", "utility"];
@@ -5057,8 +5190,8 @@
 
   async function cpMetaFetch() {
     const [status, history] = await Promise.all([
-      api("/admin/meta/status", { admin: true }),
-      api("/admin/meta/history", { admin: true }),
+      api("/admin/meta/status"),
+      api("/admin/meta/history"),
     ]);
     cp.meta.status = status;
     cp.meta.history = history;
@@ -5258,7 +5391,7 @@
   function cpMetaCheck(btn, box) {
     cpAction(btn, box, "control.meta_checking", async () => {
       const res = await api("/admin/meta/refresh",
-        { method: "POST", admin: true, body: { dry_run: true } });
+        { method: "POST", body: { dry_run: true } });
       cp.meta.check = res;
       toast(t("control.meta_check_done", { patch: res.after ? res.after.patch : "—" }), "ok");
     });
@@ -5268,15 +5401,17 @@
   // reddinden sonra sunulur ve İKİ onay ister. already_current / guard_rejected
   // açık mesajla gösterilir; guard yanıtı check olarak saklanır (gerekçeler
   // fark tablosunun altında, force düğmesi şeritte belirir).
-  function cpMetaApply(btn, box, force) {
+  async function cpMetaApply(btn, box, force) {
     const chk = cp.meta.check;
     if (!chk) return;
     const patch = chk.after ? chk.after.patch : "—";
-    if (!confirm(t(force ? "control.meta_force_confirm" : "control.meta_apply_confirm", { patch }))) return;
-    if (force && !confirm(t("control.meta_force_confirm2"))) return;
+    if (!(await cpAsk({ text: t(force ? "control.meta_force_confirm" : "control.meta_apply_confirm", { patch }),
+      danger: !!force }))) return;
+    // Zorla yazma İKİ onay ister (ikincisi ayrı metinle).
+    if (force && !(await cpAsk({ text: t("control.meta_force_confirm2"), danger: true }))) return;
     cpAction(btn, box, "control.meta_writing", async () => {
       const res = await api("/admin/meta/refresh",
-        { method: "POST", admin: true, body: { dry_run: false, force: !!force } });
+        { method: "POST", body: { dry_run: false, force: !!force } });
       if (res.written) {
         cp.meta.check = null;
         toast(t("control.meta_apply_done",
@@ -5293,13 +5428,344 @@
   }
 
   // "Geri al": eski anlık görüntüyü etkinleştirir (tek UPDATE, rating'e dokunmaz).
-  function cpMetaActivate(btn, box, id) {
-    if (!confirm(t("control.meta_revert_confirm", { id }))) return;
+  async function cpMetaActivate(btn, box, id) {
+    if (!(await cpAsk({ text: t("control.meta_revert_confirm", { id }) }))) return;
     cpAction(btn, box, "control.working", async () => {
-      const res = await api(`/admin/meta/activate/${id}`, { method: "POST", admin: true });
+      const res = await api(`/admin/meta/activate/${id}`, { method: "POST" });
       cp.meta.check = null;   // fark artık başka bir etkin veriye göre
       toast(t("control.meta_revert_done", { id: res.active_id, patch: res.patch }), "ok");
     });
+  }
+
+  // ── Onay katmanı: Onay + Reddedilenler sekmeleri (GÖREV 41, admin_contract §4) ──
+  // Kart = bir gönderim: üst satır (gönderim no, oynanma, gönderilme), gönderenler
+  // (via_key → "API anahtarıyla geldi — gönderen bilinmiyor"), grupta YENİ
+  // açılacak oyuncular, rol düzeltme, Onayla / Reddet ve maçın TAM görünümü
+  // (matchDetailHtml'in kendisi; önizleme şekli GET /matches/{id} ile aynıdır).
+  // İstatistik alanı YOK: oyundan gelen veri elle düzeltilemez (§3).
+  // Ret, yerel onay kutusu yerine kart içinde iki adımlıdır (Reddet → Evet, reddet).
+  async function cpSubsFetch(kind) {
+    const rows = await api(`/admin/submissions?state=${kind}`);
+    cp.subs[kind] = Array.isArray(rows) ? rows : [];
+  }
+
+  async function cpSubsLoad(box, kind) {
+    try {
+      await cpSubsFetch(kind);
+      cp.subs.err = "";
+    } catch (e) {
+      cp.subs.err = e.message;
+      cpFail(e);
+    }
+    if (cp.tab === kind && box.querySelector(".cp-shell")) cpRenderPane(box);
+  }
+
+  function cpSubSendersHtml(s) {
+    if (s.via_key) return esc(t("control.sub_via_key"));
+    const list = s.senders || [];
+    if (!list.length) return esc(t("control.sub_no_sender"));
+    const names = list.map(x => esc(x.display_name || t("control.sub_unknown_name"))).join(", ");
+    return esc(t("control.sub_senders", { n: list.length })) + " " + names;
+  }
+
+  // Rol düzeltme (PUT /admin/submissions/{id}/positions, §4.4): anahtar
+  // katılımcının MEVCUT oyuncu id'si; yeni açılacak oyuncuda (player_id null)
+  // önizlemedeki `puuid`'i (§4.3, W3). puuid'i de null olan katılımcı (gövdede
+  // yoksa) anahtarsızdır → satır kilitli kalır, not yalnız o durumda görünür.
+  function cpSubRoleEditorHtml(s) {
+    const id = s.submission_id;
+    const draft = cp.subDraft[id] || {};
+    const rows = [...s.preview.participants]
+      .sort((a, b) => (a.team - b.team) || (roleOrder(a.position) - roleOrder(b.position)))
+      .map(p => {
+        const cur = p.position == null ? "" : p.position;
+        const key = p.player_id != null ? String(p.player_id) : (p.puuid ? String(p.puuid) : null);
+        const sel = key != null && Object.prototype.hasOwnProperty.call(draft, key) ? draft[key] : cur;
+        const opts = `<option value=""${sel === "" ? " selected" : ""}>—</option>` +
+          ROLES.map(r => `<option value="${r}"${sel === r ? " selected" : ""}>${esc(roleName(r))}</option>`).join("");
+        const lock = key == null
+          ? ` disabled title="${esc(t("control.sub_new_role_locked"))}"` : ` data-subkey="${esc(key)}"`;
+        return `<li class="re-row ${p.team === 100 ? "blue" : "red"}">
+            <span class="p-who">${esc(p.display_name)}${p.is_new_player ? " " + mdNewTagHtml() : ""}</span>
+            <select class="${sel === cur ? "" : "re-dirty"}" data-original="${esc(cur)}"${lock}
+                    aria-label="${esc(t("matches.role_select_aria", { name: p.display_name }))}">${opts}</select>
+          </li>`;
+      }).join("");
+    const locked = s.preview.participants.some(p => p.player_id == null && !p.puuid);
+    return `<div class="role-editor">
+        <ul class="re-list">${rows}</ul>
+        ${locked ? `<p class="cp-sec-note">${esc(t("control.sub_new_role_locked"))}</p>` : ""}
+        <button class="cp-btn cp-subrsave" type="button" data-sub="${id}"
+                data-fk="subrsave-${id}">${esc(t("matches.save_roles"))}</button>
+      </div>`;
+  }
+
+  function cpSubCardHtml(s, kind) {
+    const id = Number(s.submission_id);
+    const m = s.preview;
+    const newp = s.new_players || [];
+    const open = cp.subRoleOpen === id;
+    const acts = [`<button class="cp-btn cp-subroles" type="button" data-sub="${id}" data-fk="subroles-${id}"
+        aria-expanded="${open}">${esc(t(open ? "matches.close_editor" : "matches.edit_roles"))}</button>`];
+    if (cp.subRejectAsk === id) {
+      acts.push(`<span class="cp-no-act">${esc(t("control.sub_reject_ask"))}</span>`,
+        `<button class="cp-btn cp-danger cp-subno-yes" type="button" data-sub="${id}" data-fk="subnoyes-${id}">${esc(t("control.sub_reject_yes"))}</button>`,
+        `<button class="cp-btn cp-subno-no" type="button" data-sub="${id}" data-fk="subnono-${id}">${esc(t("control.sub_reject_no"))}</button>`);
+    } else {
+      acts.push(`<button class="cp-btn cm-primary cp-subok" type="button" data-sub="${id}" data-fk="subok-${id}">${esc(t("control.sub_approve"))}</button>`);
+      if (kind === "approve") acts.push(`<button class="cp-btn cp-danger cp-subno" type="button" data-sub="${id}" data-fk="subno-${id}">${esc(t("control.sub_reject"))}</button>`);
+    }
+    // Maç görünümü: profil bağlantısız (mdPlain) — inceleme kartından sayfa değişmez.
+    mdPlain = true;
+    let detail;
+    try { detail = matchDetailHtml(m, cp.subStat[id]); } finally { mdPlain = false; }
+    return `<article class="cp-row cp-sub" data-sub="${id}">
+        <div class="cp-row-head">
+          <span class="cp-mid">${esc(t("control.sub_no", { id }))}</span>
+          <span class="cp-date">${esc(fmtDate(s.played_at))}</span>
+          ${pendBadgeHtml(s.state)}
+          <span class="cp-date">${esc(t("control.sub_sent_at", { date: fmtDate(s.created_at) }))}</span>
+        </div>
+        <div class="cp-sub-info">
+          <p><b>${esc(t("control.sub_senders_label"))}</b> ${cpSubSendersHtml(s)}</p>
+          <p><b>${esc(t("control.sub_new_label"))}</b> ${newp.length
+            ? newp.map(x => `${esc(x.display_name)}${x.riot_id ? ` <span class="cp-date">${esc(x.riot_id)}</span>` : ""}`).join(", ")
+            : esc(t("control.sub_new_none"))}</p>
+        </div>
+        <div class="cp-row-act">${acts.join("")}</div>
+        ${open ? cpSubRoleEditorHtml(s) : ""}
+        <div class="cp-sub-md">${detail}</div>
+      </article>`;
+  }
+
+  function cpSubsPaneHtml(kind) {
+    const list = cp.subs[kind === "approve" ? "pending" : "rejected"];
+    const note = `<p class="cp-sec-note">${esc(t(kind === "approve" ? "control.approve_note" : "control.rejected_note"))}</p>`;
+    if (cp.subs.err && !list) return note + `<p class="cp-none">${esc(cp.subs.err)}</p>`;
+    if (!list) return note + `<p class="cp-none">${esc(t("common.loading"))}</p>`;
+    if (!list.length) {
+      return note + `<p class="cp-none">${esc(t(kind === "approve" ? "control.approve_empty" : "control.rejected_empty"))}</p>`;
+    }
+    return note + `<div class="cp-list cp-subs">${list.map(s => cpSubCardHtml(s, kind)).join("")}</div>`;
+  }
+
+  // Kartlardaki portreler ve BUILD ipuçları (maç detay ekranının bağlamaları).
+  function cpBindSubs(box) {
+    const pane = box.querySelector(".cp-pane");
+    if (!pane || !pane.querySelector(".cp-sub")) return;
+    ddBindImages(pane);
+    bindBuildTips(pane);
+  }
+
+  const cpSubFind = (id) =>
+    (cp.subs.pending || []).concat(cp.subs.rejected || []).find(s => Number(s.submission_id) === id);
+
+  // Onay / ret / rol sonrası: rating ve listeler değişti → cpAction önbellekleri
+  // düşürüp paneli tazeler. 409 (bu arada başkası karar verdi) anlatılır ve
+  // liste yine tazelenir; diğer hatalar cpFail'e gider.
+  function cpSubAction(btn, box, busyKey, run) {
+    cpAction(btn, box, busyKey, async () => {
+      try {
+        await run();
+      } catch (e) {
+        if (e.status !== 409) throw e;
+        toast(t("control.sub_conflict", { detail: e.message }), "warn");
+      }
+      cp.subRejectAsk = null;
+      if (cp.tab === "rejected" || cp.subs.rejected) cp.subs.rejected = null;
+      if (cp.tab === "rejected") await cpSubsFetch("rejected");
+    });
+  }
+
+  function cpSubSaveRoles(btn, box, id) {
+    const card = box.querySelector(`.cp-sub[data-sub="${id}"]`);
+    if (!card) return;
+    const positions = {};
+    card.querySelectorAll(".role-editor select[data-subkey]").forEach(sel => {
+      if (sel.value !== sel.dataset.original)
+        positions[sel.dataset.subkey] = sel.value === "" ? null : sel.value;
+    });
+    if (!Object.keys(positions).length) { toast(t("matches.no_changes"), "warn"); return; }
+    cpSubAction(btn, box, "common.saving", async () => {
+      await api(`/admin/submissions/${id}/positions`, { method: "PUT", body: { positions } });
+      toast(t("control.sub_roles_saved"), "ok");
+      cp.subRoleOpen = null;
+      delete cp.subDraft[id];
+    });
+  }
+
+  // true = olay işlendi (click delegasyonu).
+  function cpSubClick(btn, box) {
+    const card = btn.closest(".cp-sub");
+    if (!card) return false;
+    const id = Number(card.dataset.sub);
+    if (btn.classList.contains("md-statbtn")) {
+      cp.subStat[id] = btn.dataset.stat;
+      cpRenderPane(box);
+      cpRestoreFocus(box, "subroles-" + id);
+    } else if (btn.classList.contains("cp-subroles")) {
+      cp.subRoleOpen = cp.subRoleOpen === id ? null : id;
+      cpRenderPane(box);
+      cpRestoreFocus(box, "subroles-" + id);
+    } else if (btn.classList.contains("cp-subrsave")) {
+      cpSubSaveRoles(btn, box, id);
+    } else if (btn.classList.contains("cp-subok")) {
+      if (!cpSubFind(id)) return true;
+      cpSubAction(btn, box, "control.working", async () => {
+        const res = await api(`/admin/submissions/${id}/approve`, { method: "POST" });
+        delete cp.subDraft[id];
+        toast(t("control.sub_approved", { id: res.match_id }), "ok");
+      });
+    } else if (btn.classList.contains("cp-subno")) {
+      cp.subRejectAsk = id;
+      cpRenderPane(box);
+      cpRestoreFocus(box, "subnono-" + id);
+    } else if (btn.classList.contains("cp-subno-no")) {
+      cp.subRejectAsk = null;
+      cpRenderPane(box);
+      cpRestoreFocus(box, "subno-" + id);
+    } else if (btn.classList.contains("cp-subno-yes")) {
+      cpSubAction(btn, box, "control.working", async () => {
+        await api(`/admin/submissions/${id}/reject`, { method: "POST" });
+        delete cp.subDraft[id];
+        toast(t("control.sub_rejected"), "ok");
+      });
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  // ── Engelleme başvurusu (GÖREV 41, admin_contract §6) ─────────
+  // Hedef: grubun KAYITLI üyeleri (oyuncu listesindeki profile_id dolu olanlar;
+  // bir hesabın iki oyuncusu varsa tek seçenek). E-posta bu ekranda YOKTUR.
+  const BR_KINDS = ["submit", "access"];
+  const BR_REASON_MAX = 500;
+  const brKindLabel = (k) => (BR_KINDS.includes(k) ? t("control.br_kind_" + k) : String(k));
+  const brStatusLabel = (s) => (["open", "accepted", "dismissed"].includes(s) ? t("control.br_st_" + s) : String(s));
+
+  async function cpBanReqFetch() {
+    const rows = await api("/admin/ban-requests");
+    cp.banreq.list = Array.isArray(rows) ? rows : [];
+  }
+
+  async function cpBanReqLoad(box) {
+    try {
+      await cpBanReqFetch();
+      cp.banreq.err = "";
+    } catch (e) {
+      cp.banreq.err = e.message;
+      cpFail(e);
+    }
+    if (cp.tab === "banreq" && box.querySelector(".cp-shell")) cpRenderPane(box);
+  }
+
+  function cpBanReqTargets() {
+    const seen = new Map();
+    const mine = state.me ? state.me.profile_id : null;
+    cp.players.forEach(p => {
+      if (p.profile_id == null || p.profile_id === mine) return;
+      const prev = seen.get(p.profile_id);
+      seen.set(p.profile_id, prev ? prev + " / " + p.display_name : p.display_name);
+    });
+    return [...seen.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), uiLocale()));
+  }
+
+  function cpBanReqPaneHtml() {
+    const d = cp.banreq.draft;
+    const targets = cpBanReqTargets();
+    const opts = `<option value="">${esc(t("control.br_target_ph"))}</option>` +
+      targets.map(([pid, name]) => `<option value="${Number(pid)}"${String(pid) === d.target ? " selected" : ""}>${esc(name)}</option>`).join("");
+    const kinds = BR_KINDS.map(k => `<option value="${k}"${k === d.kind ? " selected" : ""}>${esc(brKindLabel(k))}</option>`).join("");
+    const form = `<form class="cp-brform" novalidate>
+        <p class="cp-sec-note">${esc(t("control.br_note"))}</p>
+        <label class="ac-lbl" for="cp-br-target">${esc(t("control.br_target"))}</label>
+        <select id="cp-br-target" class="cp-filter cp-br-target">${opts}</select>
+        <label class="ac-lbl" for="cp-br-kind">${esc(t("control.br_kind"))}</label>
+        <select id="cp-br-kind" class="cp-filter cp-br-kind">${kinds}</select>
+        <p class="cp-sec-note">${esc(t("control.br_kind_" + (BR_KINDS.includes(d.kind) ? d.kind : "submit") + "_desc"))}</p>
+        <label class="ac-lbl" for="cp-br-reason">${esc(t("control.br_reason"))}</label>
+        <textarea id="cp-br-reason" class="ac-input cp-br-reason" rows="3" maxlength="${BR_REASON_MAX}">${esc(d.reason)}</textarea>
+        <p class="ac-hint">${esc(t("control.br_reason_hint", { n: BR_REASON_MAX }))}</p>
+        <p class="ac-err cp-br-err" role="alert" hidden></p>
+        <button class="cp-btn cm-primary cp-brsend" type="button" data-fk="brsend">${esc(t("control.br_send"))}</button>
+      </form>`;
+    let list;
+    if (cp.banreq.err && !cp.banreq.list) list = `<p class="cp-none">${esc(cp.banreq.err)}</p>`;
+    else if (!cp.banreq.list) list = `<p class="cp-none">${esc(t("common.loading"))}</p>`;
+    else if (!cp.banreq.list.length) list = `<p class="cp-none">${esc(t("control.br_empty"))}</p>`;
+    else {
+      list = `<ul class="ac-list cp-brlist">${cp.banreq.list.map(r => `<li class="ac-row">
+          <div class="ac-row-main">
+            <span class="ac-row-nm">${esc((r.target && r.target.display_name) || t("control.sub_unknown_name"))}</span>
+            <span class="ac-st">${esc(brKindLabel(r.kind))}</span>
+            <span class="ac-st${r.status === "open" ? " ac-st-inv" : r.status === "accepted" ? " ac-st-reg" : ""}">${esc(brStatusLabel(r.status))}</span>
+          </div>
+          <div class="ac-row-sub">${esc(r.reason)}</div>
+          <div class="ac-row-sub">${esc(t("control.br_dates", { created: fmtDate(r.created_at),
+            decided: r.decided_at ? fmtDate(r.decided_at) : "—" }))}</div>
+        </li>`).join("")}</ul>`;
+    }
+    return form + `<h3 class="ps-title cp-br-title">${esc(t("control.br_list_title"))}</h3>` + list;
+  }
+
+  function cpBanReqClick(btn, box) {
+    if (!btn.classList.contains("cp-brsend")) return false;
+    const d = cp.banreq.draft;
+    const errBox = box.querySelector(".cp-br-err");
+    const fail = (msg) => { if (errBox) { errBox.textContent = msg; errBox.hidden = false; } };
+    const reason = d.reason.trim();
+    if (!d.target) { fail(t("control.br_err_target")); return true; }
+    if (!reason) { fail(t("control.br_err_reason")); return true; }
+    if (reason.length > BR_REASON_MAX) { fail(t("control.br_err_long", { n: BR_REASON_MAX })); return true; }
+    if (cp.busy) return true;
+    const fk = btn.dataset.fk;
+    cpSetBusy(box, true);
+    const label = btn.textContent;
+    btn.textContent = t("common.saving");
+    (async () => {
+      try {
+        await api("/admin/ban-requests",
+          { method: "POST", body: { profile_id: Number(d.target), kind: d.kind, reason } });
+        cp.banreq.draft = { target: "", kind: "submit", reason: "" };
+        toast(t("control.br_sent"), "ok");
+        await cpBanReqFetch();
+        cpRenderPane(box);
+      } catch (e) {
+        btn.textContent = label;
+        if (e.status === 401) return;
+        // 409 (açık başvuru var) ve 422 (kayıtlı üye değil, süper yönetici…) formda.
+        fail(e.message);
+      } finally {
+        cpSetBusy(box, false);
+        cpRestoreFocus(box, fk);
+      }
+    })();
+    return true;
+  }
+
+  // Sekme değişimi: kaydedilmemiş ad/rol varsa sayfa içi onaydan geçer.
+  async function cpSwitchTab(box, to) {
+    if (!(await cpConfirmLeave(box))) return;
+    cp.tab = to;
+    // Meta sekmesi her açılışta durumu yeniden çeker (başka sekmedeyken
+    // güncelleme koşmuş olabilir); son kontrol sonucu (check) korunur.
+    if (to === "meta") { cp.meta.status = null; cp.meta.history = null; cp.meta.err = null; }
+    // GÖREV 41: Reddedilenler ve başvurular her açılışta taze çekilir.
+    if (to === "rejected") { cp.subs.rejected = null; cp.subs.err = ""; }
+    if (to === "banreq") { cp.banreq.list = null; cp.banreq.err = ""; }
+    cpRenderPane(box);
+    const active = box.querySelector(".cp-tab.active");
+    if (active) active.focus({ preventScroll: true });
+  }
+
+  // Rol düzenleyicisini aç/kapat: kapatmak da BAŞKA maçınkini açmak da açık
+  // seçimleri atar → önce sayfa içi onay (iptalde seçimler yerinde kalır).
+  async function cpToggleRoles(box, id) {
+    if (!(await cpConfirmDropRoles())) return;
+    cp.roleOpen = cp.roleOpen === id ? null : id;
+    cpRenderList(box);
+    cpRestoreFocus(box, "roles-" + id);
   }
 
   // ── Olay delegasyonu ──────────────────────────────────────────
@@ -5312,23 +5778,13 @@
     if (!btn || !box.contains(btn) || btn.disabled) return;
     if (btn.classList.contains("cp-tab")) {
       const to = btn.dataset.tab;
-      if (to === cp.tab || !cpConfirmLeave(box)) return;
-      cp.tab = to;
-      // Meta sekmesi her açılışta durumu yeniden çeker (başka sekmedeyken
-      // güncelleme koşmuş olabilir); son kontrol sonucu (check) korunur.
-      if (to === "meta") { cp.meta.status = null; cp.meta.history = null; cp.meta.err = null; }
-      cpRenderPane(box);
-      const active = box.querySelector(".cp-tab.active");
-      if (active) active.focus({ preventScroll: true });
+      if (to === cp.tab) return;
+      cpSwitchTab(box, to);
       return;
     }
     if (cp.busy) return;
-    if (btn.classList.contains("cp-lock")) {
-      if (!cpConfirmLeave(box)) return;
-      state.adminKey = "";
-      cp.meta = cpMetaFresh();   // kontrol sonucu yetkili oturumla birlikte düşer
-      toast(t("control.locked"), "ok");
-      renderControlGate(box);
+    if (cpSubClick(btn, box) || cpBanReqClick(btn, box)) {
+      // GÖREV 41: onay kartları ve başvuru formu kendi işleyicilerindedir
     } else if (btn.classList.contains("cm-check")) {
       cpMetaCheck(btn, box);
     } else if (btn.classList.contains("cm-apply")) {
@@ -5350,10 +5806,7 @@
       const id = Number(btn.dataset.match);
       // Düzenleyiciyi kapatmak da BAŞKA maçınkini açmak da açık seçimleri
       // atar → ad düzenlemesindeki desenle önce onay sorulur.
-      if (!cpConfirmDropRoles()) return;
-      cp.roleOpen = cp.roleOpen === id ? null : id;
-      cpRenderList(box);
-      cpRestoreFocus(box, "roles-" + id);
+      cpToggleRoles(box, id);
     } else if (btn.classList.contains("cp-rsave")) {
       cpSaveRoles(btn, box, Number(btn.dataset.match));
     } else if (btn.classList.contains("cp-replay")) {
@@ -5369,12 +5822,31 @@
     const el = e.target;
     if (!el.classList) return;
     if (el.classList.contains("cp-search")) { cp.q = el.value; cpRenderList(box); }
+    else if (el.classList.contains("cp-br-reason")) cp.banreq.draft.reason = el.value;
     else if (el.classList.contains("cp-psearch")) { cp.pq = el.value; cpRenderPlayers(box); }
   });
 
   $("#control-body").addEventListener("change", (e) => {
     const el = e.target;
     if (!el.classList) return;
+    // GÖREV 41: başvuru formu taslağı (yeniden çizimde kaybolmasın)
+    if (el.classList.contains("cp-br-target")) { cp.banreq.draft.target = el.value; return; }
+    if (el.classList.contains("cp-br-kind")) {
+      cp.banreq.draft.kind = el.value;
+      cpRenderPane($("#control-body"));
+      return;
+    }
+    // Gönderim kartındaki rol seçimi → gönderim taslağı (anahtar: oyuncu id'si)
+    if (el.matches && el.matches(".cp-sub select[data-subkey]")) {
+      const sid = el.closest(".cp-sub").dataset.sub;
+      const draft = cp.subDraft[sid] || (cp.subDraft[sid] = {});
+      const original = el.dataset.original || "";
+      if (el.value === original) delete draft[el.dataset.subkey];
+      else draft[el.dataset.subkey] = el.value;
+      if (!Object.keys(draft).length) delete cp.subDraft[sid];
+      el.classList.toggle("re-dirty", el.value !== original);
+      return;
+    }
     if (el.classList.contains("cp-filter")) {
       cp.status = el.value;
       cpRenderList($("#control-body"));
@@ -5531,6 +6003,16 @@
       openProfile(Number(op[1]), "leaderboard");
       return;
     }
+    // Süper yönetici panelinden geçiş (GÖREV 41): "#yonetim" Kontrol Paneli'ni
+    // (grup, panelin localStorage'a yazdığı ADDIR — yukarıdaki doğrulamadan
+    // geçti), "#profil=<id>" sistem profilini açar. Hash hemen silinir.
+    const sa = /^#(?:yonetim|profil=(\d+))$/.exec(location.hash);
+    if (sa) {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch { /* kısıtlı ortam */ }
+      if (sa[1]) openSystemProfile(Number(sa[1]), true);
+      else { cp.tab = "approve"; showView("control"); }
+      return;
+    }
     // Deep-link: adres #faq ya da #faq/<slug> ise doğrudan o SSS görünümü açılır.
     if (!faqRouteFromHash()) showView("balance");
   }
@@ -5547,7 +6029,9 @@
     });
     sel.value = state.group;
     $("#ac-groupbox").hidden = names.length < 2;   // tek grupta seçim gösterilmez
-    $('.sb-item[data-view="invites"]').hidden = !state.me.is_sysadmin;
+    $("#sb-superadmin").hidden = !state.me.is_sysadmin;
+    // GÖREV 41: Yönetim girişi yalnız seçili grubun adminine görünür (§9.1).
+    $('.sb-item[data-view="control"]').hidden = !isGroupAdmin();
   }
   $("#ac-group").addEventListener("change", (e) => {
     if (e.target.value && e.target.value !== state.group) reloadForGroupChange(e.target.value);
@@ -5557,7 +6041,6 @@
   // giriş ekranına dönülür. Yeniden girişte sayfa TAM yenilenir (acAfterLogin).
   function acSessionLost() {
     if (!acAppStarted || !$("#ac-screen").hidden) return;
-    state.adminKey = "";
     acShow("login", { notice: t("auth.session_expired") });
   }
 
@@ -5588,8 +6071,6 @@
     try { await api("/auth/logout", { method: "POST", authFlow: true }); }
     catch { /* çerez yine silinmiş sayılır; ekran girişe döner */ }
     state.me = null;
-    state.adminKey = "";
-    inv.links = [];
     acShow("login", { notice: t("auth.logged_out") });
   }
   $("#btn-logout").addEventListener("click", () => { sbCloseNav(); acLogout(); });
@@ -6405,6 +6886,10 @@
         </dl>
       </section>
       <section class="ac-sec">
+        <h2 class="ac-sec-title">${esc(t("dl.title"))}</h2>
+        <div class="acc-dl-slot"></div>
+      </section>
+      <section class="ac-sec">
         <h2 class="ac-sec-title">${esc(t("account.sec_sessions"))}</h2>
         ${acDesc("account.sessions_desc")}
         <div id="acc-sessions">${accSessionsHtml()}</div>
@@ -6454,6 +6939,7 @@
     acc.sessions = null;
     acc.err = "";
     box.innerHTML = accHtml();
+    dlRender(box.querySelector(".acc-dl-slot"));
     acBindForm(box.querySelector("#acc-pw"), async () => {
       const cur = $("#acc-pw-cur").value, pw = $("#acc-pw-new").value;
       if (!cur) acFail(t("auth.err_required"));
@@ -6510,305 +6996,6 @@
       }
       await accLoadSessions();
     }
-  });
-
-  // ── Davetler (yalnız sistem yöneticisi; §5.2) ─────────────────
-  // Üretilen bağlantılar yalnız BU sayfanın belleğinde yaşar (token sunucuda
-  // saklanmaz, yeniden gösterilemez). Depoya yazılmaz; "Kapat" ya da sayfa
-  // yenilemesiyle kaybolur — kopyalanmamış bağlantı varken çıkışta uyarılır.
-  const inv = { groups: [], group: null, players: null, q: "", links: [], err: "", seq: 0, drafts: {} };
-
-  window.addEventListener("beforeunload", (e) => {
-    if (!inv.links.length) return;
-    e.preventDefault();
-    e.returnValue = "";
-  });
-
-  const invStatus = (p) => (p.account ? "registered" : p.invite ? "invited"
-    : p.eligible ? "eligible" : "ineligible");
-  const invBulkCount = () => (inv.players || []).filter(p => invStatus(p) === "eligible").length;
-  const invGroupLabel = () => {
-    const g = inv.groups.find(x => x.name === inv.group);
-    return g ? g.label || g.name : inv.group || "";
-  };
-  // PUBLIC_URL yoksa backend göreli bağlantı döner ("/#davet=…"); kopyalanan
-  // metin WhatsApp'ta tıklanabilsin diye adres mutlak yapılır.
-  const invAbsUrl = (u) => { try { return new URL(u, location.origin).href; } catch { return String(u); } };
-
-  function invMatches(p) {
-    const q = inv.q.trim().toLocaleLowerCase(uiLocale());
-    if (!q) return true;
-    return [p.display_name, p.riot_id, p.account && p.account.email, p.invite && p.invite.email]
-      .some(v => v && String(v).toLocaleLowerCase(uiLocale()).includes(q));
-  }
-
-  function invRowHtml(p) {
-    const st = invStatus(p);
-    const pid = Number(p.player_id);
-    const chip = {
-      registered: ["ac-st-reg", t("invites.st_registered")],
-      invited: ["ac-st-inv", t("invites.st_invited", { date: fmtDate(p.invite && p.invite.expires_at) })],
-      eligible: ["ac-st-ok", t("invites.st_eligible")],
-      ineligible: ["ac-st-no", t("invites.st_ineligible")],
-    }[st];
-    let sub = "", act = "";
-    if (st === "registered") {
-      sub = esc(p.account.email || "");
-      act = `<button type="button" class="cp-btn" data-inv="reset" data-pid="${pid}">${esc(t("invites.reset_btn"))}</button>`;
-    } else if (st === "invited") {
-      sub = p.invite.email ? esc(t("invites.invite_email", { email: p.invite.email })) : "";
-      act = `<button type="button" class="cp-btn" data-inv="reinvite" data-pid="${pid}">${esc(t("invites.reinvite_btn"))}</button>` +
-        `<button type="button" class="cp-btn cp-danger" data-inv="revoke" data-pid="${pid}">${esc(t("invites.revoke_btn"))}</button>`;
-    } else if (st === "eligible") {
-      act = `<input type="email" class="cp-search ac-inv-email" data-pid="${pid}" autocomplete="off"` +
-        ` maxlength="254" value="${esc(inv.drafts[pid] || "")}"` +
-        ` placeholder="${esc(t("invites.email_placeholder"))}" aria-label="${esc(t("invites.email_aria", { name: p.display_name }))}">` +
-        `<button type="button" class="cp-btn cm-primary" data-inv="invite" data-pid="${pid}">${esc(t("invites.invite_btn"))}</button>`;
-    } else {
-      sub = `<span class="ac-reason">${esc(p.ineligible_reason || "")}</span>`;
-    }
-    return `<li class="ac-prow ac-prow-${st}">
-        <div class="ac-prow-main">
-          <span class="ac-prow-nm">${esc(p.display_name)}</span>
-          ${p.riot_id ? `<span class="ac-prow-riot">${esc(p.riot_id)}</span>` : ""}
-          <span class="ac-st ${chip[0]}">${esc(chip[1])}</span>
-        </div>
-        ${sub ? `<div class="ac-prow-sub">${sub}</div>` : ""}
-        ${act ? `<div class="ac-prow-act">${act}</div>` : ""}
-      </li>`;
-  }
-
-  function invLinksHtml() {
-    if (!inv.links.length) return "";
-    const kindText = (l) => t(l.kind === "reset" ? "invites.kind_reset" : "invites.kind_invite");
-    const mailText = (l) => !l.email ? ""
-      : t(l.email_sent ? "invites.mail_sent" : "invites.mail_failed", { email: l.email });
-    return `<section class="ac-links" aria-labelledby="inv-links-title">
-        <h2 id="inv-links-title" class="ac-sec-title">${esc(t("invites.links_title", { n: inv.links.length }))}</h2>
-        <p class="ac-warn">${esc(t("invites.links_once"))}</p>
-        <ul class="ac-link-list">${inv.links.map((l, i) =>
-          `<li class="ac-link-row">
-             <div class="ac-link-head"><b>${esc(l.name)}</b>
-               <span class="ac-st">${esc(kindText(l))}</span>
-               <span class="ac-link-exp">${esc(t("invites.link_expires", { date: fmtDate(l.expires_at) }))}</span></div>
-             ${l.email ? `<div class="ac-prow-sub">${esc(mailText(l))}</div>` : ""}
-             <div class="ac-link-line"><code class="ac-url">${esc(l.url)}</code>
-               <button type="button" class="cp-btn" data-inv="copy" data-i="${i}">${esc(t("invites.copy_btn"))}</button></div>
-           </li>`).join("")}</ul>
-        <div class="ac-links-act">
-          ${inv.links.length > 1 ? `<button type="button" class="cp-btn cm-primary" data-inv="copy-all">${esc(t("invites.copy_all_btn"))}</button>` : ""}
-          <button type="button" class="cp-btn" data-inv="links-close">${esc(t("invites.links_close_btn"))}</button>
-        </div>
-      </section>`;
-  }
-
-  function invRenderList() {
-    const list = $("#inv-list");
-    if (!list) return;
-    const bulk = $("#inv-bulk");
-    if (inv.err) {
-      list.innerHTML = `<li class="ac-err" role="alert">${esc(inv.err)}</li>`;
-      $("#inv-count").textContent = "";
-      bulk.disabled = true;
-      return;
-    }
-    if (!inv.players) {
-      list.innerHTML = `<li class="ac-desc">${esc(t("common.loading"))}</li>`;
-      $("#inv-count").textContent = "";
-      bulk.disabled = true;
-      return;
-    }
-    const rows = inv.players.filter(invMatches);
-    const n = invBulkCount();
-    bulk.textContent = t("invites.bulk_btn", { n });
-    bulk.disabled = n === 0;
-    $("#inv-count").textContent = t("invites.count", { shown: rows.length, total: inv.players.length });
-    list.innerHTML = rows.length ? rows.map(invRowHtml).join("")
-      : `<li class="ac-desc">${esc(t(inv.players.length ? "invites.no_match" : "invites.no_players"))}</li>`;
-  }
-
-  function invRenderLinks() {
-    const box = $("#inv-links");
-    if (box) box.innerHTML = invLinksHtml();
-  }
-
-  function invRender() {
-    const box = $("#invites-body");
-    const opts = inv.groups.map(g =>
-      `<option value="${esc(g.name)}"${g.name === inv.group ? " selected" : ""}>` +
-      `${esc(t("invites.group_option", { label: g.label || g.name, reg: g.registered, n: g.players }))}</option>`).join("");
-    box.innerHTML =
-      `<div class="ac-inv-top">
-         <label class="ac-lbl" for="inv-group">${esc(t("invites.group_label"))}</label>
-         <select id="inv-group" class="cp-filter ac-inv-sel">${opts}</select>
-       </div>
-       <div id="inv-links"></div>
-       <div class="cp-head ac-inv-tools">
-         <input id="inv-q" class="cp-search" type="search" autocomplete="off" value="${esc(inv.q)}"
-                placeholder="${esc(t("invites.search_placeholder"))}" aria-label="${esc(t("invites.search_placeholder"))}">
-         <span id="inv-count" class="cp-count" role="status"></span>
-         <button id="inv-bulk" type="button" class="cp-btn cm-primary" data-inv="bulk" disabled></button>
-       </div>
-       <ul id="inv-list" class="ac-plist"></ul>`;
-    invRenderLinks();
-    invRenderList();
-  }
-
-  async function invLoadPlayers() {
-    const seq = ++inv.seq;
-    inv.players = null;
-    inv.err = "";
-    invRenderList();
-    if (!inv.group) { inv.players = []; invRenderList(); return; }
-    try {
-      const rows = await api(`/sys/groups/${encodeURIComponent(inv.group)}/players`);
-      if (seq !== inv.seq) return;
-      inv.players = Array.isArray(rows) ? rows : [];
-    } catch (e) {
-      if (seq !== inv.seq) return;
-      inv.err = e.message;
-    }
-    if (currentView === "invites") invRenderList();
-  }
-
-  async function loadInvites() {
-    const box = $("#invites-body");
-    if (!state.me || !state.me.is_sysadmin) {
-      box.innerHTML = `<p class="empty">${esc(t("invites.forbidden"))}</p>`;
-      return;
-    }
-    box.innerHTML = `<p class="empty">${esc(t("common.loading"))}</p>`;
-    try {
-      inv.groups = await api("/sys/groups");
-    } catch (e) {
-      box.innerHTML = `<p class="empty">${esc(e.message)}</p>`;
-      throw e;
-    }
-    if (!inv.groups.some(g => g.name === inv.group)) {
-      inv.group = inv.groups.some(g => g.name === state.group) ? state.group
-        : (inv.groups[0] ? inv.groups[0].name : null);
-    }
-    invRender();
-    await invLoadPlayers();
-  }
-
-  function invAddLink(l) {
-    inv.links.push(Object.assign({}, l, { url: invAbsUrl(l.url) }));
-    invRenderLinks();
-  }
-
-  async function invCopy(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Panoya yazma izni yoksa (http, eski tarayıcı) gizli textarea yedeği.
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.className = "ac-copy-buf";
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try { ok = document.execCommand("copy"); } catch { ok = false; }
-      ta.remove();
-      return ok;
-    }
-  }
-
-  async function invAct(btn, run) {
-    const all = $("#invites-body").querySelectorAll("button, input, select");
-    all.forEach(el => { el.disabled = true; });
-    try {
-      await run();
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      all.forEach(el => { if (el.isConnected) el.disabled = false; });
-      if (currentView === "invites") invRenderList();
-    }
-  }
-
-  $("#invites-body").addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-inv]");
-    if (!btn || btn.disabled) return;
-    const act = btn.dataset.inv;
-    const p = (inv.players || []).find(x => x.player_id === Number(btn.dataset.pid));
-    if (act === "copy") {
-      const l = inv.links[Number(btn.dataset.i)];
-      if (!l) return;
-      const ok = await invCopy(l.url);
-      toast(t(ok ? "invites.copied" : "invites.copy_failed"), ok ? "ok" : "warn");
-    } else if (act === "copy-all") {
-      // WhatsApp'a yapıştırmaya uygun düz metin: satır başına "Ad: bağlantı".
-      const text = inv.links.map(l => `${l.name}: ${l.url}`).join("\n");
-      const ok = await invCopy(text);
-      toast(t(ok ? "invites.copied_all" : "invites.copy_failed"), ok ? "ok" : "warn");
-    } else if (act === "links-close") {
-      if (!confirm(t("invites.links_close_confirm"))) return;
-      inv.links = [];
-      invRenderLinks();
-    } else if (act === "bulk") {
-      const n = invBulkCount();
-      if (!n || !confirm(t("invites.bulk_confirm", { n, group: invGroupLabel() }))) return;
-      await invAct(btn, async () => {
-        const rows = await api("/sys/invites/bulk", { method: "POST", body: { group: inv.group } });
-        (rows || []).forEach(r => invAddLink({
-          kind: "invite", name: r.display_name, url: r.url, expires_at: r.expires_at,
-        }));
-        toast(t("invites.bulk_done", { n: (rows || []).length }), "ok");
-        await invLoadPlayers();
-      });
-    } else if (act === "invite" && p) {
-      const input = $("#invites-body").querySelector(`.ac-inv-email[data-pid="${p.player_id}"]`);
-      const email = input ? input.value.trim() : "";
-      if (email && !AC_EMAIL_RE.test(email)) { toast(t("auth.err_email"), "warn"); return; }
-      await invAct(btn, async () => {
-        await invCreate(p, email);
-        delete inv.drafts[p.player_id];
-      });
-    } else if (act === "reinvite" && p && p.invite) {
-      if (!confirm(t("invites.reinvite_confirm", { name: p.display_name }))) return;
-      await invAct(btn, () => invCreate(p, p.invite.email || ""));
-    } else if (act === "revoke" && p && p.invite) {
-      if (!confirm(t("invites.revoke_confirm", { name: p.display_name }))) return;
-      await invAct(btn, async () => {
-        await api(`/sys/invites/${Number(p.invite.id)}`, { method: "DELETE" });
-        toast(t("invites.revoke_done"), "ok");
-        await invLoadPlayers();
-      });
-    } else if (act === "reset" && p && p.account) {
-      if (!confirm(t("invites.reset_confirm", { name: p.display_name }))) return;
-      await invAct(btn, async () => {
-        const r = await api(`/sys/accounts/${Number(p.account.profile_id)}/reset-link`, { method: "POST" });
-        invAddLink({ kind: "reset", name: p.display_name, url: r.url, expires_at: r.expires_at });
-        toast(t("invites.reset_done"), "ok");
-      });
-    }
-  });
-
-  async function invCreate(p, email) {
-    const body = { group: inv.group, player_id: p.player_id };
-    if (email) body.email = email;
-    const r = await api("/sys/invites", { method: "POST", body });
-    invAddLink({
-      kind: "invite", name: p.display_name, url: r.url, expires_at: r.expires_at,
-      email: email || null, email_sent: !!r.email_sent,
-    });
-    toast(t("invites.invite_done", { name: p.display_name }), "ok");
-    await invLoadPlayers();
-  }
-
-  $("#invites-body").addEventListener("input", (e) => {
-    const el = e.target;
-    if (el.id === "inv-q") { inv.q = el.value; invRenderList(); }
-    else if (el.classList.contains("ac-inv-email")) inv.drafts[Number(el.dataset.pid)] = el.value;
-  });
-  $("#invites-body").addEventListener("change", (e) => {
-    if (e.target.id !== "inv-group") return;
-    inv.group = e.target.value;
-    inv.drafts = {};
-    invLoadPlayers();
   });
 
   // ── Dil (GÖREV 6) ─────────────────────────────────────────────

@@ -26,9 +26,9 @@ from collector.commands import (
 )
 from collector.gui import (
     JOB_BACKFILL,
-    JOB_ITEMS,
+    JOB_FIRST_SETUP,
+    JOB_KEY_SETUP,
     JOB_LIVE,
-    JOB_POSITIONS,
     JOB_SETTINGS,
     JOBS,
     NO_ANSWER,
@@ -97,7 +97,7 @@ def test_idle_state_enables_every_button():
     assert state.live_button_key() == "gui.btn.live_start"
 
 
-@pytest.mark.parametrize("job", [JOB_BACKFILL, JOB_ITEMS, JOB_POSITIONS, JOB_SETTINGS])
+@pytest.mark.parametrize("job", [JOB_BACKFILL, JOB_FIRST_SETUP, JOB_KEY_SETUP, JOB_SETTINGS])
 def test_running_job_locks_every_button(job):
     state = UiState()
     state.start(job)
@@ -121,13 +121,13 @@ def test_live_keeps_its_own_button_open_as_stop():
 
 def test_request_stop_is_only_for_live():
     state = UiState()
-    state.start(JOB_ITEMS)
+    state.start(JOB_BACKFILL)
     assert state.request_stop() is False
 
 
 def test_finish_returns_to_idle_and_second_start_is_rejected():
     state = UiState()
-    state.start(JOB_ITEMS)
+    state.start(JOB_FIRST_SETUP)
     with pytest.raises(RuntimeError):
         state.start(JOB_BACKFILL)
     state.finish()
@@ -334,8 +334,8 @@ ALL_STATUS_KEYS = (
     "idle",
     "stopping",
     JOB_BACKFILL,
-    JOB_ITEMS,
-    JOB_POSITIONS,
+    JOB_FIRST_SETUP,
+    JOB_KEY_SETUP,
     JOB_SETTINGS,
     STATUS_WAITING_CLIENT,
     STATUS_CONNECTED,
@@ -353,15 +353,19 @@ def test_every_gui_key_used_by_the_window_exists(language):
     keys = (
         ["gui.title", "gui.banner", "gui.first_run", "gui.unavailable", "gui.need_setup",
          "gui.config_error", "gui.status_line", "gui.last_match_none", "gui.live.stopping",
-         "gui.backfill.no_lockfile", "gui.dry_run.title", "gui.dry_run.started",
-         "gui.dry_run.question", "gui.dry_run.cancelled", "gui.dry_run.applied",
+         "gui.backfill.no_lockfile", "gui.dry_run.cancelled",
          "gui.update.banner", "gui.update.button", "gui.update.open_failed",
          "gui.wizard.title", "gui.wizard.cancelled", "gui.close.title", "gui.close.question",
          "gui.job.started", "gui.job.done", "gui.job.failed", "gui.btn.live_start",
          "gui.btn.live_stop", "cli.help.console"]
         + [f"gui.status.{key}" for key in ALL_STATUS_KEYS]
         + [f"gui.job.name.{job}" for job in JOBS]
-        + [f"gui.btn.{job}" for job in (JOB_BACKFILL, JOB_ITEMS, JOB_POSITIONS, JOB_SETTINGS)]
+        + [f"gui.btn.{job}" for job in (JOB_BACKFILL, JOB_FIRST_SETUP, JOB_KEY_SETUP,
+                                        JOB_SETTINGS)]
+        + [f"gui.result.{key}" for key in gui.RESULT_ORDER]
+        + ["gui.key_setup.title", "gui.key_setup.explain", "gui.key_setup.ask_key",
+           "gui.key_setup.target", "gui.key_setup.confirm", "gui.key_setup.done",
+           "gui.account.key_migration", "gui.account.legacy_outbox"]
     )
     missing = [key for key in keys if key not in i18n.MESSAGES[language]]
     assert missing == []
@@ -369,22 +373,38 @@ def test_every_gui_key_used_by_the_window_exists(language):
 
 def test_summaries_report_the_numbers_that_matter():
     from collector.backfill import BackfillStats
-    from collector.backfill_items import ItemsBackfillStats
-    from collector.backfill_positions import PositionBackfillStats
 
     i18n.set_language("tr")
     text = gui.format_backfill_summary(BackfillStats(scanned=40, customs=7, sent=3))
     assert "40" in text and "7" in text and "3" in text
+    assert "(" not in text  # sonuç dağılımı yoksa ek yok
 
-    text = gui.format_items_summary(
-        ItemsBackfillStats(archives=9, matched=8, updated=8, participants_sent=80)
-    )
-    assert "80" in text
 
-    text = gui.format_positions_summary(
-        PositionBackfillStats(archives=9, matched=8, updated=8, positions_sent=79, unresolved=1)
-    )
-    assert "79" in text and "1" in text
+def test_backfill_summary_shows_the_submission_statuses():
+    """GÖREV 41: gönderim sonuçları özetle birlikte (onay bekliyor / işlendi / ...)."""
+    from collector.backfill import BackfillStats
+
+    stats = BackfillStats(scanned=9, customs=4, sent=4,
+                          results={"pending": 2, "approved": 1, "refused": 1})
+    i18n.set_language("tr")
+    text = gui.format_backfill_summary(stats)
+    assert "2 onay bekliyor" in text and "1 işlendi" in text and "outbox/rejected" in text
+    i18n.set_language("en")
+    assert "2 awaiting approval" in gui.format_backfill_summary(stats)
+
+
+def test_window_has_no_item_or_role_backfill():
+    """GÖREV 41: "Eşyaları/Rolleri Doldur" pencereden kalktı (uçlar admin rolüne geçti);
+    CLI komutları duruyor."""
+    assert "items" not in JOBS and "positions" not in JOBS
+    assert not hasattr(gui.CollectorApp, "on_items")
+    assert not hasattr(gui.CollectorApp, "on_positions")
+    imported = _imported_modules(Path(gui.__file__))
+    assert not {n for n in imported if "backfill_items" in n or "backfill_positions" in n}
+    from collector import __main__ as cli
+
+    choices = next(a for a in cli._build_parser()._actions if a.dest == "command").choices
+    assert "backfill-positions" in choices and "backfill-items" in choices
 
 
 # --------------------------------------------------------------------------- #
@@ -393,9 +413,10 @@ def test_summaries_report_the_numbers_that_matter():
 
 
 def _configured_env(monkeypatch, tmp_path: Path) -> None:
+    """GÖREV 41: CLI yalnız hesapla çalışır — testler `signed_in` fixture'ıyla girer."""
     monkeypatch.setenv("LOL_DIR", str(tmp_path))
     monkeypatch.setenv("BACKEND_URL", "http://backend.test")
-    monkeypatch.setenv("API_KEY", "k")
+    monkeypatch.delenv("API_KEY", raising=False)
     monkeypatch.setenv("COLLECTOR_NO_WIZARD", "1")
 
 
@@ -411,14 +432,13 @@ def test_no_arguments_opens_the_window(monkeypatch):
 
 
 def test_no_arguments_falls_back_to_console_when_tkinter_is_missing(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path, capsys, signed_in
 ):
     from collector import __main__ as cli
 
     _configured_env(monkeypatch, tmp_path)
     monkeypatch.setattr(gui, "tkinter_available", lambda: False)
     monkeypatch.setattr(gui, "run_gui", lambda: pytest.fail("tkinter yokken açılmamalıydı"))
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     started: list[str] = []
     monkeypatch.setattr(cli, "run_live_command", lambda cfg, sender: started.append("live"))
 
@@ -427,12 +447,11 @@ def test_no_arguments_falls_back_to_console_when_tkinter_is_missing(
     assert "tkinter" in capsys.readouterr().out
 
 
-def test_console_flag_keeps_the_old_console_live_mode(monkeypatch, tmp_path):
+def test_console_flag_keeps_the_old_console_live_mode(monkeypatch, tmp_path, signed_in):
     from collector import __main__ as cli
 
     _configured_env(monkeypatch, tmp_path)
     monkeypatch.setattr(gui, "run_gui", lambda: pytest.fail("--console pencere AÇMAZ"))
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     started: list[str] = []
     monkeypatch.setattr(cli, "run_live_command", lambda cfg, sender: started.append("live"))
 
@@ -440,13 +459,12 @@ def test_console_flag_keeps_the_old_console_live_mode(monkeypatch, tmp_path):
     assert started == ["live"]
 
 
-def test_backfill_command_still_runs_from_the_terminal(monkeypatch, tmp_path):
+def test_backfill_command_still_runs_from_the_terminal(monkeypatch, tmp_path, signed_in):
     from collector import __main__ as cli
     from collector.backfill import BackfillStats
 
     _configured_env(monkeypatch, tmp_path)
     monkeypatch.setattr(gui, "run_gui", lambda: pytest.fail("backfill pencere AÇMAZ"))
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
     seen: list = []
 
     def fake_backfill(config, sender, *, since=None):
@@ -458,12 +476,11 @@ def test_backfill_command_still_runs_from_the_terminal(monkeypatch, tmp_path):
     assert [str(value) for value in seen] == ["2026-01-02"]
 
 
-def test_backfill_reports_missing_lockfile_as_exit_code_1(monkeypatch, tmp_path):
+def test_backfill_reports_missing_lockfile_as_exit_code_1(monkeypatch, tmp_path, signed_in):
     from collector import __main__ as cli
     from collector.lockfile import LockfileNotFound
 
     _configured_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: None)
 
     def boom(config, sender, *, since=None):
         raise LockfileNotFound("lockfile yok")
@@ -583,7 +600,7 @@ def test_window_smoke(monkeypatch):
         assert "selam pencere" in app.log_text.get("1.0", "end")
 
         # iş koşarken düğmeler kilitlenir, bitince açılır
-        app.state.start(JOB_ITEMS)
+        app.state.start(JOB_FIRST_SETUP)
         app.refresh_buttons()
         assert app.buttons[JOB_BACKFILL]["state"] == "disabled"
         app.state.finish()

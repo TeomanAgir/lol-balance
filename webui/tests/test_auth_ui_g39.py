@@ -6,7 +6,8 @@
 #      X-API-Key ve localStorage.apiKey tamamen kalkti; 401 -> giris ekrani; 429 Retry-After.
 #   2) Token: adres cubugundan okunur okunmaz silinir, depoya yazilmaz, GOVDEDE gider.
 #   3) Sifre alanlarinin autocomplete nitelikleri.
-#   4) Grup degistirici, kendi satirim, sistem profili giris noktasi, Davetler ekrani.
+#   4) Grup degistirici, kendi satirim, sistem profili giris noktasi, super yonetici
+#      paneli baglantisi (Davetler ekrani GOREV 41'de panele tasindi).
 #   5) mock_api.js oturum modeli + yeni uclar + profile_id.
 
 import re
@@ -47,8 +48,8 @@ def test_single_wrapper_sends_cookie_group_and_csrf_headers():
     assert 'if (!AC_GROUPLESS.test(path) && xGroup) headers["X-Group"] = xGroup;' in body
     assert 'if (method !== "GET") headers["X-Requested-With"] = "lol-balance";' in body
     assert "const AC_GROUPLESS = /^\\/(auth|sys|profiles)(\\/|$)/;" in APP
-    # admin anahtari oturumun USTUNE biner
-    assert 'if (admin) headers["X-Admin-Key"]' in body
+    # GOREV 41: admin anahtari kalkti (yetki hesap rolunde, admin_contract §3)
+    assert "X-Admin-Key" not in body and "adminKey" not in body
 
 
 def test_no_direct_fetch_to_the_api_outside_the_wrapper():
@@ -188,32 +189,18 @@ def test_system_profile_has_a_single_entry_point():
     assert "${acSysProfileBtnHtml(s.profile_id)}" in APP
 
 
-def test_invites_screen_is_sysadmin_only_and_uses_the_sys_endpoints():
-    assert '$(\'.sb-item[data-view="invites"]\').hidden = !state.me.is_sysadmin;' in APP
-    assert "if (!state.me || !state.me.is_sysadmin)" in fn_body("async function loadInvites()")
-    for call in ('api("/sys/groups")', "api(`/sys/groups/${encodeURIComponent(inv.group)}/players`)",
-                 'api("/sys/invites/bulk", { method: "POST", body: { group: inv.group } })',
-                 'api("/sys/invites", { method: "POST", body })',
-                 'api(`/sys/invites/${Number(p.invite.id)}`, { method: "DELETE" })',
-                 "api(`/sys/accounts/${Number(p.account.profile_id)}/reset-link`, { method: \"POST\" })"):
-        assert call in APP, call
-
-
-def test_generated_links_are_shown_once_with_copy_and_copy_all():
-    links = fn_body("function invLinksHtml()")
-    assert 't("invites.links_once")' in links
-    assert 'data-inv="copy"' in links and 'data-inv="copy-all"' in links
-    assert "inv.links.length > 1" in links
-    # WhatsApp'a uygun duz metin: satir basina "Ad: baglanti"
-    assert 'inv.links.map(l => `${l.name}: ${l.url}`).join("\\n")' in APP
-    # baglantilar depoya yazilmaz, cikista uyarilir
-    assert 'window.addEventListener("beforeunload"' in APP
+def test_superadmin_panel_link_replaces_the_invites_screen():
+    # GOREV 41: Davetler ekrani super yonetici paneline tasindi (admin_contract §9.1);
+    # ana uygulamada yalniz super yoneticiye gorunen panel BAGLANTISI kaldi.
+    # Davet akisinin kendi testleri: test_superadmin_panel_g41.py
+    assert '$("#sb-superadmin").hidden = !state.me.is_sysadmin;' in APP
+    assert ('<a id="sb-superadmin" class="sb-item sb-link" href="superadmin/" '
+            'data-i18n="common.tab_superadmin" hidden></a>') in HTML
+    for gone in ("loadInvites", "invRowHtml", "/sys/invites", "inv.links", "beforeunload"):
+        assert gone not in APP_CODE, gone
 
 
 def test_emails_and_names_are_escaped_where_rendered():
-    row = fn_body("function invRowHtml(p)")
-    assert "esc(p.account.email" in row and "esc(p.display_name)" in row
-    assert "esc(p.ineligible_reason" in row and "esc(p.riot_id)" in row
     who = APP[APP.index("const acWhoHtml"):APP.index("function acScreenHtml()")]
     assert "esc(p.display_name)" in who and "esc(p.riot_id)" in who
     acc = fn_body("function accHtml()")
@@ -229,19 +216,19 @@ def test_account_deletion_needs_password_and_an_explicit_confirmation():
 
 
 def test_new_screens_are_wired_as_views():
-    for v in ("account", "invites", "sysprofile"):
+    for v in ("account", "sysprofile"):
         assert f'id="view-{v}"' in HTML
         assert f'data-view="{v}"' in HTML
-    assert "account: loadAccount, invites: loadInvites, sysprofile: loadSysProfile," in APP
+    assert "account: loadAccount, sysprofile: loadSysProfile," in APP
 
 
 def test_every_new_dictionary_key_exists_in_both_languages():
     tr, en = load_dict("tr"), load_dict("en")
-    keys = set(re.findall(r'"((?:auth|account|invites|sysprofile)\.[a-z0-9_]+)"', APP + HTML))
+    keys = set(re.findall(r'"((?:auth|account|sysprofile)\.[a-z0-9_]+)"', APP + HTML))
     keys |= set(re.findall(r'data-i18n="(common\.[a-z_]+)"', HTML))
     missing = sorted(k for k in keys if k not in tr or k not in en)
     assert not missing, missing
-    assert len([k for k in tr if k.split(".")[0] in ("auth", "account", "invites", "sysprofile")]) >= 120
+    assert len([k for k in tr if k.split(".")[0] in ("auth", "account", "sysprofile")]) >= 120
 
 
 def test_ac_styles_exist_and_long_text_wraps():

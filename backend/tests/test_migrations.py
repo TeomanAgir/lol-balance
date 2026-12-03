@@ -46,6 +46,7 @@ def test_fresh_db_applies_all_migrations_in_name_order(tmp_path):
         "0005_participant_items.sql",
         "0006_roulette.sql",
         "0007_meta_snapshots.sql",
+        "0008_submissions.sql",
     ]  # sıra garantisi
     assert "perf_score" in _columns(db_path, "rating_history")
     # Tekrar koşmak güvenli ve no-op.
@@ -112,6 +113,7 @@ def test_existing_db_gets_0002_and_0003(tmp_path):
         "0005_participant_items.sql",
         "0006_roulette.sql",
         "0007_meta_snapshots.sql",
+        "0008_submissions.sql",
     ]
     assert "perf_score" in _columns(db_path, "rating_history")
     assert "role_rating_history" in _objects(db_path)
@@ -230,7 +232,7 @@ def test_0006_rebuild_preserves_matches_rows_and_foreign_keys(tmp_path):
         conn.close()
 
     assert run_migrations(str(db_path)) == [
-        "0006_roulette.sql", "0007_meta_snapshots.sql",
+        "0006_roulette.sql", "0007_meta_snapshots.sql", "0008_submissions.sql",
     ]
 
     conn = connect(str(db_path))

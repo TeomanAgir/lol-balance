@@ -1,4 +1,13 @@
-"""Ingest iş kuralları (docs/ingest_contract.md + db_schema.md kenar durumları)."""
+"""Ingest iş kuralları (docs/ingest_contract.md + db_schema.md kenar durumları).
+
+GÖREV 41 (admin_contract §4): `POST /ingest/match` maçı artık doğrudan
+İŞLEMEZ — gönderim `services/submissions.py`'de kaydedilir, onaylanınca
+`process_match` (TEK işleme yolu) çalışır. Bu modül işleme yolunun
+parçalarını taşır: doğrulama (`validate_rules`, `prepare`), ham olay yazımı
+(`insert_ingest_event`) ve işleme (`process_match`). Önizleme de aynı
+`process_match`'i grup DB'sinin bellek içi kopyasında çalıştırır — ikinci bir
+maç yazma yolu YOKTUR.
+"""
 from __future__ import annotations
 
 import logging
@@ -39,14 +48,19 @@ def validate_rules(body: IngestMatch) -> None:
             )
 
 
-def _derived_display_name(riot_id: str) -> str:
+def derived_display_name(riot_id: str) -> str:
     """riot_id'nin '#' öncesi kısmı — türetilmiş görünen ad."""
     return riot_id.split("#", 1)[0]
 
 
-def _display_name_from(participant: IngestParticipant) -> str:
+# Geriye dönük ad (modül içi eski çağrılar).
+_derived_display_name = derived_display_name
+
+
+def display_name_from(participant: IngestParticipant) -> str:
+    """Yeni açılacak oyuncunun adı (auto-create ve önizleme AYNI kuralı kullanır)."""
     if participant.riot_id:
-        return _derived_display_name(participant.riot_id)
+        return derived_display_name(participant.riot_id)
     assert participant.puuid is not None
     return participant.puuid[:12]
 
@@ -61,42 +75,24 @@ def refresh_player_name(
     riot_id her zaman güncellenir; display_name YALNIZ özelleştirilmemişse —
     yani ESKİ riot_id'den türetilmiş ada eşitse — yeni türetilmiş ada çekilir.
     Elle verilmiş özel ad (PATCH /players/{id}) korunur. Rating'e etkisi yoktur.
+
+    GÖREV 41 (admin_contract §4.7): YALNIZ bir gönderim onaylanıp işlenirken
+    çağrılır (`resolve_player`); duplicate gönderim artık ad tazelemez.
     """
     if not new_riot_id or new_riot_id == row["riot_id"]:
         return
 
     old_riot_id = row["riot_id"]
-    old_derived = _derived_display_name(old_riot_id) if old_riot_id else None
+    old_derived = derived_display_name(old_riot_id) if old_riot_id else None
     if old_derived is not None and row["display_name"] == old_derived:
         conn.execute(
             "UPDATE players SET riot_id = ?, display_name = ? WHERE id = ?",
-            (new_riot_id, _derived_display_name(new_riot_id), row["id"]),
+            (new_riot_id, derived_display_name(new_riot_id), row["id"]),
         )
     else:
         conn.execute(
             "UPDATE players SET riot_id = ? WHERE id = ?", (new_riot_id, row["id"])
         )
-
-
-def refresh_player_names(conn: sqlite3.Connection, body: IngestMatch) -> None:
-    """DUPLICATE maçta yalnız isim tazelemesini koşturur.
-
-    Maç verisine DOKUNULMAZ: ingest_events'e satır eklenmez, matches /
-    match_participants değişmez, rating evrenleri çalışmaz — yalnız puuid'si
-    eşleşen players satırları tazelenir (böylece backfill yeniden gönderimi
-    eski adları onarır). Idempotency yine DB'deki UNIQUE(source_game_id)'dedir;
-    bu fonksiyon idempotency kararına karışmaz.
-    """
-    with conn:
-        for p in body.participants:
-            if not p.puuid or not p.riot_id:
-                continue
-            row = conn.execute(
-                "SELECT id, riot_id, display_name FROM players WHERE puuid = ?",
-                (p.puuid,),
-            ).fetchone()
-            if row is not None:
-                refresh_player_name(conn, row, p.riot_id)
 
 
 def resolve_player(conn: sqlite3.Connection, p: IngestParticipant, index: int) -> int:
@@ -142,178 +138,140 @@ def resolve_player(conn: sqlite3.Connection, p: IngestParticipant, index: int) -
 
     cur = conn.execute(
         "INSERT INTO players (puuid, riot_id, display_name) VALUES (?, ?, ?)",
-        (p.puuid, p.riot_id, _display_name_from(p)),
+        (p.puuid, p.riot_id, display_name_from(p)),
     )
     return cur.lastrowid
 
 
-def ingest_match(
-    conn: sqlite3.Connection,
-    body: IngestMatch,
-    raw_payload: str,
-    engine_version: str,
-) -> tuple[int, bool]:
-    """Maçı işler; (match_id, duplicate) döner. Tek transaction'da koşar."""
+def prepare(body: IngestMatch) -> tuple[str | None, list[str | None]]:
+    """Gövdenin işleme öncesi doğrulaması → (client_id, katılımcı items_json).
+
+    DB'ye dokunmaz; geçersiz gövde HİÇBİR şey yazılmadan 422 alır (sayısal
+    kurallar, client_id, envanterler — GÖREV 13/14 desenleri)."""
     validate_rules(body)
-    # GÖREV 13: kaynak cihaz izi. Duplicate maçta MEVCUT kayda dokunulmaz —
-    # ilk gönderen cihaz izi kalır (idempotency "işlem yok" demektir).
     client_id = normalize_optional_client_id(body.client_id)
-    # GÖREV 14: envanterler DB'ye dokunmadan ÖNCE doğrulanır — geçersiz bir
-    # items dizisi hiçbir satır yazılmadan 422 döner (client_id deseni).
-    # Duplicate maçta da mevcut kayda dokunulmaz (idempotency = "işlem yok").
     items_json = [
         normalize_optional_items(p.items, f"participants[{i}]")
         for i, p in enumerate(body.participants)
     ]
+    return client_id, items_json
 
-    existing = conn.execute(
-        "SELECT id FROM matches WHERE source_game_id = ?", (body.source_game_id,)
-    ).fetchone()
-    if existing is not None:
-        # Duplicate = "maç için işlem yok"; tek istisna isim tazelemesidir
-        # (ingest_contract "İsim tazeleme"): maç verisi değişmez, yalnız
-        # players satırları gelen riot_id'lerle güncellenir.
-        refresh_player_names(conn, body)
-        return existing["id"], True
 
-    try:
-        with conn:
-            cur = conn.execute(
-                "INSERT INTO ingest_events (source, source_game_id, payload_json) "
-                "VALUES (?, ?, ?)",
-                (body.source, body.source_game_id, raw_payload),
+def insert_ingest_event(conn: sqlite3.Connection, body: IngestMatch, raw_payload: str) -> int:
+    """Ham gövdeyi `ingest_events`'e AYNEN yazar (db_schema ilke 1; immutable).
+    Idempotency DB seviyesindedir: aynı source_game_id ikinci kez
+    `sqlite3.IntegrityError` (UNIQUE) atar. Transaction çağıranındır."""
+    cur = conn.execute(
+        "INSERT INTO ingest_events (source, source_game_id, payload_json) VALUES (?, ?, ?)",
+        (body.source, body.source_game_id, raw_payload),
+    )
+    return cur.lastrowid
+
+
+def process_match(
+    conn: sqlite3.Connection,
+    body: IngestMatch,
+    ingest_event_id: int,
+    engine_version: str,
+) -> tuple[int, list[int]]:
+    """Maçı işler (TEK işleme yolu): oyuncu çözümleme/oluşturma + isim
+    tazeleme, maç + katılımcı satırları, void eşiği, rulet eşleşmesi, artımlı
+    ya da (sıra-dışıysa) iki evren replay. → (match_id, katılımcıların
+    player_id'leri gövde sırasıyla).
+
+    ÇAĞIRANIN açık transaction'ı içinde koşar (kendi `with conn:` bloğunu
+    açmaz; replay'ler `join_transaction=True` ile katılır): herhangi bir adım
+    patlarsa çağıranın transaction'ı her şeyi geri alır (GÖREV 30b)."""
+    client_id, items_json = prepare(body)
+
+    player_ids = [
+        resolve_player(conn, p, i) for i, p in enumerate(body.participants)
+    ]
+    if len(set(player_ids)) != len(player_ids):
+        raise HTTPException(
+            422, detail="Aynı oyuncu birden fazla participant'ta yer alamaz."
+        )
+
+    is_void = body.duration_s is not None and body.duration_s < VOID_THRESHOLD_S
+    cur = conn.execute(
+        "INSERT INTO matches (ingest_event_id, source_game_id, played_at,"
+        " duration_s, winner_team, status, client_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            ingest_event_id,
+            body.source_game_id,
+            body.played_at,
+            body.duration_s,
+            body.winner_team,
+            "void" if is_void else "valid",
+            client_id,
+        ),
+    )
+    match_id = cur.lastrowid
+
+    for p, player_id, p_items in zip(body.participants, player_ids, items_json):
+        stats = p.stats
+        conn.execute(
+            "INSERT INTO match_participants (match_id, player_id, team,"
+            " position, champion, kills, deaths, assists, gold, cs,"
+            " damage_to_champs, vision_score, items_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                match_id,
+                player_id,
+                p.team,
+                p.position,
+                p.champion,
+                stats.kills if stats else None,
+                stats.deaths if stats else None,
+                stats.assists if stats else None,
+                stats.gold if stats else None,
+                stats.cs if stats else None,
+                stats.damage_to_champs if stats else None,
+                stats.vision_score if stats else None,
+                p_items,
+            ),
+        )
+
+    # Otomatik rulet eşleşmesi (api_contract §4.5, GÖREV 23): auto-void
+    # OLMAYAN yeni maçta açık oturum, 24 saat penceresi ve birebir aynı 10
+    # player_id kümesi aranır. Auto-void ÖNCELİKLİDİR: remake maç void olur,
+    # oturum açık kalır (maç yeniden oynanabilir). Rulet maçı HİÇBİR rating
+    # evrenine girmez (incremental de auto-replay de koşmaz).
+    roulette_session_id = (
+        find_linkable_session(conn, set(player_ids)) if not is_void else None
+    )
+    if roulette_session_id is not None:
+        conn.execute("UPDATE matches SET status = 'roulette' WHERE id = ?", (match_id,))
+        link_session(conn, roulette_session_id, match_id)
+        logger.info(
+            "Rulet eşleşmesi: match_id=%s source_game_id=%s session_id=%s; "
+            "maç rating evrenlerine girmedi.",
+            match_id, body.source_game_id, roulette_session_id,
+        )
+    elif not is_void:
+        # Sıra-dışı geliş (api_contract §5): maç replay sırasında sona
+        # düşmüyorsa incremental "son maçı üste uygula" varsayımı çöker; o
+        # durumda HER İKİ evren baştan kurulur (replay servisleri aynen —
+        # mantık kopyalanmaz). ATOMİKLİK (GÖREV 30b): replay'ler çağıranın
+        # transaction'ına KATILIR; patlarsa maç, ham olay/gönderim durumu ve
+        # iki evren BİRLİKTE geri alınır.
+        if rating_service.is_out_of_order(conn, match_id, body.played_at):
+            logger.info(
+                "Sıra-dışı işleme: match_id=%s source_game_id=%s played_at=%s "
+                "mevcut valid maçların sonunda değil; incremental yerine her "
+                "iki evren replay ediliyor.",
+                match_id, body.source_game_id, body.played_at,
             )
-            ingest_event_id = cur.lastrowid
-
-            player_ids = [
-                resolve_player(conn, p, i) for i, p in enumerate(body.participants)
-            ]
-            if len(set(player_ids)) != len(player_ids):
-                raise HTTPException(
-                    422, detail="Aynı oyuncu birden fazla participant'ta yer alamaz."
-                )
-
-            is_void = (
-                body.duration_s is not None and body.duration_s < VOID_THRESHOLD_S
+            rating_service.replay(conn, engine_version, join_transaction=True)
+            role_rating_service.replay_roles(conn, engine_version, join_transaction=True)
+        else:
+            rating_service.apply_match_incremental(
+                conn, match_id, body.winner_team, engine_version
             )
-            cur = conn.execute(
-                "INSERT INTO matches (ingest_event_id, source_game_id, played_at,"
-                " duration_s, winner_team, status, client_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    ingest_event_id,
-                    body.source_game_id,
-                    body.played_at,
-                    body.duration_s,
-                    body.winner_team,
-                    "void" if is_void else "valid",
-                    client_id,
-                ),
+            # Rol evreni ayrı state uzayıdır; uygunluk kontrolü içeride
+            # yapılır, uygun değilse sessizce atlanır (GÖREV 0).
+            role_rating_service.apply_match_incremental_roles(
+                conn, match_id, body.winner_team, engine_version
             )
-            match_id = cur.lastrowid
-
-            for p, player_id, p_items in zip(
-                body.participants, player_ids, items_json
-            ):
-                stats = p.stats
-                conn.execute(
-                    "INSERT INTO match_participants (match_id, player_id, team,"
-                    " position, champion, kills, deaths, assists, gold, cs,"
-                    " damage_to_champs, vision_score, items_json)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        match_id,
-                        player_id,
-                        p.team,
-                        p.position,
-                        p.champion,
-                        stats.kills if stats else None,
-                        stats.deaths if stats else None,
-                        stats.assists if stats else None,
-                        stats.gold if stats else None,
-                        stats.cs if stats else None,
-                        stats.damage_to_champs if stats else None,
-                        stats.vision_score if stats else None,
-                        p_items,
-                    ),
-                )
-
-            # Otomatik rulet eşleşmesi (api_contract §4.5, GÖREV 23):
-            # duplicate olmayan + auto-void OLMAYAN yeni maçta açık oturum,
-            # 24 saat penceresi ve birebir aynı 10 player_id kümesi aranır.
-            # Auto-void ÖNCELİKLİDİR: remake maç void olur, oturum açık kalır
-            # (maç yeniden oynanabilir) — bu yüzden kontrol `not is_void`
-            # dalındadır. Rulet maçı HİÇBİR rating evrenine girmez (incremental
-            # de auto-replay de koşmaz); ingest yanıt şekli DEĞİŞMEZ.
-            roulette_session_id = (
-                find_linkable_session(conn, set(player_ids))
-                if not is_void
-                else None
-            )
-            if roulette_session_id is not None:
-                conn.execute(
-                    "UPDATE matches SET status = 'roulette' WHERE id = ?",
-                    (match_id,),
-                )
-                link_session(conn, roulette_session_id, match_id)
-                logger.info(
-                    "Rulet eşleşmesi: match_id=%s source_game_id=%s "
-                    "session_id=%s; maç rating evrenlerine girmedi.",
-                    match_id,
-                    body.source_game_id,
-                    roulette_session_id,
-                )
-            elif not is_void:
-                # Sıra-dışı geliş (api_contract §5): maç, replay sırasında sona
-                # düşmüyorsa incremental "son maçı üste uygula" varsayımı çöker.
-                # O durumda tek maç yerine HER İKİ evren baştan kurulur; replay
-                # servisleri aynen kullanılır (mantık kopyalanmaz).
-                if rating_service.is_out_of_order(conn, match_id, body.played_at):
-                    logger.info(
-                        "Sıra-dışı ingest: match_id=%s source_game_id=%s "
-                        "played_at=%s mevcut valid maçların sonunda değil; "
-                        "incremental yerine her iki evren replay ediliyor.",
-                        match_id,
-                        body.source_game_id,
-                        body.played_at,
-                    )
-                    # ATOMİKLİK (api_contract §5, GÖREV 30b): iki replay de
-                    # `join_transaction=True` ile bu `with conn:` bloğunun
-                    # transaction'ına KATILIR (bkz. services/tx.py). Kendi
-                    # `with conn:` bloklarını açsalardı içteki blok dıştakini
-                    # erken commit ederdi: rol replay'i patladığında maç +
-                    # ana evren kalıcı, rol evreni eksik kalır ve aynı maç
-                    # tekrar gelince `duplicate:true` döndüğü için bu durum
-                    # kendiliğinden asla düzelmezdi. Şimdi herhangi bir
-                    # replay patlarsa maç satırı, ingest_events ve her iki
-                    # evren BİRLİKTE geri alınır; tekrar gönderim temiz yazar.
-                    rating_service.replay(
-                        conn, engine_version, join_transaction=True
-                    )
-                    role_rating_service.replay_roles(
-                        conn, engine_version, join_transaction=True
-                    )
-                else:
-                    rating_service.apply_match_incremental(
-                        conn, match_id, body.winner_team, engine_version
-                    )
-                    # Rol evreni ayrı state uzayıdır; uygunluk kontrolü içeride
-                    # yapılır, uygun değilse sessizce atlanır (GÖREV 0).
-                    role_rating_service.apply_match_incremental_roles(
-                        conn, match_id, body.winner_team, engine_version
-                    )
-    except sqlite3.IntegrityError as exc:
-        # Eşzamanlı çift gönderim: UNIQUE(source_game_id) yarışı kaybedildi.
-        if "source_game_id" in str(exc):
-            row = conn.execute(
-                "SELECT id FROM matches WHERE source_game_id = ?",
-                (body.source_game_id,),
-            ).fetchone()
-            if row is not None:
-                # Transaction geri alındı; resolve_player içindeki tazeleme de
-                # birlikte gitti. Duplicate dalıyla aynı davranış için tekrar koş.
-                refresh_player_names(conn, body)
-                return row["id"], True
-        raise
-
-    return match_id, False
+    return match_id, player_ids

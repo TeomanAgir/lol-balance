@@ -377,8 +377,9 @@ def test_cli_runs_wizard_when_env_missing(frozen: Path, monkeypatch):
 
     called = {}
 
-    def fake_wizard():
+    def fake_wizard(**kwargs):
         called["yes"] = True
+        assert kwargs == {"ask_api_key": False}  # GÖREV 41: anahtar sorulmaz
         (frozen / ".env").write_text(
             f"LOL_DIR={frozen}\nBACKEND_URL=http://b.test\nAPI_KEY=k\n", encoding="utf-8"
         )
@@ -413,7 +414,7 @@ def test_cli_setup_flag_forces_wizard_even_with_env(frozen: Path, monkeypatch):
     monkeypatch.chdir(frozen)
     (frozen / ".env").write_text("LOL_DIR=x\nBACKEND_URL=y\nAPI_KEY=z\n", encoding="utf-8")
     called = {}
-    monkeypatch.setattr(cli, "run_wizard", lambda: called.setdefault("yes", True))
+    monkeypatch.setattr(cli, "run_wizard", lambda **kw: called.setdefault("yes", True))
     cli._ensure_env(force_setup=True)
     assert called == {"yes": True}
 
@@ -439,14 +440,20 @@ def test_cli_setup_command_writes_env_and_exits(frozen: Path, monkeypatch, capsy
     for key in ("LOL_DIR", "BACKEND_URL", "API_KEY"):
         monkeypatch.delenv(key, raising=False)
 
-    monkeypatch.setattr(cli, "run_wizard", lambda: (frozen / ".env").write_text(
-        f"LOL_DIR={frozen}\nBACKEND_URL=http://b.test\nAPI_KEY=k\n", encoding="utf-8"))
-    monkeypatch.setattr(cli, "report_backend_check",
-                        lambda url, key: wiz.BackendCheck(True, "ok"))
+    asked = []
+
+    def fake_wizard(**kwargs):
+        asked.append(kwargs)
+        (frozen / ".env").write_text(
+            f"LOL_DIR={frozen}\nBACKEND_URL=http://b.test\n", encoding="utf-8")
+
+    monkeypatch.setattr(cli, "run_wizard", fake_wizard)
 
     assert cli.main(["--setup"]) == 0
     assert (frozen / ".env").is_file()
-    assert "Kurulum bitti" in capsys.readouterr().out
+    assert asked == [{"ask_api_key": False}]  # GÖREV 41: anahtar SORULMAZ
+    out = capsys.readouterr().out
+    assert "Kurulum bitti" in out and "collector login" in out
 
 
 def test_pause_only_when_frozen(monkeypatch, capsys):

@@ -1,8 +1,9 @@
 """GÖREV 39 dilim B — grup çözümleme (auth_contract §2/§3/§4/§5.3).
 
 - Oturum (Bearer ya da çerez) + `X-Group` + üyelik → grubun DB'si (deps.get_db).
-- `X-API-Key` yalnız collector'ın altı ucunda TEK BAŞINA geçerli.
-- `X-Admin-Key` oturumun ÜSTÜNE biner.
+- `X-API-Key` yalnız collector'ın dört ucunda TEK BAŞINA geçerli (GÖREV 41:
+  `PUT positions|items` admin rolüne geçti, anahtarla çalışmaz).
+- GÖREV 41: idari uçlar grup admini ROLÜ ister; `X-Admin-Key` yok sayılır.
 - Oyuncu taşıyan yanıtlarda `profile_id` (control.db'den okuma anında).
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ from contextlib import contextmanager
 
 import pytest
 from conftest import (
-    ADMIN_KEY,
+    ADMIN_KEY,  # GÖREV 41: env'de tanımlı kalır ama okunmaz
     API_KEY,
     SYSADMIN_TOKEN,
     install_session,
@@ -178,8 +179,6 @@ COLLECTOR_CALLS = [
     ("GET", "/api/v1/players", None),
     ("GET", "/api/v1/matches", None),
     ("POST", "/api/v1/health/heartbeat", {"client_id": "Ali-PC"}),
-    ("PUT", "/api/v1/matches/1/positions", {"positions": {}}),
-    ("PUT", "/api/v1/matches/1/items", {"items": {}}),
 ]
 
 OTHER_CALLS = [
@@ -199,6 +198,9 @@ OTHER_CALLS = [
     ("GET", "/api/v1/admin/ping", None),
     ("POST", "/api/v1/admin/replay", None),
     ("POST", "/api/v1/players", {"display_name": "X"}),
+    # GÖREV 41 (admin_contract §3/§5): admin rolüne geçti, anahtar geçmez.
+    ("PUT", "/api/v1/matches/1/positions", {"positions": {}}),
+    ("PUT", "/api/v1/matches/1/items", {"items": {}}),
 ]
 
 
@@ -238,8 +240,8 @@ def test_api_key_alone_is_401_elsewhere(env, method, path, body):
 
 @pytest.mark.parametrize("method,path,body", OTHER_CALLS)
 def test_other_endpoints_work_with_session(env, method, path, body):
-    r = env.request(method, path, json=body,
-                    headers={**SYS, "X-Group": "main", "X-Admin-Key": ADMIN_KEY})
+    # Süper yönetici her grubun örtük adminidir (GÖREV 41).
+    r = env.request(method, path, json=body, headers={**SYS, "X-Group": "main"})
     assert r.status_code < 400 or r.status_code == 404 and path.endswith("tiers"), (
         path, r.status_code, r.text)
 
@@ -256,28 +258,25 @@ def test_session_takes_precedence_over_valid_api_key(env):
     assert [m["source_game_id"] for m in r.json()] == ["A-1"]
 
 
-# ── X-Admin-Key oturumun ÜSTÜNE biner ──────────────────────────────────────
+# ── GÖREV 41: idari uçlar grup admini rolü ister ─────────────────────────
 
-def test_admin_key_on_top_of_session(env):
+def test_admin_role_on_top_of_session(env):
     ping = "/api/v1/admin/ping"
-    assert env.get(ping, headers={**SYS, "X-Group": "main",
-                                  "X-Admin-Key": ADMIN_KEY}).status_code == 204
-    assert env.get(ping, headers={**SYS, "X-Group": "main",
-                                  "X-Admin-Key": "yanlis"}).status_code == 403
-    # Anahtar isteğin GRUBUNUNKİYLE karşılaştırılır.
-    assert env.get(ping, headers={**SYS, "X-Group": "b",
+    # Süper yönetici her grupta admindir.
+    assert env.get(ping, headers={**SYS, "X-Group": "main"}).status_code == 204
+    assert env.get(ping, headers={**SYS, "X-Group": "b"}).status_code == 204
+    # Üye (admin değil): eski admin anahtarını bilse de 403 — header yok sayılır.
+    assert env.get(ping, headers={**MEMBER, "X-Group": "main",
                                   "X-Admin-Key": ADMIN_KEY}).status_code == 403
-    assert env.get(ping, headers={**SYS, "X-Group": "b",
-                                  "X-Admin-Key": B_ADMIN}).status_code == 204
-    # Üye olmayan doğru admin anahtarıyla da geçemez (önce üyelik).
-    assert env.get(ping, headers={**MEMBER, "X-Group": "b",
-                                  "X-Admin-Key": B_ADMIN}).status_code == 403
+    # Üye olmayan grup: önce üyelik (403).
+    assert env.get(ping, headers={**MEMBER, "X-Group": "b"}).status_code == 403
     # Oturumsuz admin anahtarı yetmez.
     assert env.get(ping, headers={"X-Admin-Key": ADMIN_KEY}).status_code == 401
-    # Üye (sistem yöneticisi değil) kendi grubunda admin anahtarını bilirse geçer
-    # (Kontrol Paneli'nin role bağlanması 2. aşama, auth_contract §0).
-    assert env.get(ping, headers={**MEMBER, "X-Group": "main",
-                                  "X-Admin-Key": ADMIN_KEY}).status_code == 204
+    # Süper yönetici üyeyi main'in admini yapınca geçer; B'de yine geçemez.
+    r = env.put(f"/api/v1/sys/groups/main/admins/{env.member_id}", headers=SYS)
+    assert r.status_code == 204
+    assert env.get(ping, headers={**MEMBER, "X-Group": "main"}).status_code == 204
+    assert env.get(ping, headers={**MEMBER, "X-Group": "b"}).status_code == 403
 
 
 def test_meta_shared_with_session(env):

@@ -76,6 +76,24 @@ def fetch_player_index(client: httpx.Client) -> dict[str, int]:
     return index
 
 
+def permission_stop(response: httpx.Response) -> bool:
+    """GÖREV 41 (admin_contract §3): `PUT /matches/{id}/positions|items` artık grup admini
+    rolü ister. 403 (admin değil) / 401 (oturum yok ya da anahtar) bütün maçlarda aynı
+    sonucu verir: anlaşılır mesajla durulur (her maç için hata yığılmaz). Durulacaksa True."""
+    from .errors import NOT_GROUP_MEMBER, rejection_code
+    from .i18n import msg  # geç import: i18n config'e bağlı
+
+    if response.status_code == 403:
+        # not_group_admin (ya da tanınmayan 403) → admin mesajı; üye değilse onu söyle.
+        member = rejection_code(response) == NOT_GROUP_MEMBER
+        log.error(msg("backfill.not_member" if member else "backfill.admin_only"))
+        return True
+    if response.status_code == 401:
+        log.error(msg("backfill.auth_required"))
+        return True
+    return False
+
+
 def archive_files(config: Config, archive_dir: Optional[Path]) -> list[Path]:
     directory = archive_dir or config.raw_archive_dir
     if not directory.is_dir():

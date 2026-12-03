@@ -276,6 +276,7 @@ def test_device_login_success_and_body(caplog):
 @pytest.mark.parametrize(
     "status,key",
     [(401, "account.error.bad_credentials"), (422, "account.error.bad_credentials"),
+     (403, "account.error.suspended"),  # GÖREV 41: `access` engeli (şifre doğru)
      (429, "account.error.rate_limited"), (404, "account.error.not_supported"),
      (500, "account.error.unexpected")],
 )
@@ -594,7 +595,8 @@ def test_account_outbox_is_separate_from_key_mode_records(config):
     assert cfg.outbox_dir == config.outbox_dir / "account" / "g2" and cfg.group_name == "g2"
     assert not any(p.is_first for p in settings.profiles)
 
-    # anahtar modundan kalanlar: sayılır, hesap modunda gönderilmez
+    # anahtar modundan kalanlar: sayılır (GÖREV 41: hesap modunda yönlendirilerek gönderilir,
+    # bkz. test_g41_collector.py)
     config.outbox_dir.mkdir(parents=True)
     (config.outbox_dir / "1.json").write_text("{}", encoding="utf-8")
     (config.outbox_dir / "groups" / "abc").mkdir(parents=True)
@@ -628,8 +630,6 @@ def cli_env(monkeypatch, tmp_path):
     monkeypatch.setattr(account_mod, "_client",
                         lambda url, transport, timeout: real_client(url, backend.transport, timeout))
     monkeypatch.setattr(account_mod, "default_protector", FakeProtector)
-    monkeypatch.setattr(cli, "report_backend_check",
-                        lambda url, key: pytest.fail("hesap modunda anahtar doğrulaması yok"))
     return cli, backend
 
 
@@ -718,19 +718,27 @@ def test_cli_without_sign_in_or_key_asks_to_log_in(cli_env, monkeypatch, tmp_pat
     assert "collector login" in str(exc.value)
 
 
-def test_cli_key_mode_ignores_account_code_paths(monkeypatch, tmp_path, capsys):
-    """Anahtar modu: kayıtlı giriş yok → bugünkü akış (anahtar doğrulaması + düz Sender)."""
+def test_cli_old_key_setup_is_redirected_to_login(monkeypatch, tmp_path):
+    """GÖREV 41: kayıtlı giriş yok + `.env`'de eski anahtar (0.4.0) → anahtar modunda SESSİZCE
+    çalışılmaz, girişe yönlendirilir; `.env` ve bekleyen kayıtlar yerinde kalır."""
     from collector import __main__ as cli
+    from collector.config import app_dir
 
-    monkeypatch.setenv("LOL_DIR", str(tmp_path))
-    monkeypatch.setenv("BACKEND_URL", "http://backend.test")
-    monkeypatch.setenv("API_KEY", "k")
-    checks, seen = [], []
-    monkeypatch.setattr(cli, "report_backend_check", lambda url, key: checks.append(key))
-    monkeypatch.setattr(cli, "run_live_command", lambda cfg, sender: seen.append(sender))
-    assert cli.main(["--console"]) == 0
-    assert checks == ["k"] and type(seen[0]) is Sender
-    assert "collector login" in capsys.readouterr().out  # öneri satırı
+    env = app_dir() / ".env"
+    env.write_text(f"LOL_DIR={tmp_path}\nBACKEND_URL=http://backend.test\nAPI_KEY=eski\n",
+                   encoding="utf-8")
+    outbox = app_dir() / "outbox"
+    outbox.mkdir()
+    (outbox / "1.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("COLLECTOR_NO_WIZARD", "1")
+    monkeypatch.setattr(cli, "run_live_command",
+                        lambda *a, **k: pytest.fail("anahtar modunda canlı mod açılmamalı"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--console"])
+    text = str(exc.value)
+    assert "collector login" in text and "0.5.0" in text and "1" in text
+    assert "API_KEY=eski" in env.read_text(encoding="utf-8")  # .env bozulmadı
+    assert (outbox / "1.json").is_file()  # kayıt silinmedi
 
 
 def test_wizard_without_api_key_question_keeps_an_existing_key(tmp_path, monkeypatch):
@@ -768,18 +776,15 @@ def test_wizard_without_api_key_question_keeps_an_existing_key(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize(
-    "signed_in,expired,has_key,requested,expected",
+    "signed_in,expired,expected",
     [
-        (False, False, False, False, (gui.VIEW_LOGIN,)),
-        (False, False, True, False, (gui.VIEW_KEY,)),
-        (False, False, True, True, (gui.VIEW_KEY, gui.VIEW_LOGIN)),
-        (True, False, True, False, (gui.VIEW_ACCOUNT,)),
-        (True, True, False, False, (gui.VIEW_ACCOUNT, gui.VIEW_LOGIN)),
+        (False, False, (gui.VIEW_LOGIN,)),  # GÖREV 41: eski anahtar olsa da yalnız giriş paneli
+        (True, False, (gui.VIEW_ACCOUNT,)),
+        (True, True, (gui.VIEW_ACCOUNT, gui.VIEW_LOGIN)),
     ],
 )
-def test_account_view_selection(signed_in, expired, has_key, requested, expected):
-    assert gui.account_view(signed_in=signed_in, expired=expired, has_api_key=has_key,
-                            login_requested=requested) == expected
+def test_account_view_selection(signed_in, expired, expected):
+    assert gui.account_view(signed_in=signed_in, expired=expired) == expected
 
 
 def test_account_panel_lists_groups_with_player_names():
@@ -818,7 +823,7 @@ def test_window_login_flow_and_expiry(config, monkeypatch, store, tmp_path):
         assert app.signed_in and app.current_view() == (gui.VIEW_ACCOUNT,)
         assert app.config.auth is app.auth and app.groups.account
         assert app.group_menu["menu"].index("end") == 1  # iki hesap grubu
-        assert not app.group_buttons["add"].winfo_manager()  # ekle/adlandır/sil gizli
+        assert not hasattr(app, "group_buttons")  # GÖREV 41: ekle/adlandır/sil kalktı
         assert "Ana grup" in app.account_var.get()
         assert store.load().token == TOKEN
 
