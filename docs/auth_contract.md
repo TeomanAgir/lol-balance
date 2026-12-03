@@ -315,6 +315,25 @@ PUT /profiles/me/showcase   {badges: [{group, badge}], pinned_match: {group, mat
   azalan tek liste. `valid` ve `roulette` maçlar girer (`roulette`'te `rating_change: null`);
   `void` maçlar girmez. `rating_change`, grup Geçmiş ekranındaki efektif score farkıyla
   (GÖREV 18) AYNI tanımdır. İmleç opak ve kararlıdır (`played_at` + grup + maç id).
+- **Süzme ve sıralama [arayüz turu, Teoman 2026-12-04]:** `GET /profiles/{profile_id}/matches`
+  isteğe bağlı şu parametreleri alır; hiçbiri verilmezse davranış yukarıdakiyle BİREBİR aynıdır:
+  - `champion=<ad>` — profil sahibinin o maçta oynadığı şampiyon (tam ad, büyük/küçük harf
+    duyarsız).
+  - `result=win|loss` — profil sahibinin sonucu.
+  - `position=TOP|JUNGLE|MIDDLE|BOTTOM|UTILITY` — profil sahibinin koridoru (`null` koridorlu
+    maç bu süzgeçle hiç eşleşmez).
+  - `min_kda=<sayı ≥ 0>` — profil sahibinin o maçtaki KDA oranı ≥ değer. Oran
+    `(kills + assists) / max(1, deaths)`; K/D/A'dan biri `null` ise maç bu süzgeçle eşleşmez.
+  - `sort=newest|oldest|kda_desc|kda_asc|duration_desc|duration_asc` (varsayılan `newest`).
+    Eşitlikte ikincil sıra her zaman `played_at` azalan + grup + maç id'dir (deterministik);
+    KDA sıralarında oranı hesaplanamayan maçlar sona düşer.
+  Süzgeçler VE'lenir. Geçersiz değer `422`. İmleç opaktır ve üretildiği süzgeç + sıralamaya
+  bağlıdır: başka süzgeç/sıralamayla gönderilen imleç `422`. Yanıta `total` eklenir: geçerli
+  süzgeçle eşleşen toplam maç sayısı (sayfadan bağımsız; UI "N maç" yazısı için).
+- **Satırda on oyuncu [arayüz turu, 2026-12-04]:** her geçmiş öğesi ek olarak
+  `participants: [{player_id, profile_id, display_name, team, champion, position}]` taşır (on
+  oyuncu; takım, sonra grup maç yanıtındaki sıra). Yeni bilgi açmaz: aynı veri profil maç
+  detayı ucundan zaten okunabilir. `winner_team` de öğeye eklenir.
 - **Maç detayı erişimi:** profil sahibinin o maçta YER ALMASI şartıyla, izleyenin o gruba üye
   olması GEREKMEZ. Sahibin yer almadığı maç bu uçtan 404 döner (bir grubun bütün geçmişi
   profil üzerinden dolaşılamaz).
