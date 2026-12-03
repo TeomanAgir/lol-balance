@@ -56,9 +56,10 @@ def media_body(query):
 def test_one_renderer_feeds_both_lists():
     assert APP_CODE.count("function matchRowHtml(") == 1
     assert "matchRowHtml(r, {" in fn_body("function mhRowHtml(m)")
-    assert "return matchRowHtml(mrFromProfileItem(it), {" in fn_body("function spCardHtml(it, where)")
-    # Gecmis + sabitlenen mac + birlesik gecmis ayni liste kabini kullanir
-    assert APP_CODE.count('<ul class="mr-list">') == 3
+    assert "return matchRowHtml(mrFromProfileItem(it, sp.prof ? sp.prof.profile_id : null), {" in fn_body("function spCardHtml(it, where)")
+    # Gecmis + sabitlenen mac + birlesik gecmis + grup profili gecmisi (madde 5)
+    # ayni liste kabini kullanir
+    assert APP_CODE.count('<ul class="mr-list">') == 4
 
 
 def test_old_history_card_and_thin_card_are_gone():
@@ -97,7 +98,7 @@ def test_pov_is_a_parameter_and_history_uses_my_players():
     assert "won: m.winner_team === pov.team" in conv
     assert "mrFromGroupMatch(m, state.myPlayerIds)" in fn_body("function mhRowHtml(m)")
     # profil listesinde pov her zaman profil sahibi
-    assert "pov: {" in fn_body("function mrFromProfileItem(it)")
+    assert "pov: {" in fn_body("function mrFromProfileItem(it, ownerPid)")
 
 
 def test_result_class_follows_pov_and_pending_void_are_neutral():
@@ -184,8 +185,12 @@ def test_sysprofile_keeps_pin_more_and_toggle():
 
 
 def test_profile_rows_do_not_invent_missing_columns():
-    conv = fn_body("function mrFromProfileItem(it)")
-    assert "kills: null, teams: null" in conv
+    conv = fn_body("function mrFromProfileItem(it, ownerPid)")
+    # takim toplami (kills) hic bilinmez; oyuncu sutunlari yalniz participants
+    # geldiyse (arayuz turu 2026-12-04 "Satirda on oyuncu"; eski backend → null)
+    assert "kills: null," in conv
+    assert "teams: parts ? [100, 200].map(" in conv
+    assert "Array.isArray(it.participants) && it.participants.length ? it.participants : null" in conv
     row = fn_body("function matchRowHtml(r, ctx)")
     assert '${r.teams ? mrPlayersHtml(r, c) : ""}' in row
     stats = fn_body("function mrStatsHtml(r)")

@@ -132,11 +132,11 @@ def test_api_group_override_for_badge_sources():
 def test_history_row_is_the_shared_match_row():
     # arayuz turu 2026-12-04: ince kart yerine ortak mac satiri (mr-); pov profil sahibi.
     card = fn_body("function spCardHtml(it, where)")
-    assert "return matchRowHtml(mrFromProfileItem(it), {" in card
+    assert "return matchRowHtml(mrFromProfileItem(it, sp.prof ? sp.prof.profile_id : null), {" in card
     assert "extraHtml: pinBtn" in card and 'data-sp="pin"' in card
-    conv = fn_body("function mrFromProfileItem(it)")
+    conv = fn_body("function mrFromProfileItem(it, ownerPid)")
     for part in ("groupLabel: it.group_label || it.group", 'delta: rc && typeof rc.delta === "number" ? rc.delta : null',
-                 "won: !!it.won", "kills: null, teams: null"):
+                 "won: !!it.won", "kills: null,"):
         assert part in conv, part
     # rulet maci delta tasimaz (rating_change null -> puan degisimi hic cizilmez)
     assert 'typeof p.delta === "number"' in fn_body("function mrKdaHtml(p)")
@@ -163,7 +163,9 @@ def test_cursor_pagination():
     more = fn_body("async function spMore(btn)")
     assert "before=${encodeURIComponent(sp.next)}" in more
     assert "sp.items = sp.items.concat(" in more
-    assert 'data-sp="more"' in fn_body("function spHistoryHtml()")
+    # madde 6: liste govdesi ayri cizilir (suzgec cubugu yerinde kalir)
+    assert 'data-sp="more"' in fn_body("function spListHtml()")
+    assert "${spListHtml()}" in fn_body("function spHistoryHtml()")
 
 
 def test_escaping_of_server_text():

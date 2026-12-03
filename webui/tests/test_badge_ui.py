@@ -642,9 +642,10 @@ def test_mock_covers_both_stellar_and_diamond_paths():
 
 def test_profile_section_order_follows_k2_2():
     """Zorunlu sira: kaide -> grafik + rol ratingleri -> sinerji -> rozet
-    kuyrugu -> favori esya / diger."""
+    kuyrugu -> mac gecmisi (arayuz turu 2026-12-04, madde 5: "Diger" bolumu
+    kalkti, favori esya kaideye tasindi)."""
     text = app_text()
-    assert 'return head + `<div class="k2-body">${ratingSec}${synSec}${badgeSec}${otherSec}</div>`;' in text
+    assert 'return head + `<div class="k2-body">${ratingSec}${synSec}${badgeSec}${matchSec}</div>`;' in text
     duo = re.search(r'const duo = `<div class="k2-duo.*?`;', text, re.DOTALL)
     assert duo, "grafik + rol ratingleri ikilisi bulunamadi"
     # Ikili: grafik karti (#prof-history) SOLDA, rol yaylari (roleCard) SAGDA.

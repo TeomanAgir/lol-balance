@@ -2036,12 +2036,86 @@
         rating_change: m.status === "roulette" || !rc || rc.score_after == null ? null
           : { score_before: rc.score_before, score_after: rc.score_after,
               delta: Math.round((rc.score_after - rc.score_before) * 100) / 100 },
+        // "Satırda on oyuncu" (§6, 2026-12-04): takım, sonra maç yanıtındaki sıra.
+        winner_team: m.winner_team,
+        participants: [100, 200].flatMap(team => m.participants.filter(p => p.team === team).map(p => ({
+          player_id: p.player_id, profile_id: profileOf(mb.group, p.player_id), display_name: p.display_name,
+          team: p.team, champion: p.champion, position: p.position,
+        }))),
       });
     }));
     // played_at azalan; eşitlikte grup + maç id (kararlı sıra, §6).
     return rows.sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) ||
       a.group.localeCompare(b.group) || b.match_id - a.match_id);
   }
+  // §6 "Süzme ve sıralama": champion (tam ad, harf duyarsız) · result=win|loss ·
+  // position (null koridor eşleşmez) · min_kda ≥ 0 (oran (k+a)/max(1,d); K/D/A'dan
+  // biri null → eşleşmez) · sort altı değer. Süzgeçler VE'lenir.
+  const PROFILE_SORTS = ["newest", "oldest", "kda_desc", "kda_asc", "duration_desc", "duration_asc"];
+  function profileFilters(q) {
+    const f = { champion: null, result: null, position: null, min_kda: null, sort: "newest" };
+    if (q.has("champion")) {
+      const c = String(q.get("champion")).trim();
+      if (!c) return { error: "champion boş olamaz." };
+      f.champion = c.toLowerCase();
+    }
+    if (q.has("result")) {
+      if (!["win", "loss"].includes(q.get("result"))) return { error: "result win|loss olmalı." };
+      f.result = q.get("result");
+    }
+    if (q.has("position")) {
+      if (!["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"].includes(q.get("position")))
+        return { error: "position TOP|JUNGLE|MIDDLE|BOTTOM|UTILITY olmalı." };
+      f.position = q.get("position");
+    }
+    if (q.has("min_kda")) {
+      const s = String(q.get("min_kda")).trim();
+      const n = Number(s);
+      if (!s || !isFinite(n) || n < 0) return { error: "min_kda ≥ 0 bir sayı olmalı." };
+      f.min_kda = n;
+    }
+    if (q.has("sort")) {
+      if (!PROFILE_SORTS.includes(q.get("sort"))) return { error: "sort geçersiz." };
+      f.sort = q.get("sort");
+    }
+    // İmza: süzgeç + sıralamanın kanonik dizgisinden kısa özet (opak imleç parçası).
+    const canon = JSON.stringify([f.champion, f.result, f.position, f.min_kda, f.sort]);
+    let h = 5381;
+    for (let i = 0; i < canon.length; i++) h = ((h * 33) ^ canon.charCodeAt(i)) >>> 0;
+    f.sig = h.toString(36);
+    return f;
+  }
+  const rowKda = (r) => {
+    const s = r.stats || {};
+    if (s.kills == null || s.deaths == null || s.assists == null) return null;
+    return (s.kills + s.assists) / Math.max(1, s.deaths);
+  };
+  function applyProfileFilters(rows, f) {
+    let out = rows.filter(r =>
+      (f.champion == null || String(r.champion || "").toLowerCase() === f.champion) &&
+      (f.result == null || (f.result === "win") === !!r.won) &&
+      (f.position == null || r.position === f.position) &&
+      (f.min_kda == null || (rowKda(r) != null && rowKda(r) >= f.min_kda)));
+    // rows zaten varsayılan sırada (played_at ↓ + grup + maç id) → kararlı sort'ta
+    // eşitlik kırılımı her zaman o sıradır (§6).
+    const base = new Map(out.map((r, i) => [r, i]));
+    const kdaCmp = (dir) => (a, b) => {
+      const ka = rowKda(a), kb = rowKda(b);
+      if (ka == null || kb == null) return (ka == null) - (kb == null) || base.get(a) - base.get(b);
+      return dir * (ka - kb) || base.get(a) - base.get(b);
+    };
+    const cmp = {
+      newest: (a, b) => base.get(a) - base.get(b),
+      oldest: (a, b) => Date.parse(a.played_at) - Date.parse(b.played_at) || base.get(a) - base.get(b),
+      kda_desc: kdaCmp(-1),
+      kda_asc: kdaCmp(1),
+      duration_desc: (a, b) => (b.duration_s || 0) - (a.duration_s || 0) || base.get(a) - base.get(b),
+      duration_asc: (a, b) => (a.duration_s || 0) - (b.duration_s || 0) || base.get(a) - base.get(b),
+    }[f.sort];
+    out = out.slice().sort(cmp);
+    return out;
+  }
+
   function putShowcase(acct, body) {
     const badges = Array.isArray(body.badges) ? body.badges : [];
     if (badges.length > 6) return err(422, "Vitrinde en çok 6 rozet olabilir.");
@@ -2268,14 +2342,22 @@
       const q = new URLSearchParams(pm[5] || "");
       const limit = Number(q.get("limit") || 20);
       if (!(limit >= 1 && limit <= 100)) return err(422, "limit 1–100 olmalı.");
+      // Süzme ve sıralama (§6, arayüz turu 2026-12-04). Geçersiz değer 422.
+      const fl = profileFilters(q);
+      if (fl.error) return err(422, fl.error);
+      // İmleç opak ve süzgeç + sıralamaya BAĞLIDIR: "c<ofset>.<imza>"; başka
+      // süzgeçle gelen imleç 422.
       let start = 0;
       if (q.get("before")) {
-        start = Number(String(q.get("before")).replace(/^c/, ""));
-        if (!Number.isInteger(start) || start < 0) return err(422, "Geçersiz imleç.");
+        const cm = /^c(\d+)\.(.*)$/.exec(String(q.get("before")));
+        if (!cm) return err(422, "Geçersiz imleç.");
+        if (cm[2] !== fl.sig) return err(422, "İmleç bu süzgeç/sıralamaya ait değil.");
+        start = Number(cm[1]);
       }
-      const all = profileHistory(acct);
+      const all = applyProfileFilters(profileHistory(acct), fl);
       const page = all.slice(start, start + limit);
-      return json({ items: page, next: start + limit < all.length ? "c" + (start + limit) : null });
+      return json({ items: page, next: start + limit < all.length ? "c" + (start + limit) + "." + fl.sig : null,
+                    total: all.length });
     }
 
     // Grup uçları: oturum + X-Group + üyelik (§4). Oturum yoksa X-API-Key yalnız
@@ -2320,6 +2402,29 @@
     if (method === "GET" && histPath) {
       const h = ratingHistory(Number(histPath[1]));
       return h ? json(h) : err(404, "Oyuncu bulunamadı.");
+    }
+
+    // Oyuncunun maç geçmişi (arayüz turu 2026-12-04, api_contract §3): yalnız
+    // oyuncunun yer aldığı valid + roulette maçlar, played_at ↓ sonra id ↓;
+    // öğe GET /matches liste öğesiyle aynı. limit 1–50; imleç opak ("p<ofset>").
+    const pmPath = path.match(/^\/players\/(\d+)\/matches(?:\?(.*))?$/);
+    if (method === "GET" && pmPath) {
+      const pid = Number(pmPath[1]);
+      if (!players.some(p => p.id === pid)) return err(404, "Oyuncu bulunamadı.");
+      const q = new URLSearchParams(pmPath[2] || "");
+      const limit = q.get("limit") == null ? 20 : Number(q.get("limit"));
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) return err(422, "limit 1–50 olmalı.");
+      let start = 0;
+      if (q.get("before") != null) {
+        const mm = /^p(\d+)$/.exec(String(q.get("before")));
+        if (!mm) return err(422, "Geçersiz imleç.");
+        start = Number(mm[1]);
+      }
+      const all = matches
+        .filter(m => (m.status === "valid" || m.status === "roulette") && m.participants.some(p => p.player_id === pid))
+        .sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) || b.id - a.id);
+      const page = all.slice(start, start + limit).map(m => matchWithProfiles(group, m));
+      return json({ items: page, next: start + limit < all.length ? "p" + (start + limit) : null });
     }
 
     // Rozetler (GÖREV 11+12) — profil vitrininin verisi. GÖREV 24: kilitliler

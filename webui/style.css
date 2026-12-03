@@ -718,6 +718,23 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 .k2-nb-v .k2-txt.k2-name { text-transform: none; letter-spacing: 0.01em; }
 /* Rol simgesi: konseptin çizimi DEĞİL, projenin resmî pos-ico varlığı. */
 .k2-nb-ico { --pos-ico: 24px; align-self: center; color: var(--brass-hi); }
+/* Madde 5.a: sol yanın 1. satırı = oynanan maç + G/M tek blokta ("11 · 6/5"). */
+.k2-nb-v .k2-dot { color: var(--muted); margin: 0 2px; }
+/* Favori eşya bloğu (sağ yan, eski KDA yeri): simge + ad, altında "×n maç".
+   Eşya adı uzun olabilir → küçük punto + kırpma (title yok; tam ad aria'da da var). */
+.k2-nb-fi .k2-nb-v { align-items: center; flex-wrap: wrap; gap: 2px 8px; }
+.k2-nb-v .dd-ico.k2-fi-ico { flex: 0 0 30px; width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--brass-dim); }
+.k2-nb-v .k2-txt.k2-fi-nm {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 19px;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k2-nb-fi .k2-nb-v small { flex: 1 0 100%; }
 
 /* Kaidenin zemin çizgisi. */
 .k2-floor {
@@ -736,6 +753,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   .k2-nbs-l { text-align: left; }
   .k2-nbs-l .k2-nb-v { justify-content: flex-start; }
   .k2-nb-v { font-size: 22px; }
+  .k2-nb-v .k2-txt.k2-fi-nm { font-size: 17px; }
   .k2-nb-v .k2-txt { font-size: 24px; }
   main.pa-full #view-profile > .back-btn { margin: 12px 0 0 14px; }
 }
@@ -744,6 +762,12 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 @media (max-width: 420px) {
   .k2-nb-v { flex-wrap: wrap; gap: 0 6px; }
   .k2-nb-v small { flex: 1 0 100%; }
+}
+/* Madde 5.a: ≤480px'te iki yan alt alta iner (tek sütun) — favori eşya adı ve
+   "maç + G/M" çifti dar ikinci sütunda sıkışmaz. */
+@media (max-width: 480px) {
+  .k2-stage { grid-template-columns: minmax(0, 1fr); }
+  .k2-nbs-r { border-top: 1px solid var(--line); }
 }
 
 /* ══════════ gövde ══════════ */
@@ -976,13 +1000,11 @@ button.rrp-name:hover, button.rrp-name:focus-visible { color: var(--brass-hi); }
    profil K2-2 konseptinin .k2-card diline geçti, gösterge kartları kaidenin
    rakam bloklarına dönüştü ve bu sınıfları kullanan başka görünüm yok. */
 
-/* Favori eşya kartı (GÖREV 14) — konseptin .card dilinde; tek fark adın
-   yanındaki eşya ikonu (varlık yoksa yer tutucu kutu). */
-.fi-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
-.fi-card .dd-ico { flex: 0 0 auto; width: 32px; height: 32px; }
-.fi-name { min-width: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.fi-sub { margin-top: 6px; }
+/* NOT (2026-12-04, madde 5): favori eşya KARTI (.fi-*) ve "Diğer" bölümü
+   kalktı; favori eşya kaidenin sağ yanında rakam bloğudur (.k2-nb-fi). */
 
+/* Grup profilinde maç geçmişi (madde 5): satırlar ortak mr- satırıdır. */
+.pm-more { display: block; margin: 12px auto 0; }
 .prof-section { margin-top: 18px; }
 .ps-title {
   font-family: var(--display);
@@ -2477,6 +2499,9 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
    sütununa SABİT genişlik eklemez (hücre minmax(0,1fr) içinde ellipsis'e düşer),
    bu yüzden KS1 bar/ibre düzeni ve 320px taşma davranışı değişmez. */
 .md-kda { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* Oyuncunun puan değişimi (arayüz turu 2026-12-04, D): KDA'nın yanında küçük
+   renkli ek; rengi ortak .delta.up/.down'dan gelir. */
+.md-delta { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Ad artık profile giden GERÇEK düğme (GÖREV 15) — görünüm değişmez:
    - justify-self start/end + max-width:100% → düğme metnin genişliğinde durur,
      ızgara sütunları (minmax(0,1fr) auto minmax(0,1fr)) dokunulmaz kalır, yani
@@ -4088,18 +4113,33 @@ main.pa-wide { max-width: 1080px; }
   pointer-events: none;
 }
 
-/* Grup profilindeki "Sistem profili" düğmesi */
-.ac-btn {
-  font-size: 13px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 14px;
-  min-height: 40px;
+/* Grup profilindeki "Sistem profili" düğmesi — madde 5.b (2026-12-04): yazı
+   yerine özgün simge (altıgen arma + kişi silueti, currentColor) ve daha
+   BELİRGİN: pirinç çerçeve, 46px dokunma alanı, hover/odakta parıltı. */
+.ac-sysprof-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  color: var(--brass-hi);
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--brass) 22%, var(--surface)) 0%, var(--surface) 75%);
+  border: 1.5px solid var(--brass);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brass) 12%, transparent), 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: color 0.12s, border-color 0.12s, box-shadow 0.12s, transform 0.12s;
 }
-.ac-btn:hover { color: var(--brass); border-color: var(--brass-dim); }
-.ac-btn.ac-off { opacity: 0.55; cursor: not-allowed; }
-.ac-btn.ac-off:hover { color: var(--muted); border-color: var(--line); }
+.ac-sysprof-ico { width: 28px; height: 28px; display: block; }
+.ac-sysprof-btn:hover,
+.ac-sysprof-btn:focus-visible {
+  color: var(--text);
+  border-color: var(--brass-hi);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brass) 30%, transparent), 0 0 18px color-mix(in srgb, var(--brass) 45%, transparent);
+  transform: translateY(-1px);
+}
+.ac-sysprof-btn:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 3px; }
+.ac-sysprof-btn.ac-off { opacity: 0.5; cursor: not-allowed; border-color: var(--brass-dim); box-shadow: none; }
+.ac-sysprof-btn.ac-off:hover { color: var(--brass-hi); border-color: var(--brass-dim); box-shadow: none; transform: none; }
 .ac-sysprof { display: grid; justify-items: center; gap: 4px; margin-top: 12px; }
 .ac-sysprof-note { font-size: 12px; color: var(--muted); }
 .ac-sysprof-note:empty { display: none; }
@@ -4342,6 +4382,87 @@ main.pa-wide { max-width: 1080px; }
 .sp-note { font-size: 12.5px; color: var(--brass); margin-top: 8px; }
 .sp-note:empty { display: none; }
 .sp-more { display: block; margin: 12px auto 0; }
+
+/* ── Süzgeç çubuğu (madde 6, "spf-") ──
+   Girişler Eşleşme arama kutusunun dilini (.mo-input / .mo-search-list /
+   .mo-opt), koridor düğmeleri Meta süzgeç çubuğunun dilini (posIconHtml +
+   aria-pressed + pirinç "on") ödünç alır. 320px'te sarar, taşmaz. */
+.spf {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.spf-row { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.spf-field { display: grid; gap: 4px; min-width: 0; }
+.spf-champ { flex: 2 1 200px; }
+.spf-kda { flex: 0 1 110px; }
+.spf-sort { flex: 1 1 160px; }
+.spf-lbl {
+  font-family: var(--display);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.spf-search { position: relative; display: block; min-width: 0; }
+.spf-input { min-width: 0; }
+select.spf-input { cursor: pointer; }
+.spf-input:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.spf-seg { display: flex; gap: 4px; min-width: 0; }
+.spf-res { flex: 1 1 220px; }
+.spf-pos { flex: 2 1 260px; }
+.spf-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.12s, border-color 0.12s, background-color 0.12s;
+}
+.spf-btn:hover { color: var(--text); border-color: var(--brass-dim); }
+/* Seçili düğme RENKLE YETİNMEZ: aria-pressed + dolgu + kenar (Meta çubuğu kuralı). */
+.spf-btn.on {
+  color: var(--brass);
+  border-color: var(--brass);
+  background: color-mix(in srgb, var(--brass) 14%, var(--surface));
+}
+.spf-all { flex: 0 0 auto; padding: 0 9px; }
+.spf-ico { --pos-ico: 20px; }
+.spf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 28px; }
+.spf-total { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.spf-err { font-size: 12.5px; color: color-mix(in srgb, var(--red) 70%, white); overflow-wrap: anywhere; min-width: 0; }
+.spf-err:empty { display: none; }
+.spf-clear { margin-left: auto; min-height: 32px; padding: 4px 12px; }
+.spf-empty { display: grid; justify-items: start; gap: 8px; }
+#sp-hlist { transition: opacity 0.15s; min-width: 0; }
+#sp-hlist.spf-busy { opacity: 0.55; pointer-events: none; }
+@media (max-width: 479px) {
+  .spf { padding: 10px; }
+  .spf-kda, .spf-sort { flex: 1 1 120px; }
+  .spf-btn { font-size: 10px; padding: 0 3px; }
+  .spf-all { padding: 0 6px; }
+  .spf-ico { --pos-ico: 18px; }
+}
 @media (max-width: 479px) {
   .sp-nbs { gap: 0 8px; }
 }
