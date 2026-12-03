@@ -106,3 +106,29 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
 - Pencereli exe log'u dosyaya YAZMAZ (yalnız çökme `collector-error.log`); kullanıcı pencereyi
   kapatınca hata metni kaybolur — teşhis için akış kaynaktan, gönderim araya girilerek
   yeniden üretilir.
+
+## Pencere yenilemesi ("Client" tasarımı — arayüz turu madde 7, 2026-12-04)
+"Arayüz (GÖREV 16)" ve sihirbazla ilgili yukarıdaki satırların ÜSTÜNE biner:
+- **Modüller:** `gui.py` (denetleyici), `gui_views.py` (tkinter görünümleri), `gui_theme.py`
+  (palet/yazı tipi/Canvas çizimleri), `gui_model.py` (saf görünüm mantığı — tkinter YOK, testler
+  buradan). tkinter yalnız `gui*.py`'de ve hiçbirinde modül düzeyinde import edilmez (AST testi).
+- **Sayfalar:** üst çubuk (eğik CANLI BAŞLAT/DURDUR, sekmeler Ana Sayfa · Maçlar · Günlük, TR/EN,
+  Ayarlar, hesap kutusu) + sağ panel (gruplar tıklanarak seçilir; bağlantı satırları; sürüm).
+  İlk açılış ve Ayarlar AYNI pencere-içi formdur (LoL klasörü, cihaz adı, e-posta, şifre;
+  Gelişmiş: sunucu adresi + anahtarla grup kurulumu). Diyalog zinciri (`DialogConsole`) YOK.
+  Doğrulama/kaydetme tek yerde: `wizard.py` (`normalize_backend_url`, `check_lol_dir`,
+  `client_id_or_default`, `save_settings`) — form ve CLI aynısını çağırır.
+- **Dil:** sorulmaz; ayarda yoksa `tr` (`i18n.resolve_language`), pencerede TR/EN düğmesi
+  (`persist_language`). `docs/i18n_contract.md` §1/§3 revize.
+- **`history.json`** (exe yanı, `config.history_path`, gitignore'lu): son 50 gönderim kaydı —
+  oyun no, zaman, süre, grup, sonuç, durum. Kimlik bilgisi/puuid/ad YOK. `history.py`; kayıt
+  `GroupRouter`/`sender.on_result` üzerinden (CLI de besler). Atomik yazım, bozuk dosya yok sayılır.
+- Giriş yapılmışken sunucu adresi değiştirilemez (token o sunucuya ait).
+- **Test notu:** pencere testleri gerçek (gizli) Tk kökü kurar; Teoman bilgisayardayken
+  `-k "not window"` ile koşulur, tam koşu ve ekran kontrolü ona sorularak yapılır.
+- **Tk nesneleri YALNIZ ana iş parçacığında ölür (çökme dersi, 2026-12-04):** görünümler döngülü
+  referans taşır; çöp toplayıcı onları tarama iş parçacığında toplarsa Tcl süreci düşürür
+  (`0x80000003`). Kurallar: `gui*.py`'de `tkinter.Variable` türevleri ve `PhotoImage` YASAK (AST
+  testi) — değerler `widget.configure` ile yazılır; yazı tipleri `delete_font = False`;
+  `shutdown()`, dil değişimindeki yeniden kurulum ve seçici kapanışı Tk tutan alanları bırakıp
+  ana iş parçacığında `gc.collect()` çağırır (`TK_ATTRS`). Yeni Tk tutan alan = `TK_ATTRS`'e ekle.

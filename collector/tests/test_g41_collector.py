@@ -602,12 +602,12 @@ def test_window_old_key_setup_goes_to_login_and_keeps_everything(config, monkeyp
     _legacy(config, "901", payload("901"))
     app = _window(monkeypatch, config, store)  # config.api_key = "test-key" (0.4.0 kurulumu)
     try:
+        i18n.set_language("tr")
         app.reload_config()
-        assert app.current_view() == (gui.VIEW_LOGIN,)
+        assert app.needs_login() and app.current_headline().key == "need_login"
         assert app.config.auth is None and app.groups is None
         assert app.require_config() is None  # anahtar modunda iş BAŞLAMAZ
-        i18n.set_language("tr")
-        assert "0.5.0" in app.login_note_var.get() and "1 bekleyen" in app.login_note_var.get()
+        assert "0.5.0" in app.login_note and "1 bekleyen" in app.login_note
         assert (config.outbox_dir / "901.json").is_file()
         assert not config.groups_path.exists()  # groups.json yazılmadı
         assert "items" not in app.buttons and "positions" not in app.buttons

@@ -31,18 +31,20 @@ from collector.gui import (
     JOB_LIVE,
     JOB_SETTINGS,
     JOBS,
-    NO_ANSWER,
-    YES_ANSWER,
-    DialogConsole,
     QueueLogHandler,
     UiState,
-    WizardCancelled,
     drain_queue,
     excess_lines,
-    is_yes_no_prompt,
-    status_text,
     tkinter_available,
 )
+
+#: UI CHANGES 7: pencere kodu `gui*.py` modüllerine bölündü (denetleyici + model + görünüm + tema).
+GUI_MODULES = ("gui.py", "gui_model.py", "gui_views.py", "gui_theme.py")
+
+
+def _gui_paths() -> list[Path]:
+    package_dir = Path(gui.__file__).resolve().parent
+    return sorted(package_dir.glob("gui*.py"))
 
 
 # --------------------------------------------------------------------------- #
@@ -51,15 +53,73 @@ from collector.gui import (
 
 
 def test_gui_module_does_not_import_tkinter_at_module_level():
-    """Ekransız CI, `collector.gui`'yi toplayabilmeli — tkinter geç import edilir."""
-    tree = ast.parse(Path(gui.__file__).read_text(encoding="utf-8"))
-    top_level_names: list[str] = []
-    for node in tree.body:  # yalnız modül düzeyi (fonksiyon gövdeleri hariç)
-        if isinstance(node, ast.Import):
-            top_level_names += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            top_level_names.append(node.module or "")
-    assert not [name for name in top_level_names if name.split(".")[0] == "tkinter"]
+    """Ekransız CI, `collector.gui*`'yi toplayabilmeli — tkinter HER gui*.py'de geç import
+    edilir (yalnız fonksiyon/metot gövdelerinde)."""
+    assert sorted(p.name for p in _gui_paths()) == sorted(GUI_MODULES)
+    for path in _gui_paths():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        top_level_names: list[str] = []
+        for node in tree.body:  # yalnız modül düzeyi (fonksiyon gövdeleri hariç)
+            if isinstance(node, ast.Import):
+                top_level_names += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                top_level_names.append(node.module or "")
+        assert not [n for n in top_level_names if n.split(".")[0] == "tkinter"], path.name
+
+
+#: `__del__`'i Tcl'e dokunan tkinter sınıfları. Bunlar bir iş parçacığında çöp toplanırsa
+#: Tcl süreci düşürür (Windows fatal exception 0x80000003) — pencere kodunda YASAK.
+TCL_DESTRUCTOR_CLASSES = {"Variable", "StringVar", "IntVar", "BooleanVar", "DoubleVar",
+                          "PhotoImage", "BitmapImage", "Image"}
+
+
+def test_gui_modules_use_no_tcl_destructor_objects():
+    offenders = []
+    for path in _gui_paths():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = None
+            if isinstance(node, ast.Attribute):
+                name = node.attr
+            elif isinstance(node, ast.Name):
+                name = node.id
+            if name in TCL_DESTRUCTOR_CLASSES:
+                offenders.append(f"{path.name}:{node.lineno} {name}")
+    assert offenders == []
+
+
+@pytest.mark.skipif(not tkinter_available(), reason="tkinter kurulu değil")
+def test_shutdown_releases_every_tk_reference_on_the_main_thread(monkeypatch):
+    """Kapanışta denetleyici Tk'ye HİÇBİR referans tutmaz (arka plan iş parçacıklarının
+    tuttuğu app kabuğu çöp toplanınca Tcl'e dokunulmaz) ve yazı tipleri `__del__`'de
+    Tcl'e gitmez."""
+    import gc
+    import weakref
+
+    root = _withdrawn_root()
+    if root is None:
+        pytest.skip("ekran yok (headless)")
+    app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None)
+    fonts = app.fonts
+    assert all(getattr(fonts, n).delete_font is False
+               for n in vars(fonts) if hasattr(getattr(fonts, n), "delete_font"))
+    top_ref = weakref.ref(app.views["top"])
+    del fonts
+    app.on_toggle_language()  # yeniden kurulum: eski görünümler ana iş parçacığında bırakılır
+    assert top_ref() is None
+    app.shutdown()
+    assert all(getattr(app, name) is None for name in gui.CollectorApp.TK_ATTRS)
+    gc.collect()
+    assert not [o for o in gc.get_referrers(root) if o is app.__dict__]  # app kabuğu Tk'siz
+    i18n.set_language("tr")
+
+
+def test_gui_modules_import_headless():
+    """`gui_model` tkinter'a HİÇ dokunmaz; diğerleri tkinter'sız import edilebilir."""
+    import importlib
+
+    for name in GUI_MODULES:
+        importlib.import_module("collector." + name[:-3])
+    assert "tkinter" not in _imported_modules(Path(gui.__file__).with_name("gui_model.py"))
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -74,12 +134,12 @@ def _imported_modules(path: Path) -> set[str]:
 
 
 def test_only_gui_module_imports_tkinter():
-    """tkinter YALNIZ gui.py'den import edilir (diğer modüller ekransız koşabilmeli)."""
+    """tkinter YALNIZ `gui*.py`'den import edilir (diğer modüller ekransız koşabilmeli)."""
     package_dir = Path(gui.__file__).resolve().parent
     offenders = [
         path.name
         for path in sorted(package_dir.glob("*.py"))
-        if path.name != "gui.py"
+        if not path.name.startswith("gui")
         and any(name.split(".")[0] == "tkinter" for name in _imported_modules(path))
     ]
     assert offenders == []
@@ -185,137 +245,120 @@ def test_excess_lines(total, maximum, expected):
 
 
 # --------------------------------------------------------------------------- #
-# 4. Sihirbaz adaptörü (paylaşılan mantık, iki kopya YOK)
+# 4. Kurulum mantığı TEK yerde: CLI sihirbazı ve pencere formu aynı fonksiyonlar
+#    (UI CHANGES 7.b — eski DialogConsole adaptörü kalktı, pencere diyalog zinciri kullanmaz)
 # --------------------------------------------------------------------------- #
 
 
-class FakeDialogs:
-    def __init__(self, answers: list[str | None]):
-        self._answers = list(answers)
-        self.asked: list[tuple[str, str]] = []
-        self.shown: list[str] = []
-        self.echoed: list[str] = []
+class LineConsole:
+    """CLI sihirbazının G/Ç'si için sahte terminal (yanıtlar sırayla)."""
 
-    def ask(self, prompt: str, context: str):
-        self.asked.append((prompt, context))
+    def __init__(self, answers: list[str]):
+        self._answers = list(answers)
+        self.prompts: list[str] = []
+        self.lines: list[str] = []
+
+    def read(self, prompt: str) -> str:
+        self.prompts.append(prompt)
         if not self._answers:
             raise AssertionError(f"beklenmeyen soru: {prompt!r}")
         return self._answers.pop(0)
 
-    def show(self, text: str) -> None:
-        self.shown.append(text)
-
-    def echo(self, text: str) -> None:
-        self.echoed.append(text)
-
-    def console(self) -> DialogConsole:
-        return DialogConsole(ask=self.ask, show=self.show, echo=self.echo)
+    def write(self, text: str = "") -> None:
+        self.lines.append(str(text))
 
 
-def test_dialog_console_carries_printed_context_into_the_next_question():
-    dialogs = FakeDialogs(["cevap"])
-    console = dialogs.console()
-    console.write("UYARI: klasör boş")
-    assert console.read("Soru: ") == "cevap"
-    prompt, context = dialogs.asked[0]
-    assert prompt == "Soru: "
-    assert context == "UYARI: klasör boş"
+@pytest.mark.parametrize("raw,expected,added", [
+    ("", "https://lol.teomanagir.com", False),
+    ("  ", "https://lol.teomanagir.com", False),
+    ("http://127.0.0.1:8000/", "http://127.0.0.1:8000", False),
+    ("lol.example.test", "https://lol.example.test", True),
+])
+def test_backend_url_rule_is_shared(raw, expected, added):
+    from collector.wizard import normalize_backend_url
+
+    assert normalize_backend_url(raw) == (expected, added)
 
 
-def test_dialog_console_cancel_raises():
-    console = FakeDialogs([None]).console()
-    with pytest.raises(WizardCancelled):
-        console.read("Soru: ")
+def test_lol_dir_rule_is_shared(tmp_path):
+    from collector.wizard import check_lol_dir
 
-
-def test_dialog_console_flush_shows_remaining_output_once():
-    dialogs = FakeDialogs([])
-    console = dialogs.console()
-    console.write("Kaydedildi:")
-    console.write("  dosya : x")
-    console.flush()
-    console.flush()  # ikinci çağrı boş → kutu tekrar açılmaz
-    assert dialogs.shown == ["Kaydedildi:\n  dosya : x"]
-
-
-def test_dialog_console_never_echoes_answers():
-    """Gizlilik: API anahtarı yanıtı log'a/echo'ya YAZILMAZ."""
-    dialogs = FakeDialogs(["gizli-anahtar"])
-    console = dialogs.console()
-    console.read("API anahtarı: ")
-    assert "gizli-anahtar" not in "\n".join(dialogs.echoed)
-
-
-def test_is_yes_no_prompt_matches_only_the_lol_dir_confirmation():
-    i18n.set_language("tr")
-    assert is_yes_no_prompt(i18n.msg("wizard.lol_dir_confirm")) is True
-    assert is_yes_no_prompt(i18n.msg("wizard.ask_api_key")) is False
-    i18n.set_language("en")
-    assert is_yes_no_prompt(i18n.msg("wizard.lol_dir_confirm")) is True
-
-
-def test_yes_no_answers_are_understood_by_the_wizard_in_both_languages(tmp_path, monkeypatch):
-    """Adaptörün ürettiği "y"/"n" yanıtları sihirbazın kendi doğrulamasından geçer."""
-    from collector import wizard as wiz
-
-    detected = tmp_path / "bulunan"
-    detected.mkdir()
-    (detected / "lockfile").write_text("", encoding="utf-8")
-    real = tmp_path / "gercek"
+    real = tmp_path / "lol"
     real.mkdir()
-    (real / "lockfile").write_text("", encoding="utf-8")
-    monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (detected, "x"))
-
-    for language, answer, expected in (("tr", YES_ANSWER, detected), ("en", NO_ANSWER, real)):
-        target = tmp_path / f"{language}.env"
-        # sırayla: dil, backend URL (Enter), anahtar, klasör onayı [, elle klasör], cihaz adı
-        answers = (
-            [language, "", "k1", answer]
-            + ([str(real)] if answer == NO_ANSWER else [])
-            + [""]
-        )
-        console = FakeDialogs(answers).console()
-        i18n.set_language(language)
-        wiz.run_wizard(
-            target,
-            input_fn=console.read,
-            print_fn=console.write,
-            check=lambda url, key: wiz.BackendCheck(True, "ok"),
-        )
-        from collector.config import _load_env_file
-
-        assert _load_env_file(target)["LOL_DIR"] == str(expected)
+    (real / "LeagueClient.exe").write_text("", encoding="utf-8")
+    plain = tmp_path / "bos"
+    plain.mkdir()
+    assert check_lol_dir(f' "{real}" ').ok and check_lol_dir(str(real)).warning is None
+    assert check_lol_dir(str(plain)).ok and check_lol_dir(str(plain)).warning
+    assert check_lol_dir("").error == "wizard.lol_dir_empty"
+    assert check_lol_dir(str(tmp_path / "yok")).error == "wizard.lol_dir_missing"
 
 
-def test_wizard_runs_end_to_end_through_the_dialog_console(tmp_path, monkeypatch):
-    """Sihirbaz mantığı TEK kopyadır: arayüz aynı `run_wizard`'ı G/Ç değiştirerek koşar."""
+def test_client_id_rule_is_shared(monkeypatch):
     from collector import wizard as wiz
-    from collector.config import _load_env_file
+
+    monkeypatch.setattr(wiz, "hostname_client_id", lambda: "HOST")
+    assert wiz.client_id_or_default("  ") == "HOST"
+    assert wiz.client_id_or_default("x" * 80) == "x" * 64
+
+
+def test_cli_wizard_and_window_form_write_the_same_env(tmp_path, monkeypatch):
+    """Aynı girdiler → CLI sihirbazı ve form (`validate_setup_form` + `save_settings`)
+    birebir aynı `.env`'i yazar: kural ve yazım tek kopyadır."""
+    from collector import gui_model, wizard as wiz
 
     lol_dir = tmp_path / "lol"
     lol_dir.mkdir()
     (lol_dir / "lockfile").write_text("", encoding="utf-8")
-    monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (lol_dir, "kayıt defteri"))
-    target = tmp_path / ".env"
+    monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (None, None))
+    cli_env = tmp_path / "cli.env"
+    console = LineConsole(["lol.example.test", str(lol_dir), "masaustu"])
+    wiz.run_wizard(cli_env, input_fn=console.read, print_fn=console.write, ask_api_key=False)
 
-    # dil, backend URL (Enter), anahtar, LOL klasörü onayı, cihaz adı
-    dialogs = FakeDialogs(["tr", "", "gizli-anahtar", YES_ANSWER, "masaustu"])
-    console = dialogs.console()
-    wiz.run_wizard(
-        target,
-        input_fn=console.read,
-        print_fn=console.write,
-        check=lambda url, key: wiz.BackendCheck(True, "ok"),
+    form = gui_model.validate_setup_form(
+        {gui_model.FIELD_LOL_DIR: str(lol_dir), gui_model.FIELD_CLIENT_ID: "masaustu",
+         gui_model.FIELD_BACKEND: "lol.example.test"},
+        need_login=False,
     )
-    console.flush()
+    assert form.ok
+    form_env = tmp_path / "form.env"
+    wiz.save_settings(form_env, backend_url=form.cleaned[gui_model.FIELD_BACKEND],
+                      lol_dir=form.cleaned[gui_model.FIELD_LOL_DIR],
+                      client_id=form.cleaned[gui_model.FIELD_CLIENT_ID])
+    assert form_env.read_text(encoding="utf-8") == cli_env.read_text(encoding="utf-8")
 
-    values = _load_env_file(target)
-    assert values["API_KEY"] == "gizli-anahtar"
-    assert values["LOL_DIR"] == str(lol_dir)
-    assert values["CLIENT_ID"] == "masaustu"
-    assert values["LANGUAGE"] == "tr"
-    assert dialogs.asked[0][0] == i18n.LANGUAGE_PROMPT  # ilk soru yine dil
-    assert "gizli-anahtar" not in "\n".join(dialogs.shown + dialogs.echoed)  # özet maskeli
+
+def test_save_settings_keeps_an_existing_api_key(tmp_path):
+    """Hesap modu anahtar sormaz; `.env`'de eski anahtar varsa korunur (veri kaybı yok)."""
+    from collector.config import _load_env_file
+    from collector.wizard import save_settings
+
+    env = tmp_path / ".env"
+    env.write_text("API_KEY=eski-anahtar\nLOL_DIR=x\nBACKEND_URL=y\n", encoding="utf-8")
+    save_settings(env, backend_url="https://b.test", lol_dir="C:/lol", client_id="pc")
+    values = _load_env_file(env)
+    assert values["API_KEY"] == "eski-anahtar" and values["LANGUAGE"] == "tr"
+    save_settings(env, backend_url="https://b.test", lol_dir="C:/lol", client_id="pc",
+                  api_key="")
+    assert "API_KEY" not in _load_env_file(env)
+
+
+def test_wizard_rejects_missing_folder_then_accepts(tmp_path, monkeypatch):
+    """CLI yolu ortak `check_lol_dir`'ü kullanır: hatalı klasör yeniden sorulur."""
+    from collector import wizard as wiz
+
+    real = tmp_path / "lol"
+    real.mkdir()
+    (real / "lockfile").write_text("", encoding="utf-8")
+    monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (None, None))
+    target = tmp_path / ".env"
+    console = LineConsole(["", str(tmp_path / "yok"), str(real), ""])
+    wiz.run_wizard(target, input_fn=console.read, print_fn=console.write, ask_api_key=False)
+    i18n.set_language("tr")
+    assert any("Böyle bir klasör yok" in line for line in console.lines)
+    from collector.config import _load_env_file
+
+    assert _load_env_file(target)["LOL_DIR"] == str(real)
 
 
 # --------------------------------------------------------------------------- #
@@ -323,11 +366,18 @@ def test_wizard_runs_end_to_end_through_the_dialog_console(tmp_path, monkeypatch
 # --------------------------------------------------------------------------- #
 
 
-def test_status_text_shows_state_and_last_match():
+def test_status_headline_is_upper_case_with_a_description():
+    """Maketteki büyük başlık: `HAZIR — BAŞLATILMAYI BEKLİYOR` + tek satır açıklama."""
+    from collector import gui_model
+
     i18n.set_language("tr")
-    assert "bekliyor" in status_text("idle")
-    assert "—" in status_text("idle")
-    assert "6874231955" in status_text("live", "6874231955")
+    head = gui_model.headline("idle", configured=True, signed_in=True, expired=False,
+                              has_groups=True)
+    assert head.title == "HAZIR — BAŞLATILMAYI BEKLİYOR"
+    assert "kendiliğinden gönderilir" in head.description
+    live = gui_model.headline("live", configured=True, signed_in=True, expired=False,
+                              has_groups=True)
+    assert live.tone == gui_model.TONE_GREEN and live.title == "CANLI — MAÇ BEKLENİYOR"
 
 
 ALL_STATUS_KEYS = (
@@ -343,7 +393,11 @@ ALL_STATUS_KEYS = (
     STATUS_LIVE,
     STATUS_RECONNECTING,
     STATUS_STOPPED,
+    "sync",
+    "logout",
 )
+#: Yalnız ana sayfa başlığında görünen durumlar (hesap/kurulum sorunları).
+HEADLINE_ONLY_KEYS = ("need_setup", "need_login", "expired", "no_groups")
 
 
 @pytest.mark.parametrize("language", ["tr", "en"])
@@ -352,13 +406,15 @@ def test_every_gui_key_used_by_the_window_exists(language):
     i18n.set_language(language)
     keys = (
         ["gui.title", "gui.banner", "gui.first_run", "gui.unavailable", "gui.need_setup",
-         "gui.config_error", "gui.status_line", "gui.last_match_none", "gui.live.stopping",
+         "gui.config_error", "gui.live.stopping",
          "gui.backfill.no_lockfile", "gui.dry_run.cancelled",
-         "gui.update.banner", "gui.update.button", "gui.update.open_failed",
-         "gui.wizard.title", "gui.wizard.cancelled", "gui.close.title", "gui.close.question",
+         "gui.update.banner", "gui.update.open_failed",
+         "gui.close.title", "gui.close.question",
          "gui.job.started", "gui.job.done", "gui.job.failed", "gui.btn.live_start",
          "gui.btn.live_stop", "cli.help.console"]
-        + [f"gui.status.{key}" for key in ALL_STATUS_KEYS]
+        + [f"gui.status.{key}" for key in ALL_STATUS_KEYS + HEADLINE_ONLY_KEYS]
+        + [f"gui.desc.{key}" for key in ALL_STATUS_KEYS + HEADLINE_ONLY_KEYS]
+        + [f"gui.tab.{page}" for page in gui.model.TABS]
         + [f"gui.job.name.{job}" for job in JOBS]
         + [f"gui.btn.{job}" for job in (JOB_BACKFILL, JOB_FIRST_SETUP, JOB_KEY_SETUP,
                                         JOB_SETTINGS)]
@@ -576,9 +632,18 @@ def _withdrawn_root():
         import tkinter
     except Exception:
         return None
-    try:
-        root = tkinter.Tk()
-    except Exception:  # ekran/DISPLAY yok
+    import time
+
+    root = None
+    # Windows'ta art arda çok Tk yorumlayıcısı açılınca Tcl `init.tcl`'i ara sıra okuyamıyor
+    # ("couldn't read file ... No error") — kısa bir beklemeyle yeniden denenir.
+    for attempt in range(4):
+        try:
+            root = tkinter.Tk()
+            break
+        except Exception:  # ekran/DISPLAY yok (ya da geçici Tcl hatası)
+            time.sleep(0.2 * (attempt + 1))
+    if root is None:
         return None
     root.withdraw()
     return root
@@ -593,8 +658,9 @@ def test_window_smoke(monkeypatch):
     app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None)
     try:
         assert app.buttons[JOB_LIVE]["state"] == "normal"
+        assert app.buttons[JOB_LIVE]["text"] == "CANLI BAŞLAT"
 
-        # gömülü log alanı: kuyruğa yazılan satır pump ile widget'a düşer
+        # gömülü log alanı (GÜNLÜK sekmesi): kuyruğa yazılan satır pump ile widget'a düşer
         logging.getLogger("collector.test.window").info("selam pencere")
         app.pump()
         assert "selam pencere" in app.log_text.get("1.0", "end")
@@ -603,13 +669,26 @@ def test_window_smoke(monkeypatch):
         app.state.start(JOB_FIRST_SETUP)
         app.refresh_buttons()
         assert app.buttons[JOB_BACKFILL]["state"] == "disabled"
+        assert app.buttons[JOB_SETTINGS]["state"] == "disabled"
         app.state.finish()
         app.refresh_buttons()
         assert app.buttons[JOB_BACKFILL]["state"] == "normal"
 
-        # güncelleme bandı yalnız yeni sürüm varsa görünür
+        # canlı koşarken ana düğme çerçeveli DURDUR hâlindedir
+        app.state.start(JOB_LIVE)
+        app.refresh_buttons()
+        assert app.buttons[JOB_LIVE]["text"] == "CANLI DURDUR"
+        assert app.buttons[JOB_LIVE]["state"] == "normal"
+        app.state.finish()
+        app.refresh_buttons()
+
+        # sarı bant YOK: yeni sürüm BAĞLANTI bölümündeki sürüm satırında (İndir bağlantısı)
+        version = app.connection_rows()[-1]
+        assert version.link is False
         app.show_update(gui.UpdateInfo(version="9.9.9"))
-        assert "9.9.9" in app.update_label["text"]
+        version = app.connection_rows()[-1]
+        assert "9.9.9" in version.value and version.link is True
+        assert not hasattr(app, "update_bar")
     finally:
         app.shutdown()
     assert app.log_handler not in logging.getLogger().handlers

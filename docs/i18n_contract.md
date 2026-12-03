@@ -8,11 +8,13 @@ Bundan sonra eklenecek HER modül bu contract'a uyar; uymayan kod CI'da kırmız
 - Diller: `tr`, `en`. **Varsayılan: `tr`.**
 - webui: sağ üstte, mevcut temaya uyan bir dil düğmesi (TR/EN). Seçim ANINDA tüm arayüzü
   değiştirir ve `localStorage["lolbalance.lang"]`'a yazılır; sonraki açılışlar onu kullanır.
-- collector: ilk açılış sihirbazının İLK sorusu İngilizce dil seçimidir —
-  `Select language / Dil secin [tr/en]:` — kullanıcı terminale `tr` ya da `en` yazar
-  (geçersiz girişte aynı soru tekrarlanır), seçim collector config'ine (`language` alanı)
-  yazılır ve sihirbazın devamı + sonraki tüm çalıştırmalar o dilde akar. Config'de
-  `language` varsa soru bir daha sorulmaz.
+- collector **[REVİZE — Teoman, 2026-12-04, arayüz turu madde 7.a]:** dil SORULMAZ. Ayarda
+  `language` yoksa dil `tr`'dir (sistem diline bakılmaz). Pencerede üst çubuktaki TR/EN düğmesi
+  dili ANINDA değiştirir (pencere metinleri yeniden çizilir) ve seçim collector ayarına
+  (`language`) yazılır; sonraki açılışlar onu kullanır. Konsol kurulum sihirbazı (`--setup`)
+  da dil sorusu sormaz: ayardaki dili, yoksa `tr`'yi kullanır. (Önceki kural — sihirbazın ilk
+  sorusu `Select language / Dil secin [tr/en]:` — KALKTI: Teoman "tr yazmak gibi şeyler
+  gitmeli; varsayılan Türkçe olsun, panelde bir düğmeyle İngilizce yapılabilsin".)
 - README: `README.md` İngilizce (asıl), `README.tr.md` Türkçe ayna; ikisi tepeden birbirine
   linkli. Diğer README'ler (webui/, collector/) bu görevin kapsamı DIŞINDA.
 - Backend API yanıtları LOKALİZE EDİLMEZ (contract değişikliği yok). Web UI, bilinen hata
@@ -51,7 +53,8 @@ kalabilir — ama YİNE DE sözlükten geçer (hardcode edilmez).
 ## 3. collector mimarisi
 
 - `collector/i18n.py`: `MESSAGES = {"en": {...}, "tr": {...}}` + `msg(key, **params)`.
-  Dil çözümü: config'deki `language` → yoksa §1'deki İngilizce prompt → yanıt config'e yazılır.
+  Dil çözümü: config'deki `language` → yoksa `tr` (§1; soru sorulmaz). Dil, penceredeki
+  düğmeyle değiştirilir ve config'e yazılır.
 - Kullanıcıya dönük TÜM `print`/`input` metinleri `msg()` üzerinden. Log/debug satırları
   (geliştiriciye dönük) kapsam dışıdır ve İngilizce'ye çevrilir.
 - Paketleme notu: onefile exe metinleri gömer — bu contract'ın uygulanmasından sonra

@@ -239,7 +239,7 @@ def test_wizard_asks_client_id_and_writes_it(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(config_mod.socket, "gethostname", lambda: "MAKINE-ADI")
 
     # dil, backend (Enter), anahtar, LOL_DIR onayı (Enter), cihaz adı
-    console = Console(["tr", "", "k1", "", "Ali-PC"])
+    console = Console(["", "k1", "", "Ali-PC"])
     wiz.run_wizard(target, input_fn=console.read, print_fn=console.write, check=_ok_check)
 
     assert config_mod._load_env_file(target)["CLIENT_ID"] == "Ali-PC"
@@ -251,7 +251,7 @@ def test_wizard_empty_answer_uses_hostname(tmp_path: Path, monkeypatch):
     target = _wizard_env(tmp_path, monkeypatch)
     monkeypatch.setattr(config_mod.socket, "gethostname", lambda: "MAKINE-ADI")
 
-    console = Console(["tr", "", "k1", "", "   "])  # boşluk = boş giriş
+    console = Console(["", "k1", "", "   "])  # boşluk = boş giriş
     wiz.run_wizard(target, input_fn=console.read, print_fn=console.write, check=_ok_check)
 
     assert config_mod._load_env_file(target)["CLIENT_ID"] == "MAKINE-ADI"
@@ -260,7 +260,7 @@ def test_wizard_empty_answer_uses_hostname(tmp_path: Path, monkeypatch):
 def test_wizard_client_id_is_trimmed_and_capped(tmp_path: Path, monkeypatch):
     target = _wizard_env(tmp_path, monkeypatch)
 
-    console = Console(["tr", "", "k1", "", "  " + "z" * 100 + "  "])
+    console = Console(["", "k1", "", "  " + "z" * 100 + "  "])
     wiz.run_wizard(target, input_fn=console.read, print_fn=console.write, check=_ok_check)
 
     assert config_mod._load_env_file(target)["CLIENT_ID"] == "z" * CLIENT_ID_MAX_LEN
@@ -270,13 +270,14 @@ def test_wizard_client_id_question_comes_after_the_others(tmp_path: Path, monkey
     """Yeni soru mevcut akışın SONUNA eklenir; önceki sorular yerinde kalır."""
     target = _wizard_env(tmp_path, monkeypatch)
 
-    console = Console(["tr", "", "k1", "", "Ali-PC"])
+    console = Console(["", "k1", "", "Ali-PC"])
     wiz.run_wizard(target, input_fn=console.read, print_fn=console.write, check=_ok_check)
 
-    assert len(console.prompts) == 5
-    assert "Backend" in console.prompts[1]
-    assert "API" in console.prompts[2]
-    assert "Cihaz" in console.prompts[4]
+    # dil sorusu yok (i18n contract §1 REVİZE 2026-12-04): URL, anahtar, klasör onayı, cihaz
+    assert len(console.prompts) == 4
+    assert "Backend" in console.prompts[0]
+    assert "API" in console.prompts[1]
+    assert "Cihaz" in console.prompts[3]
 
 
 def test_wizard_written_env_loads_back_with_the_client_id(tmp_path: Path, monkeypatch):
@@ -285,7 +286,7 @@ def test_wizard_written_env_loads_back_with_the_client_id(tmp_path: Path, monkey
     for key in ("LOL_DIR", "BACKEND_URL", "API_KEY", "CLIENT_ID"):
         monkeypatch.delenv(key, raising=False)
 
-    console = Console(["tr", "", "k1", "", "Ece-PC"])
+    console = Console(["", "k1", "", "Ece-PC"])
     wiz.run_wizard(target, input_fn=console.read, print_fn=console.write, check=_ok_check)
 
     assert load_config(target).client_id == "Ece-PC"

@@ -609,7 +609,7 @@ GROUP_KEYS = [
     "cli.groups", "cli.groups_selected", "groups.default_label",
     "groups.error.label_empty", "groups.error.label_too_long", "groups.error.label_taken",
     "groups.error.key_empty", "groups.error.key_taken", "groups.error.unknown",
-    "groups.error.first_not_deletable", "gui.groups.label",
+    "groups.error.first_not_deletable", "gui.groups.title",
     # GÖREV 41: anahtar profili ekle/adlandır/sil düğmeleri ve metinleri kalktı
     "gui.groups.selected",
     "gui.groups.save_failed", "gui.groups.orphan_outbox", "gui.btn.first_setup",
@@ -673,26 +673,32 @@ def test_window_group_bar_and_first_setup_picker(
     store = AccountStore(config.outbox_dir.with_name("account.dat"), protector=CliFakeProtector())
     app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None, account_store=store)
     try:
-        # GÖREV 41: anahtar profili ekle/adlandır/sil düğmeleri kalktı; seçici hesabın grupları
+        # GÖREV 41: anahtar profili ekle/adlandır/sil düğmeleri kalktı; liste hesabın grupları
+        from collector import gui_model
+
         assert not hasattr(app, "group_buttons")
-        assert str(app.group_menu["state"]) == "disabled"  # ayarlar yüklenmeden kapalı
+        assert gui_model.group_items(app.groups, app.session) == []  # ayarlar yüklenmeden boş
         session = AccountSession(token="t", email="ali@example.test", groups=[
             AccountGroup("main", "Grup 1", []), AccountGroup("g2", "Grup B", [])])
         app.session, app.auth, app.base_config = session, AuthState("t"), config
         app.config = dataclasses.replace(config, auth=app.auth)
         app.groups = account_settings(session.groups)
         app.refresh_groups()
-        assert app.group_menu["menu"].index("end") == 1  # iki grup
+        items = gui_model.group_items(app.groups, app.session)
+        assert [(i.label, i.selected) for i in items] == [("Grup 1", True), ("Grup B", False)]
 
-        app.on_select_group("g2")
+        app.on_select_group("g2")  # sağ paneldeki listeden tıklama
         assert store.load().selected == "g2"  # kalıcı (şifreli hesap kaydında)
-        assert app.group_var.get() == "Grup B"
+        assert app.groups.selected.label == "Grup B"
 
         app.state.start(gui.JOB_LIVE)
         app.refresh_buttons()
-        assert str(app.group_menu["state"]) == "disabled"
+        assert app.groups_selectable() is False  # iş koşarken grup seçilemez
+        app.on_select_group("main")
+        assert app.groups.selected_id == "g2"
         app.state.finish()
         app.refresh_buttons()
+        assert app.groups_selectable() is True
 
         result = scan_first_setup(config, _setup_lcu(mh_game_custom, champion_summary))
         app._show_first_setup_picker(

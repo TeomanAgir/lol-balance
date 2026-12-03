@@ -10,7 +10,6 @@ import pytest
 from collector import i18n
 from collector.i18n import (
     DEFAULT_LANGUAGE,
-    LANGUAGE_PROMPT,
     MESSAGES,
     SUPPORTED_LANGUAGES,
     language_from_env_file,
@@ -48,10 +47,12 @@ def test_en_values_have_no_turkish_characters():
         assert not TURKISH_CHARS.search(value), f"en:{key} Türkçe karakter içeriyor: {value!r}"
 
 
-def test_language_prompt_is_the_contract_text_in_both_languages():
-    """Contract §1: soru dil bilinmeden sorulur — iki sözlükte de aynı İngilizce metin."""
-    assert LANGUAGE_PROMPT == "Select language / Dil secin [tr/en]: "
-    assert MESSAGES["tr"]["lang.prompt"] == MESSAGES["en"]["lang.prompt"] == LANGUAGE_PROMPT
+def test_language_prompt_is_gone():
+    """Contract §1 REVİZE (2026-12-04): dil sorusu ve metni kalktı."""
+    assert not hasattr(i18n, "LANGUAGE_PROMPT") and not hasattr(i18n, "prompt_language")
+    for table in MESSAGES.values():
+        assert "lang.prompt" not in table
+        assert not any("Select language" in value for value in table.values())
 
 
 # --------------------------------------------------------------------------- #
@@ -100,31 +101,31 @@ def _write_env(path: Path, extra: str = "") -> Path:
 
 
 def test_config_with_language_is_used_silently(tmp_path: Path, monkeypatch):
-    """Config'de dil varsa soru SORULMAZ (input çağrısı asserte düşer)."""
+    """Config'de dil varsa o kullanılır; soru SORULMAZ (input çağrısı asserte düşer)."""
     env = _write_env(tmp_path / ".env", "LANGUAGE=en\n")
-    monkeypatch.setattr("builtins.input", FakeInput())  # emniyet: global input da yasak
+    monkeypatch.setattr("builtins.input", FakeInput())  # emniyet: global input yasak
 
-    assert resolve_language(env, input_fn=FakeInput()) == "en"
+    assert resolve_language(env) == "en"
     assert i18n.get_language() == "en"
 
 
-def test_missing_language_reasks_once_then_persists_lowercase(tmp_path: Path):
-    """Geçersiz giriş ("xx") aynı soruyu tekrarlatır; "EN" kabul edilir ve 'en' yazılır."""
+def test_missing_language_is_turkish_without_asking(tmp_path: Path, monkeypatch):
+    """Contract §1 REVİZE (2026-12-04): ayarda dil yoksa `tr`; soru yok, dosyaya yazım yok."""
     env = _write_env(tmp_path / ".env")
-    fake = FakeInput(["xx", "EN"])
+    before = env.read_text(encoding="utf-8")
+    monkeypatch.setattr("builtins.input", FakeInput())
+    set_language("en")  # önceki durum ne olursa olsun
 
-    assert resolve_language(env, input_fn=fake) == "en"
-    assert fake.prompts == [LANGUAGE_PROMPT, LANGUAGE_PROMPT]  # bir kez yeniden soruldu
-    assert language_from_env_file(env) == "en"
+    assert resolve_language(env) == "tr"
+    assert env.read_text(encoding="utf-8") == before
 
 
 def test_persisted_language_respected_on_next_resolution(tmp_path: Path):
+    """Pencerenin TR/EN düğmesi `persist_language` ile yazar; sonraki açılış onu kullanır."""
     env = _write_env(tmp_path / ".env")
-    resolve_language(env, input_fn=FakeInput(["tr"]))
+    persist_language("en", env)
     i18n.reset_language()
-
-    # İkinci çözümde soru yok: FakeInput cevapsız — çağrılırsa test düşer.
-    assert resolve_language(env, input_fn=FakeInput()) == "tr"
+    assert resolve_language(env) == "en"
 
 
 def test_persist_adds_field_alongside_existing_ones(tmp_path: Path):
@@ -146,23 +147,20 @@ def test_persist_adds_field_alongside_existing_ones(tmp_path: Path):
     assert language_from_env_file(env) == "tr"
 
 
-def test_no_env_file_keeps_default_without_prompting(tmp_path: Path):
-    assert resolve_language(tmp_path / "yok.env", input_fn=FakeInput()) == DEFAULT_LANGUAGE
-
-
-def test_allow_prompt_false_never_asks(tmp_path: Path):
-    env = _write_env(tmp_path / ".env")
-    assert resolve_language(env, input_fn=FakeInput(), allow_prompt=False) == DEFAULT_LANGUAGE
+def test_no_env_file_is_turkish(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("builtins.input", FakeInput())
+    set_language("en")
+    assert resolve_language(tmp_path / "yok.env") == DEFAULT_LANGUAGE == "tr"
 
 
 def test_invalid_language_value_in_config_treated_as_missing(tmp_path: Path):
     env = _write_env(tmp_path / ".env", "LANGUAGE=de\n")
     assert language_from_env_file(env) is None
-    assert resolve_language(env, input_fn=FakeInput(["tr"])) == "tr"
+    assert resolve_language(env) == "tr"
 
 
 # --------------------------------------------------------------------------- #
-# 4. Sihirbaz entegrasyonu (contract §1: İLK soru dil seçimidir)
+# 4. Sihirbaz + CLI (contract §1 REVİZE 2026-12-04: dil HİÇ sorulmaz)
 # --------------------------------------------------------------------------- #
 
 
@@ -172,16 +170,22 @@ def _console(answers: list[str]):
     return Console(answers)
 
 
-def test_wizard_asks_language_first_and_persists_it(tmp_path: Path, monkeypatch):
-    from collector import wizard as wiz
-
+def _lol(tmp_path: Path) -> Path:
     lol_dir = tmp_path / "lol"
     lol_dir.mkdir()
     (lol_dir / "lockfile").write_text("", encoding="utf-8")
+    return lol_dir
+
+
+def test_wizard_does_not_ask_language_and_writes_turkish(tmp_path: Path, monkeypatch):
+    from collector import wizard as wiz
+
+    lol_dir = _lol(tmp_path)
     monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (lol_dir, "x"))
     target = tmp_path / ".env"
+    set_language("en")  # süreçteki önceki dil sihirbazı etkilemez: ayar yoksa tr
 
-    console = _console(["en", "", "key-1", ""])
+    console = _console(["", "key-1", ""])  # URL, anahtar, klasör onayı — dil cevabı YOK
     wiz.run_wizard(
         target,
         input_fn=console.read,
@@ -189,34 +193,43 @@ def test_wizard_asks_language_first_and_persists_it(tmp_path: Path, monkeypatch)
         check=lambda url, key: wiz.BackendCheck(True, "ok"),
     )
 
-    assert console.prompts[0] == LANGUAGE_PROMPT  # diğer her sorudan önce
-    assert language_from_env_file(target) == "en"
-    assert "Backend address" in console.prompts[1]  # sihirbazın devamı seçilen dilde
-    assert "Saved:" in console.text
+    assert not any("Select language" in p or "Dil sec" in p for p in console.prompts)
+    assert "Backend adresi" in console.prompts[0]  # ilk soru artık sunucu adresi (tr)
+    assert language_from_env_file(target) == "tr"
+    assert "Kaydedildi:" in console.text
 
 
-def test_cli_prompts_language_once_for_pre_i18n_env_and_persists(
+def test_wizard_keeps_the_configured_language(tmp_path: Path, monkeypatch):
+    from collector import wizard as wiz
+
+    lol_dir = _lol(tmp_path)
+    monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (lol_dir, "x"))
+    target = _write_env(tmp_path / ".env", "LANGUAGE=en\n")
+
+    console = _console(["", "key-1", ""])
+    wiz.run_wizard(
+        target,
+        input_fn=console.read,
+        print_fn=console.write,
+        check=lambda url, key: wiz.BackendCheck(True, "ok"),
+    )
+
+    assert "Backend address" in console.prompts[0]  # sihirbaz ayardaki dilde
+    assert language_from_env_file(target) == "en"  # --setup sonrası da korunur
+
+
+def test_cli_never_asks_language_for_pre_i18n_env(
     _isolated_app_dir: Path, monkeypatch, capsys, signed_in
 ):
-    """Regresyon: i18n öncesi kurulum (.env var, LANGUAGE yok) + CLI çağrısı.
-
-    Dil sorusu bir kez sorulur, yanıt AYNI .env'e yazılır ve akış devam eder.
-    İzole app_dir sayesinde geliştiricinin gerçek .env'ine asla dokunulmaz —
-    izolasyon olmadan bu senaryo pytest'te 'reading from stdin' OSError'ıydı.
-    """
+    """Regresyon (eski kural tersine döndü): i18n öncesi kurulum (.env var, LANGUAGE yok) +
+    CLI çağrısı → soru YOK, dil `tr`, `.env`'e dokunulmaz."""
     from collector import __main__ as cli
 
     for key in ("LOL_DIR", "BACKEND_URL", "API_KEY", "COLLECTOR_NO_WIZARD"):
         monkeypatch.delenv(key, raising=False)
     env = _write_env(_isolated_app_dir / ".env")  # LANGUAGE satırı yok
-
-    prompts: list[str] = []
-
-    def fake_input(prompt: str = "") -> str:
-        prompts.append(prompt)
-        return "en"
-
-    monkeypatch.setattr("builtins.input", fake_input)
+    before = env.read_text(encoding="utf-8")
+    monkeypatch.setattr("builtins.input", FakeInput())  # çağrılırsa test düşer
     monkeypatch.setattr(
         cli,
         "run_position_backfill",
@@ -224,27 +237,14 @@ def test_cli_prompts_language_once_for_pre_i18n_env_and_persists(
     )
 
     assert cli.main(["backfill-positions", "--dry-run"]) == 0
-    assert prompts == [LANGUAGE_PROMPT]  # tek soru, tekrar yok
-    assert language_from_env_file(env) == "en"  # aynı config'e persist edildi
-    assert "role backfill (dry-run)" in capsys.readouterr().out  # devamı seçilen dilde
+    assert i18n.get_language() == "tr"
+    assert env.read_text(encoding="utf-8") == before
+    assert "rol backfill (dry-run)" in capsys.readouterr().out
 
 
-def test_wizard_skips_language_question_when_config_has_it(tmp_path: Path, monkeypatch):
-    from collector import wizard as wiz
+def test_window_setup_form_has_no_language_field():
+    """Pencere formu da dil sormaz: alanlar yalnız klasör/cihaz/hesap/sunucu (dil = TR/EN düğmesi)."""
+    from collector import gui_model
 
-    lol_dir = tmp_path / "lol"
-    lol_dir.mkdir()
-    (lol_dir / "lockfile").write_text("", encoding="utf-8")
-    monkeypatch.setattr(wiz, "detect_lol_dir", lambda *a, **k: (lol_dir, "x"))
-    target = _write_env(tmp_path / ".env", "LANGUAGE=en\n")
-
-    console = _console(["", "key-1", ""])  # dil cevabı YOK — soru da yok
-    wiz.run_wizard(
-        target,
-        input_fn=console.read,
-        print_fn=console.write,
-        check=lambda url, key: wiz.BackendCheck(True, "ok"),
-    )
-
-    assert LANGUAGE_PROMPT not in console.prompts
-    assert language_from_env_file(target) == "en"  # --setup sonrası da korunur
+    assert gui_model.FORM_FIELDS == ("lol_dir", "client_id", "email", "password", "backend_url")
+    assert not any("lang" in field for field in gui_model.FORM_FIELDS)
