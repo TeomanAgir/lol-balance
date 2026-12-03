@@ -24,12 +24,24 @@ from ..config import Settings
 WEB_SESSION_TTL = timedelta(days=30)
 DEVICE_SESSION_TTL = timedelta(days=180)
 INVITE_TTL = timedelta(days=14)
-# auth_contract sıfırlama bağlantısının ömrünü TANIMLAMIYOR; karar (rapor
-# edildi): e-postayla, elle (/sys) ve create-sysadmin ile üretilen bağlantılar
-# için tek değer.
+# auth_contract §3 "Sıfırlama bağlantısının ömrü": 24 saat — e-postayla, elle
+# (/sys) ve create-sysadmin ile üretilen bağlantılar için tek değer.
 RESET_TTL = timedelta(hours=24)
 
 SESSION_TTL = {"web": WEB_SESSION_TTL, "device": DEVICE_SESSION_TTL}
+
+# auth_contract §3 (Teoman, 2026-12-03): web oturumu kullanıldıkça uzar ama
+# oluşturulmasından itibaren EN FAZLA bu kadar yaşar. Cihaz oturumunun mutlak
+# ömrü YOKTUR. Çağrı anında okunur (testler monkeypatch'ler).
+WEB_SESSION_MAX_AGE = timedelta(days=180)
+
+# auth_contract §3 "Sıfırlama isteğinde bekleme süresi": son bu kadar sürede
+# üretilmiş kullanılmamış kayıt varken reset-request yenisini üretmez.
+RESET_REQUEST_COOLDOWN = timedelta(minutes=10)
+
+# auth_contract §3 "Kayıt temizliği": bitişinin üzerinden bu kadar geçmiş
+# oturum ve sıfırlama kayıtları silinir (davetler SİLİNMEZ).
+RECORD_RETENTION = timedelta(days=30)
 
 EMAIL_MAX_LEN = 254
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -96,15 +108,49 @@ def create_session(conn: sqlite3.Connection, account_id: int, kind: str,
     return token, expires
 
 
+# Geçerli oturum koşulu (s takma adlı sessions için): iptal edilmemiş, süresi
+# dolmamış ve web ise mutlak ömrü aşmamış. Parametreler: (şimdi, web kesim anı)
+# — `live_session_params()` üretir. Mevcut satırlar da (created_at üzerinden,
+# şema değişmeden) aynı kurala girer.
+LIVE_SESSION_SQL = (
+    "s.revoked_at IS NULL AND s.expires_at > ?"
+    " AND (s.kind <> 'web' OR s.created_at > ?)"
+)
+
+
+def live_session_params() -> tuple[str, str]:
+    now = utcnow()
+    return db_time(now), db_time(now - WEB_SESSION_MAX_AGE)
+
+
+def _parse_db(value: str) -> datetime:
+    return datetime.strptime(value, _DB_FMT)
+
+
+def session_expiry(kind: str, created_at: Optional[str], now: datetime) -> datetime:
+    """Kayan bitiş; web'de mutlak ömürle kırpılır."""
+    expires = now + SESSION_TTL[kind]
+    if kind == "web" and created_at:
+        expires = min(expires, _parse_db(created_at) + WEB_SESSION_MAX_AGE)
+    return expires
+
+
+def web_cookie_max_age(created_at: Optional[str]) -> int:
+    """Çerezin Max-Age'i: kayan ömür, kalan mutlak ömrü AŞMAZ (≥0 sn)."""
+    now = utcnow()
+    remaining = session_expiry("web", created_at, now) - now
+    return max(0, int(remaining.total_seconds()))
+
+
 def find_session(conn: sqlite3.Connection, token: str, kind: str) -> Optional[sqlite3.Row]:
-    """Geçerli (iptal edilmemiş, süresi dolmamış) oturum + hesabı."""
+    """Geçerli (iptal edilmemiş, süresi dolmamış, web'de mutlak ömrü aşmamış)
+    oturum + hesabı."""
     return conn.execute(
-        "SELECT s.id AS session_id, s.kind, s.last_seen_at, a.id AS account_id,"
-        " a.is_sysadmin"
+        "SELECT s.id AS session_id, s.kind, s.created_at, s.last_seen_at,"
+        " a.id AS account_id, a.is_sysadmin"
         " FROM sessions s JOIN accounts a ON a.id = s.account_id"
-        " WHERE s.token_hash = ? AND s.kind = ? AND s.revoked_at IS NULL"
-        " AND s.expires_at > ?",
-        (token_hash(token), kind, now_db()),
+        f" WHERE s.token_hash = ? AND s.kind = ? AND {LIVE_SESSION_SQL}",
+        (token_hash(token), kind, *live_session_params()),
     ).fetchone()
 
 
@@ -114,8 +160,10 @@ TOUCH_INTERVAL = timedelta(seconds=60)
 
 
 def touch_session(conn: sqlite3.Connection, session_id: int, kind: str,
-                  last_seen_at: Optional[str] = None) -> None:
-    """Kullanıldıkça uzar (auth_contract §3): son görülme + yeni bitiş.
+                  last_seen_at: Optional[str] = None,
+                  created_at: Optional[str] = None) -> None:
+    """Kullanıldıkça uzar (auth_contract §3): son görülme + yeni bitiş. Web
+    oturumunda yeni bitiş `created_at + WEB_SESSION_MAX_AGE`'i aşmaz.
 
     `last_seen_at` verilirse ve TOUCH_INTERVAL'dan yeniyse yazılmaz."""
     now = utcnow()
@@ -124,7 +172,7 @@ def touch_session(conn: sqlite3.Connection, session_id: int, kind: str,
     with conn:
         conn.execute(
             "UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",
-            (db_time(now), db_time(now + SESSION_TTL[kind]), session_id),
+            (db_time(now), db_time(session_expiry(kind, created_at, now)), session_id),
         )
 
 
@@ -149,11 +197,14 @@ def active_invite_for_puuid(conn: sqlite3.Connection, puuid: str) -> Optional[sq
 
 
 def create_invite(conn: sqlite3.Connection, *, puuid: str, group_name: str,
-                  display_name: str, email: Optional[str],
+                  display_name: str, riot_id: Optional[str], email: Optional[str],
                   created_by: int) -> tuple[int, str, str]:
     """Yeni davet → (id, token, expires_at). Aynı puuid'nin etkin davetini İPTAL
     eder (auth_contract §5.2: puuid başına en çok BİR etkin davet). Commit
-    çağıranındır (toplu davet tek transaction)."""
+    çağıranındır (toplu davet tek transaction).
+
+    `display_name` + `riot_id` davetin ANLIK GÖRÜNTÜSÜDÜR (§5.1, migration
+    0002): kesildiği andaki değerler; önizleme ve e-posta bunları gösterir."""
     now = utcnow()
     conn.execute(
         f"UPDATE invites SET revoked_at = ? WHERE puuid = ? AND {_ACTIVE_INVITE}",
@@ -162,9 +213,9 @@ def create_invite(conn: sqlite3.Connection, *, puuid: str, group_name: str,
     token = new_token()
     expires = db_time(now + INVITE_TTL)
     cur = conn.execute(
-        "INSERT INTO invites (token_hash, puuid, group_name, display_name, email,"
-        " created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (token_hash(token), puuid, group_name, display_name, email, created_by,
+        "INSERT INTO invites (token_hash, puuid, group_name, display_name, riot_id, email,"
+        " created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (token_hash(token), puuid, group_name, display_name, riot_id, email, created_by,
          db_time(now), expires),
     )
     return cur.lastrowid, token, expires
@@ -211,6 +262,53 @@ def find_valid_reset(conn: sqlite3.Connection, token: str) -> Optional[sqlite3.R
         " WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
         (token_hash(token), now_db()),
     ).fetchone()
+
+
+def reset_recently_issued(conn: sqlite3.Connection, account_id: int) -> bool:
+    """Son RESET_REQUEST_COOLDOWN içinde üretilmiş, kullanılmamış (ve süresi
+    dolmamış) sıfırlama kaydı var mı (auth_contract §3 bekleme süresi)."""
+    now = utcnow()
+    return conn.execute(
+        "SELECT 1 FROM password_resets WHERE account_id = ? AND used_at IS NULL"
+        " AND expires_at > ? AND created_at > ? LIMIT 1",
+        (account_id, db_time(now), db_time(now - RESET_REQUEST_COOLDOWN)),
+    ).fetchone() is not None
+
+
+def invalidate_pending_resets(conn: sqlite3.Connection, account_id: int) -> None:
+    """Hesabın kullanılmamış sıfırlama kayıtlarını kullanılamaz kılar (used_at
+    yazılır). Commit çağıranındır."""
+    conn.execute(
+        "UPDATE password_resets SET used_at = ? WHERE account_id = ? AND used_at IS NULL",
+        (now_db(), account_id),
+    )
+
+
+# ── Kayıt temizliği (auth_contract §3) ────────────────────────────────────
+
+def purge_old_records(conn: sqlite3.Connection) -> tuple[int, int]:
+    """Bitişinin üzerinden RECORD_RETENTION geçmiş oturum ve sıfırlama
+    kayıtlarını siler → (silinen oturum, silinen sıfırlama). Davetler SİLİNMEZ.
+
+    Oturumun bitişi: iptal anı, süre sonu ya da (web) mutlak ömür sonu —
+    hangisi önce geldiyse; üçünden biri kesimden eskiyse oturum zaten geçersiz
+    olmuştur. Sıfırlamanın bitişi: kullanım anı ya da süre sonu. Etkin oturum
+    ve kullanılabilir sıfırlama kaydı hiçbir koşulda bu koşullara uymaz."""
+    now = utcnow()
+    cutoff = db_time(now - RECORD_RETENTION)
+    web_cutoff = db_time(now - RECORD_RETENTION - WEB_SESSION_MAX_AGE)
+    with conn:
+        s = conn.execute(
+            "DELETE FROM sessions WHERE (revoked_at IS NOT NULL AND revoked_at < ?)"
+            " OR expires_at < ? OR (kind = 'web' AND created_at < ?)",
+            (cutoff, cutoff, web_cutoff),
+        ).rowcount
+        r = conn.execute(
+            "DELETE FROM password_resets WHERE (used_at IS NOT NULL AND used_at < ?)"
+            " OR expires_at < ?",
+            (cutoff, cutoff),
+        ).rowcount
+    return s, r
 
 
 # ── Bağlantılar ────────────────────────────────────────────────────────────

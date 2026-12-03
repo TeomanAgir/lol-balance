@@ -6,7 +6,12 @@ control.db'ye yazılır; grup DB'leri `membership` ile salt-okunur.
 
 Bilgi sızdırmama (§3): yanlış giriş tek tip yanıt; sıfırlama isteği her zaman
 204; geçersiz/süresi dolmuş/kullanılmış davet ve sıfırlama token'ları tek tip
-404. E-posta yalnız sahibine `GET /auth/me`'de döner.
+404. E-posta yalnız sahibine `GET /auth/me`'de ve (davet bir e-postaya
+kilitliyse) token sahibine `POST /auth/invite/preview`'de döner.
+
+Hız sınırı (§3, GÖREV 40): her kimlik sınaması `auth_attempt` bağlam
+yöneticisiyle sarılır — kontrol + yer ayırma atomik, başarısızlık
+`attempt.fail()` ile işaretlenir, ayırma her çıkış yolunda bırakılır.
 """
 from __future__ import annotations
 
@@ -17,8 +22,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 
 from ..auth_deps import (
     AuthSession,
-    auth_failure,
-    auth_rate_guard,
+    auth_attempt,
     clear_session_cookie,
     get_control_db,
     get_mailer,
@@ -27,6 +31,7 @@ from ..auth_deps import (
     set_session_cookie,
 )
 from ..config import Settings, get_settings
+from ..deps import AttemptOutcome
 from ..schemas import (
     AccountDeleteIn,
     DeviceLoginIn,
@@ -40,7 +45,7 @@ from ..schemas import (
 )
 from ..services import accounts, membership
 from ..services.mailer import Mailer, reset_message, safe_send
-from ..services.passwords import hash_password, verify_password
+from ..services.passwords import PasswordHashBusy, hash_password, verify_password
 
 router = APIRouter()
 
@@ -77,7 +82,12 @@ def _authenticate(conn: sqlite3.Connection, email: str, password: str
         return None
     if needs_rehash:
         # auth_contract §3: parametreler değiştiyse eski özet girişte yenilenir.
-        new_hash = hash_password(password)
+        # En-iyi-çaba (GÖREV 40 dilim 2): özet kuyruğu doluysa yükseltme
+        # ATLANIR, giriş yine başarılıdır; eski özet bir sonraki girişte yenilenir.
+        try:
+            new_hash = hash_password(password)
+        except PasswordHashBusy:
+            return row
         with conn:
             conn.execute("UPDATE accounts SET password_hash = ? WHERE id = ?",
                          (new_hash, row["id"]))
@@ -87,11 +97,11 @@ def _authenticate(conn: sqlite3.Connection, email: str, password: str
 @router.post("/auth/login", status_code=204)
 def login(body: LoginIn, request: Request, response: Response,
           conn: sqlite3.Connection = Depends(get_control_db)) -> None:
-    ip = auth_rate_guard(request)
-    acct = _authenticate(conn, body.email, body.password)
-    if acct is None:
-        auth_failure(ip)
-        raise HTTPException(status_code=401, detail=LOGIN_FAILED)
+    with auth_attempt(request) as attempt:
+        acct = _authenticate(conn, body.email, body.password)
+        if acct is None:
+            attempt.fail()
+            raise HTTPException(status_code=401, detail=LOGIN_FAILED)
     with conn:
         conn.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?",
                      (accounts.now_db(), acct["id"]))
@@ -129,10 +139,11 @@ def me(session: AuthSession = Depends(require_session),
     }
 
 
-def _invite_or_404(conn: sqlite3.Connection, token: str, ip: str) -> sqlite3.Row:
+def _invite_or_404(conn: sqlite3.Connection, token: str,
+                   attempt: AttemptOutcome) -> sqlite3.Row:
     invite = accounts.find_valid_invite(conn, token)
     if invite is None:
-        auth_failure(ip)
+        attempt.fail()
         raise HTTPException(status_code=404, detail=TOKEN_NOT_FOUND)
     return invite
 
@@ -141,12 +152,17 @@ def _invite_or_404(conn: sqlite3.Connection, token: str, ip: str) -> sqlite3.Row
 def invite_preview(body: InvitePreviewIn, request: Request,
                    conn: sqlite3.Connection = Depends(get_control_db),
                    settings: Settings = Depends(get_settings)) -> dict:
-    """Kayıt ekranının "Bu sen misin?" bilgisi. Token gövdededir (§5.1)."""
-    ip = auth_rate_guard(request)
-    invite = _invite_or_404(conn, body.token, ip)
+    """Kayıt ekranının "Bu sen misin?" bilgisi. Token gövdededir (§5.1).
+
+    ANLIK GÖRÜNTÜ (GÖREV 40 dilim 2): `display_name` ve `riot_id` davet
+    satırından — davetin kesildiği andaki değerler; canlı grup verisi
+    OKUNMAZ. Yalnız anlık görüntüsü olmayan eski davette (migration 0002
+    öncesi, `riot_id` NULL) güncel `riot_id`'ye düşülür."""
+    with auth_attempt(request) as attempt:
+        invite = _invite_or_404(conn, body.token, attempt)
     group = settings.group_by_name(invite["group_name"])
-    riot_id = None
-    if group is not None:
+    riot_id = invite["riot_id"]
+    if riot_id is None and group is not None:
         rows = membership.players_by_puuids(group, [invite["puuid"]])
         riot_id = rows[0]["riot_id"] if rows else None
     return {
@@ -165,8 +181,14 @@ def invite_accept(
     session: Optional[AuthSession] = Depends(optional_session),
     conn: sqlite3.Connection = Depends(get_control_db),
 ):
-    ip = auth_rate_guard(request)
-    invite = _invite_or_404(conn, body.token, ip)
+    with auth_attempt(request) as attempt:
+        return _invite_accept(body, request, response, session, conn, attempt)
+
+
+def _invite_accept(body: InviteAcceptIn, request: Request, response: Response,
+                   session: Optional[AuthSession], conn: sqlite3.Connection,
+                   attempt: AttemptOutcome):
+    invite = _invite_or_404(conn, body.token, attempt)
 
     if session is not None:
         # Oturum açıkken: puuid mevcut hesaba eklenir (ikinci Riot hesabı) → 204.
@@ -187,7 +209,7 @@ def invite_accept(
                 conn.execute("UPDATE invites SET account_id = ? WHERE id = ?",
                              (session.account_id, invite["id"]))
         except (_Gone, sqlite3.IntegrityError):
-            auth_failure(ip)
+            attempt.fail()
             raise HTTPException(status_code=404, detail=TOKEN_NOT_FOUND)
         response.status_code = 204
         return None
@@ -198,7 +220,9 @@ def invite_accept(
     email = invite["email"] or accounts.normalize_email(body.email)
     if email is None:
         raise HTTPException(status_code=422, detail=INVALID_EMAIL)
-    password_hash = hash_password(body.password)  # yavaş iş transaction DIŞINDA
+    # Yavaş iş transaction DIŞINDA: kuyruk doluysa (PasswordHashBusy → 503)
+    # davet tüketilmeden, hiçbir şey yazılmadan çıkılır.
+    password_hash = hash_password(body.password)
     try:
         with conn:
             # Atomik (§5.1): davet kullanımı + hesap + bağ + oturum tek transaction.
@@ -220,10 +244,10 @@ def invite_accept(
             session_token, _ = accounts.create_session(conn, account_id, "web",
                                                        _web_label(request))
     except _EmailTaken:
-        auth_failure(ip)
+        attempt.fail()
         raise HTTPException(status_code=409, detail=EMAIL_TAKEN)
     except (_Gone, sqlite3.IntegrityError):
-        auth_failure(ip)
+        attempt.fail()
         raise HTTPException(status_code=404, detail=TOKEN_NOT_FOUND)
     created = Response(status_code=201)
     set_session_cookie(created, session_token)
@@ -234,17 +258,21 @@ def invite_accept(
 def password_change(body: PasswordChangeIn, request: Request,
                     session: AuthSession = Depends(require_session),
                     conn: sqlite3.Connection = Depends(get_control_db)) -> None:
-    ip = auth_rate_guard(request)
-    row = conn.execute("SELECT password_hash FROM accounts WHERE id = ?",
-                       (session.account_id,)).fetchone()
-    ok, _ = verify_password(body.current_password, row["password_hash"])
-    if not ok:
-        auth_failure(ip)
-        raise HTTPException(status_code=403, detail="Mevcut şifre hatalı.")
+    with auth_attempt(request) as attempt:
+        row = conn.execute("SELECT password_hash FROM accounts WHERE id = ?",
+                           (session.account_id,)).fetchone()
+        ok, _ = verify_password(body.current_password, row["password_hash"])
+        if not ok:
+            attempt.fail()
+            raise HTTPException(status_code=403, detail="Mevcut şifre hatalı.")
+    # Yeni özet yazımdan ÖNCE: kuyruk doluysa (503) hiçbir şey yazılmaz.
     new_hash = hash_password(body.new_password)
     with conn:
         conn.execute("UPDATE accounts SET password_hash = ? WHERE id = ?",
                      (new_hash, session.account_id))
+        # §3 (Teoman, 2026-12-03): bekleyen sıfırlama bağlantıları AYNI
+        # transaction'da geçersizleşir; diğer oturumlar iptal EDİLMEZ.
+        accounts.invalidate_pending_resets(conn, session.account_id)
 
 
 @router.post("/auth/password/reset-request", status_code=204)
@@ -258,28 +286,45 @@ def password_reset_request(
 ) -> None:
     """Adres kayıtlı olsun olmasın 204 (§3). Her istek hız sınırı sayacına
     yazılır ve aynı sabit gecikmeyi alır — yanıt süresi kaydı ele vermesin.
-    Posta gönderimi yanıttan SONRA (arka planda) yapılır, isteği bloklamaz."""
-    ip = auth_rate_guard(request)
-    email = accounts.normalize_email(body.email)
-    if email is not None and mailer is not None:
-        acct = conn.execute("SELECT id, email FROM accounts WHERE email = ?",
-                            (email,)).fetchone()
-        if acct is not None:
-            with conn:
-                token, _ = accounts.create_reset(conn, acct["id"])
-            subject, text = reset_message(accounts.reset_url(settings, token))
-            background.add_task(safe_send, mailer, acct["email"], subject, text)
-    auth_failure(ip)
+    Posta gönderimi yanıttan SONRA (arka planda) yapılır, isteği bloklamaz.
+
+    Bekleme süresi (§3, Teoman 2026-12-03): hesabın son
+    `accounts.RESET_REQUEST_COOLDOWN` içinde üretilmiş kullanılmamış kaydı
+    varsa yenisi üretilmez, posta gönderilmez — yanıt, sayaç ve gecikme aynı."""
+    with auth_attempt(request) as attempt:
+        # Her çağrı sayaca yazılır (§3) — sonuç ne olursa olsun.
+        attempt.fail()
+        email = accounts.normalize_email(body.email)
+        if email is not None and mailer is not None:
+            acct = conn.execute("SELECT id, email FROM accounts WHERE email = ?",
+                                (email,)).fetchone()
+            if acct is not None:
+                token = None
+                with conn:
+                    # Denetim + üretim tek yazma kilidi altında: eşzamanlı iki
+                    # istek beklemeyi yarışla aşıp iki posta üretemesin.
+                    conn.execute("BEGIN IMMEDIATE")
+                    if not accounts.reset_recently_issued(conn, acct["id"]):
+                        token, _ = accounts.create_reset(conn, acct["id"])
+                if token is not None:
+                    subject, text = reset_message(accounts.reset_url(settings, token))
+                    background.add_task(safe_send, mailer, acct["email"], subject, text)
 
 
 @router.post("/auth/password/reset", status_code=204)
 def password_reset(body: ResetIn, request: Request,
                    conn: sqlite3.Connection = Depends(get_control_db)) -> None:
-    ip = auth_rate_guard(request)
+    with auth_attempt(request) as attempt:
+        _password_reset(body, conn, attempt)
+
+
+def _password_reset(body: ResetIn, conn: sqlite3.Connection,
+                    attempt: AttemptOutcome) -> None:
     reset = accounts.find_valid_reset(conn, body.token)
     if reset is None:
-        auth_failure(ip)
+        attempt.fail()
         raise HTTPException(status_code=404, detail=TOKEN_NOT_FOUND)
+    # Özet transaction DIŞINDA ve ÖNCE: kuyruk doluysa (503) token tüketilmez.
     new_hash = hash_password(body.new_password)
     now = accounts.now_db()
     try:
@@ -301,21 +346,21 @@ def password_reset(body: ResetIn, request: Request,
             # §5.1: sıfırlama TÜM oturumları (web + cihaz) iptal eder.
             accounts.revoke_all_sessions(conn, reset["account_id"])
     except _Gone:
-        auth_failure(ip)
+        attempt.fail()
         raise HTTPException(status_code=404, detail=TOKEN_NOT_FOUND)
 
 
 @router.post("/auth/device-login")
 def device_login(body: DeviceLoginIn, request: Request,
                  conn: sqlite3.Connection = Depends(get_control_db)) -> DeviceLoginOut:
-    ip = auth_rate_guard(request)
-    label = body.label.strip()
-    if not label:
-        raise HTTPException(status_code=422, detail="Şema ihlali — label: boş olamaz")
-    acct = _authenticate(conn, body.email, body.password)
-    if acct is None:
-        auth_failure(ip)
-        raise HTTPException(status_code=401, detail=LOGIN_FAILED)
+    with auth_attempt(request) as attempt:
+        label = body.label.strip()
+        if not label:
+            raise HTTPException(status_code=422, detail="Şema ihlali — label: boş olamaz")
+        acct = _authenticate(conn, body.email, body.password)
+        if acct is None:
+            attempt.fail()
+            raise HTTPException(status_code=401, detail=LOGIN_FAILED)
     with conn:
         conn.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?",
                      (accounts.now_db(), acct["id"]))
@@ -327,9 +372,9 @@ def device_login(body: DeviceLoginIn, request: Request,
 def list_sessions(session: AuthSession = Depends(require_session),
                   conn: sqlite3.Connection = Depends(get_control_db)) -> list[dict]:
     rows = conn.execute(
-        "SELECT id, kind, label, created_at, last_seen_at FROM sessions"
-        " WHERE account_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY id",
-        (session.account_id, accounts.now_db()),
+        "SELECT s.id, s.kind, s.label, s.created_at, s.last_seen_at FROM sessions s"
+        f" WHERE s.account_id = ? AND {accounts.LIVE_SESSION_SQL} ORDER BY s.id",
+        (session.account_id, *accounts.live_session_params()),
     ).fetchall()
     return [
         {
@@ -348,12 +393,12 @@ def list_sessions(session: AuthSession = Depends(require_session),
 def revoke_session(session_id: int,
                    session: AuthSession = Depends(require_session),
                    conn: sqlite3.Connection = Depends(get_control_db)) -> None:
-    now = accounts.now_db()
+    now, web_cutoff = accounts.live_session_params()
     with conn:
         changed = conn.execute(
-            "UPDATE sessions SET revoked_at = ? WHERE id = ? AND account_id = ?"
-            " AND revoked_at IS NULL AND expires_at > ?",
-            (now, session_id, session.account_id, now),
+            "UPDATE sessions AS s SET revoked_at = ? WHERE s.id = ? AND s.account_id = ?"
+            f" AND {accounts.LIVE_SESSION_SQL}",
+            (now, session_id, session.account_id, now, web_cutoff),
         ).rowcount
     if changed != 1:
         # Başka hesabın oturumu da "bulunamadı" — varlığı sızmaz.
@@ -371,13 +416,13 @@ def delete_account(request: Request, response: Response, body: AccountDeleteIn,
     """Hesap, bağlar, oturumlar, sıfırlamalar, vitrin silinir. Grup verisine
     DOKUNULMAZ (oyuncu yeniden "kayıt olmamış" görünür). Son sistem yöneticisi
     kendini silemez (409)."""
-    ip = auth_rate_guard(request)
-    row = conn.execute("SELECT password_hash FROM accounts WHERE id = ?",
-                       (session.account_id,)).fetchone()
-    ok, _ = verify_password(body.password, row["password_hash"])
-    if not ok:
-        auth_failure(ip)
-        raise HTTPException(status_code=403, detail=WRONG_PASSWORD)
+    with auth_attempt(request) as attempt:
+        row = conn.execute("SELECT password_hash FROM accounts WHERE id = ?",
+                           (session.account_id,)).fetchone()
+        ok, _ = verify_password(body.password, row["password_hash"])
+        if not ok:
+            attempt.fail()
+            raise HTTPException(status_code=403, detail=WRONG_PASSWORD)
     try:
         with conn:
             # Yazma kilidi önce alınır: iki sistem yöneticisinin eşzamanlı

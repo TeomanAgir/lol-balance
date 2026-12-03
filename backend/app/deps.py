@@ -7,7 +7,8 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
+from contextlib import contextmanager
 from typing import Callable, Iterator, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -29,65 +30,216 @@ ADMIN_FAIL_DELAY_S = 0.25
 ADMIN_FAIL_WINDOW_S = 60.0
 ADMIN_FAIL_LIMIT = 10
 
-# Hesap uçlarının hız sınırı (auth_contract §3, GÖREV 39): giriş, cihaz girişi,
-# davet kabulü, sıfırlama isteği ve sıfırlama. Admin sayacıyla AYNI mekanizma
-# (FailureLimiter), AYRI sayaç. Modül sabitleri yine çağrı anında okunur.
+# Hesap uçlarının hız sınırı (auth_contract §3, GÖREV 39/40): giriş, cihaz
+# girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama, şifre
+# değiştirme ve hesap silme. Admin sayacıyla AYNI mekanizma (FailureLimiter),
+# AYRI sayaç; farkı: başarı sayacı SIFIRLAMAZ. Modül sabitleri yine çağrı
+# anında okunur.
 AUTH_FAIL_DELAY_S = 0.25
 AUTH_FAIL_WINDOW_S = 60.0
 AUTH_FAIL_LIMIT = 10
+
+# Sayaç başına en çok bu kadar IP kaydı tutulur (GÖREV 40): sahte/çok sayıda
+# kaynak adresle belleğin büyütülmesine karşı tavan. Dolunca en eski etkinliğe
+# sahip kayıtlar atılır. Çağrı anında okunur (testler küçültür).
+RATE_LIMIT_MAX_KEYS = 10_000
+
+
+class _Entry:
+    """Bir IP'nin sayaç durumu: pencere içindeki başarısız deneme zamanları ve
+    henüz sonuçlanmamış (süren) deneme sayısı."""
+
+    __slots__ = ("hits", "pending", "last")
+
+    def __init__(self, now: float) -> None:
+        self.hits: deque[float] = deque()
+        self.pending = 0
+        self.last = now
 
 
 class FailureLimiter:
     """IP başına kayan pencerede başarısız deneme sayacı (süreç belleğinde).
 
-    Pencere/limit çağrı anında okunan callable'lardır: modül sabitleri
-    testlerde monkeypatch ile değiştirilebilsin diye.
+    GÖREV 40 (auth_contract §3 "Sınır EŞZAMANLI isteklerde de tutar"): deneme
+    `acquire` ile pencerede YER AYIRIR (kontrol + ayırma tek kilit altında,
+    atomik); sonuç `release` ile yazılır — başarısızsa ayırma kalıcı bir
+    başarısızlık kaydına dönüşür, başarılıysa (ya da deneme hiç sonuçlanmadan
+    bittiyse) yer geri verilir. Böylece bir IP'nin aynı anda gönderdiği N
+    istekten en çok `limit` tanesi kimlik bilgisi sınamasına ulaşır.
+    Doğrudan değil, `limited_attempt` bağlam yöneticisiyle kullanılır (ayırma
+    istisna yollarında da bırakılır).
+
+    Bellek sınırlıdır: boşalan kayıt silinir; toplam kayıt `RATE_LIMIT_MAX_KEYS`
+    ile sınırlıdır. Pencere/limit çağrı anında okunan callable'lardır: modül
+    sabitleri testlerde monkeypatch ile değiştirilebilsin diye.
     """
 
-    def __init__(self, window_s: Callable[[], float], limit: Callable[[], int]) -> None:
+    def __init__(self, window_s: Callable[[], float], limit: Callable[[], int],
+                 *, reset_on_success: bool = False) -> None:
         self._window_s = window_s
         self._limit = limit
-        # istemci IP'si → başarısız deneme zaman damgaları (time.monotonic).
-        self._hits: dict[str, deque[float]] = {}
+        self._reset_on_success = reset_on_success
+        # istemci IP'si → durum; sıra = son etkinlik (en eski başta).
+        self._entries: "OrderedDict[str, _Entry]" = OrderedDict()
         self._lock = threading.Lock()
 
     def reset(self) -> None:
         with self._lock:
-            self._hits.clear()
+            self._entries.clear()
 
-    def _prune(self, hits: deque[float], now: float) -> None:
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    # ── kilit ALTINDA çağrılan yardımcılar ────────────────────────────────
+    def _prune(self, entry: _Entry, now: float) -> None:
         """Kayan pencerenin dışına düşen denemeleri atar."""
         window = self._window_s()
+        hits = entry.hits
         while hits and now - hits[0] >= window:
             hits.popleft()
 
-    def retry_after(self, ip: str) -> Optional[int]:
-        """Pencere dolduysa `Retry-After` (saniye, ≥1); dolmadıysa None."""
+    def _sweep(self, now: float) -> None:
+        """Pencere geçmiş, süren denemesi olmayan EN ESKİ kayıtları siler.
+
+        Kayıtlar son etkinlik sırasında tutulduğundan baştan taramak yeter:
+        son etkinliği pencereden eski olan kaydın bütün denemeleri de eskidir.
+        Amortize O(1) — her ayırmada çağrılır."""
+        window = self._window_s()
+        while self._entries:
+            ip, entry = next(iter(self._entries.items()))
+            if entry.pending or now - entry.last < window:
+                break
+            del self._entries[ip]
+
+    def _evict_for_new(self) -> None:
+        """Yeni kayıt için yer aç: tavan doluysa en eski etkinlikli kayıtlar
+        atılır (süren denemesi olanlar mümkünse korunur)."""
+        cap = max(1, RATE_LIMIT_MAX_KEYS)
+        while len(self._entries) >= cap:
+            victim = next((ip for ip, e in self._entries.items() if not e.pending), None)
+            if victim is None:  # hepsinde süren deneme var (pratikte olmaz)
+                victim = next(iter(self._entries))
+            del self._entries[victim]
+
+    def _touch(self, ip: str, entry: _Entry, now: float) -> None:
+        entry.last = now
+        self._entries.move_to_end(ip)
+
+    def _drop_if_empty(self, ip: str, entry: _Entry) -> None:
+        if not entry.hits and not entry.pending:
+            self._entries.pop(ip, None)
+
+    # ── genel API ─────────────────────────────────────────────────────────
+    def acquire(self, ip: str) -> Optional[int]:
+        """Pencerede yer ayırmayı dener (atomik).
+
+        Dolu ise (başarısız + süren denemeler ≥ limit) HİÇBİR şey ayırmadan
+        `Retry-After` saniyesini (≥1) döner; aksi hâlde yer ayırır ve None
+        döner — o zaman çağıran `release`'i MUTLAKA çağırır."""
         now = time.monotonic()
         with self._lock:
-            hits = self._hits.get(ip)
-            if hits is None:
-                return None
-            self._prune(hits, now)
-            if len(hits) < self._limit():
-                return None
-            # En eski deneme pencereden düştüğünde yeni deneme hakkı doğar.
-            wait = self._window_s() - (now - hits[0])
-        return max(1, math.ceil(wait))
+            self._sweep(now)
+            limit = self._limit()
+            entry = self._entries.get(ip)
+            if entry is not None:
+                self._prune(entry, now)
+                used = len(entry.hits) + entry.pending
+                if used >= limit:
+                    # En eski başarısızlıklar pencereden düşüp kullanım limitin
+                    # altına inince hak doğar; doluluk yalnız süren denemelerden
+                    # geliyorsa onlar kısa sürede sonuçlanır → 1 sn.
+                    k = used - limit
+                    if k < len(entry.hits):
+                        wait = self._window_s() - (now - entry.hits[k])
+                    else:
+                        wait = 1.0
+                    self._drop_if_empty(ip, entry)
+                    return max(1, math.ceil(wait))
+            elif limit <= 0:
+                return 1
+            else:
+                self._evict_for_new()
+                entry = _Entry(now)
+                self._entries[ip] = entry
+            entry.pending += 1
+            self._touch(ip, entry, now)
+            return None
 
-    def record_failure(self, ip: str) -> None:
+    def release(self, ip: str, *, failed: bool) -> None:
+        """`acquire` ile ayrılan yeri bırakır. `failed` ise pencereye bir
+        başarısızlık yazılır; değilse yer iz bırakmadan geri verilir (admin
+        sayacında başarı ayrıca geçmiş başarısızlıkları SİLER)."""
         now = time.monotonic()
         with self._lock:
-            hits = self._hits.setdefault(ip, deque())
-            self._prune(hits, now)
-            hits.append(now)
+            entry = self._entries.get(ip)
+            if entry is None:
+                # Tavan yüzünden atılmış kayıt (pratikte olmaz): yeniden kur.
+                if not failed:
+                    return
+                self._evict_for_new()
+                entry = _Entry(now)
+                self._entries[ip] = entry
+            else:
+                entry.pending = max(0, entry.pending - 1)
+            self._prune(entry, now)
+            if failed:
+                entry.hits.append(now)
+            elif self._reset_on_success:
+                entry.hits.clear()
+            self._touch(ip, entry, now)
+            self._drop_if_empty(ip, entry)
 
-    def clear(self, ip: str) -> None:
-        with self._lock:
-            self._hits.pop(ip, None)
+
+class AttemptOutcome:
+    """`limited_attempt` içinde denemenin sonucunu işaretler."""
+
+    __slots__ = ("failed",)
+
+    def __init__(self) -> None:
+        self.failed = False
+
+    def fail(self) -> None:
+        """Deneme BAŞARISIZ: çıkışta sayaca yazılır + sabit gecikme."""
+        self.failed = True
 
 
-_admin_limiter = FailureLimiter(lambda: ADMIN_FAIL_WINDOW_S, lambda: ADMIN_FAIL_LIMIT)
+@contextmanager
+def limited_attempt(limiter: "FailureLimiter", ip: str, *, delay_s: Callable[[], float],
+                    detail: Callable[[int], str]) -> Iterator[AttemptOutcome]:
+    """Hız sınırlı kimlik sınamasının TEK kalıbı (GÖREV 40).
+
+        with limited_attempt(...) as attempt:
+            if not ok:
+                attempt.fail()
+                raise HTTPException(...)
+
+    Girişte pencerede yer ayrılır (doluysa 429 + Retry-After; kimlik bilgisi
+    HİÇ sınanmaz). Çıkışta — normal dönüş, HTTPException, 503 ya da beklenmeyen
+    hata, hepsinde — ayırma bırakılır: `fail()` çağrıldıysa başarısızlık olarak
+    yazılır ve sabit gecikme uygulanır, çağrılmadıysa iz bırakmaz."""
+    retry_after = limiter.acquire(ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=detail(retry_after),
+            headers={"Retry-After": str(retry_after)},
+        )
+    outcome = AttemptOutcome()
+    try:
+        yield outcome
+    finally:
+        limiter.release(ip, failed=outcome.failed)
+        if outcome.failed:
+            # Sabit gecikme: sync uçlar threadpool'da koştuğu için event loop'u
+            # bloklamaz. Ayırma bırakıldıktan SONRA uygulanır.
+            time.sleep(delay_s())
+
+
+# Admin sayacı başarıda SIFIRLAR (api_contract "Hız sınırı", fix-3); hesap
+# sayacı sıfırlamaz (auth_contract §3).
+_admin_limiter = FailureLimiter(lambda: ADMIN_FAIL_WINDOW_S, lambda: ADMIN_FAIL_LIMIT,
+                                reset_on_success=True)
 auth_limiter = FailureLimiter(lambda: AUTH_FAIL_WINDOW_S, lambda: AUTH_FAIL_LIMIT)
 
 
@@ -252,36 +404,29 @@ def require_admin_key(
             ),
         )
 
-    ip = _client_ip(request)
-    retry_after = _admin_limiter.retry_after(ip)
-    if retry_after is not None:
-        # 429, anahtarı HİÇ karşılaştırmaz (oracle değildir) ve sayaca yeni
-        # deneme eklemez — pencere doğal olarak boşalır. Gecikme uygulanmaz:
-        # sınırın kendisi zaten kaba kuvveti yavaşlatıyor.
-        raise HTTPException(
-            status_code=429,
-            detail=(
-                "Çok fazla başarısız yönetim anahtarı denemesi; "
-                f"{retry_after} saniye sonra tekrar deneyin."
-            ),
-            headers={"Retry-After": str(retry_after)},
-        )
-
-    # Sabit zamanlı karşılaştırma: anahtar uzunluğu/öneki zamanlamadan sızmasın.
-    # Byte'a çevrilir çünkü compare_digest str üzerinde YALNIZ ASCII kabul eder:
-    # sunucudaki anahtarın ASCII olduğu yukarıda garanti edilir ama GELEN header
-    # latin-1 çözüldüğü için ASCII dışı karakter taşıyabilir (o durumda str
-    # karşılaştırması TypeError atardı).
-    if x_admin_key is None or not secrets.compare_digest(
-        x_admin_key.encode("utf-8"), admin_key.encode("utf-8")
-    ):
-        _admin_limiter.record_failure(ip)
-        # Sabit gecikme: sync dependency threadpool'da koştuğu için event
-        # loop'u bloklamaz.
-        time.sleep(ADMIN_FAIL_DELAY_S)
-        raise HTTPException(
-            status_code=403, detail="Yönetim anahtarı eksik veya hatalı."
-        )
-    # Başarılı doğrulama sayacı SIFIRLAR (api_contract): panel şifresini
-    # yanlış yazıp sonra doğru giren kullanıcı kilitli kalmaz.
-    _admin_limiter.clear(ip)
+    # 429, anahtarı HİÇ karşılaştırmaz (oracle değildir) ve sayaca yeni deneme
+    # eklemez — pencere doğal olarak boşalır. Gecikme uygulanmaz: sınırın
+    # kendisi zaten kaba kuvveti yavaşlatıyor. Kontrol + yer ayırma atomiktir
+    # (GÖREV 40, limited_attempt): eşzamanlı istekler sınırı aşamaz.
+    with limited_attempt(
+        _admin_limiter, _client_ip(request),
+        delay_s=lambda: ADMIN_FAIL_DELAY_S,
+        detail=lambda s: (
+            f"Çok fazla başarısız yönetim anahtarı denemesi; {s} saniye sonra tekrar deneyin."
+        ),
+    ) as attempt:
+        # Sabit zamanlı karşılaştırma: anahtar uzunluğu/öneki zamanlamadan
+        # sızmasın. Byte'a çevrilir çünkü compare_digest str üzerinde YALNIZ
+        # ASCII kabul eder: sunucudaki anahtarın ASCII olduğu yukarıda garanti
+        # edilir ama GELEN header latin-1 çözüldüğü için ASCII dışı karakter
+        # taşıyabilir (o durumda str karşılaştırması TypeError atardı).
+        if x_admin_key is None or not secrets.compare_digest(
+            x_admin_key.encode("utf-8"), admin_key.encode("utf-8")
+        ):
+            attempt.fail()
+            raise HTTPException(
+                status_code=403, detail="Yönetim anahtarı eksik veya hatalı."
+            )
+        # Başarılı doğrulama sayacı SIFIRLAR (api_contract; limiter
+        # reset_on_success): panel şifresini yanlış yazıp sonra doğru giren
+        # kullanıcı kilitli kalmaz.

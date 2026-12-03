@@ -114,14 +114,16 @@ def sys_create_invite(
     with conn:
         invite_id, token, expires = accounts.create_invite(
             conn, puuid=player.puuid, group_name=group.public_name,
-            display_name=player.display_name, email=email, created_by=session.account_id,
+            display_name=player.display_name, riot_id=player.riot_id, email=email,
+            created_by=session.account_id,
         )
     url = accounts.invite_url(settings, token)
     email_sent = False
     if email is not None and mailer is not None:
         # §5.2: e-posta hatası isteği BAŞARISIZ YAPMAZ; bağlantı her durumda döner.
         # `email_sent` gönderimin sonucu olduğu için bu gönderim senkron yapılır
-        # (zaman aşımı SMTP_TIMEOUT_S).
+        # (zaman aşımı SMTP_TIMEOUT_S). Ad, davet satırına yazılan ANLIK
+        # GÖRÜNTÜNÜN aynısıdır (§5.1).
         subject, text = invite_message(url, player.display_name, group.display_label)
         email_sent = safe_send(mailer, email, subject, text)
     return {
@@ -151,7 +153,8 @@ def sys_bulk_invites(
                 continue
             invite_id, token, expires = accounts.create_invite(
                 conn, puuid=p.puuid, group_name=group.public_name,
-                display_name=p.display_name, email=None, created_by=session.account_id,
+                display_name=p.display_name, riot_id=p.riot_id, email=None,
+                created_by=session.account_id,
             )
             out.append({
                 "player_id": p.player_id,

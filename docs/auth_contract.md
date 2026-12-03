@@ -65,6 +65,8 @@ CREATE TABLE invites (
     puuid         TEXT NOT NULL,
     group_name    TEXT NOT NULL,            -- davetin kesildiği grup (gösterim için)
     display_name  TEXT NOT NULL,            -- kesildiği andaki ad (gösterim için)
+    riot_id       TEXT,                     -- kesildiği andaki Riot kimliği (migration 0002;
+                                            --   öncesinde kesilmiş davetlerde NULL)
     email         TEXT,                     -- verildiyse kayıt bu adrese KİLİTLENİR
     created_by    INTEGER NOT NULL REFERENCES accounts(id),
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
@@ -113,34 +115,62 @@ CREATE TABLE profile_showcase (
   SHA-256 özeti durur; token'ın kendisi yalnız üretildiği yanıtta/e-postada görünür ve LOG'A
   YAZILMAZ.
 - **Web oturumu:** çerez `lb_session` — `HttpOnly; Secure; SameSite=Lax; Path=/`. Ömür 30 gün,
-  kullanıldıkça uzar. JavaScript token'a erişemez; `localStorage`'a hiçbir kimlik bilgisi yazılmaz.
+  kullanıldıkça uzar; ancak oluşturulmasından itibaren EN FAZLA 180 gün yaşar (mutlak ömür —
+  sonra yeniden giriş gerekir; Teoman, 2026-12-03). JavaScript token'a erişemez;
+  `localStorage`'a hiçbir kimlik bilgisi yazılmaz.
 - **İstek sahteciliği koruması:** çerezle doğrulanan ve `GET` olmayan her istek
   `X-Requested-With: lol-balance` header'ı taşımalıdır; yoksa 403.
 - **Cihaz token'ı (collector):** `Authorization: Bearer <token>`. Ömür 180 gün, kullanıldıkça
-  uzar; hesap sayfasından cihaz cihaz iptal edilir. Collector şifreyi SAKLAMAZ.
+  uzar (mutlak ömrü YOKTUR — collector tarafına bu aşamada dokunulmadı); hesap sayfasından
+  cihaz cihaz iptal edilir. Collector şifreyi SAKLAMAZ.
 - **Hız sınırı:** giriş, cihaz girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama,
   şifre değiştirme ve hesap silme — başarısız denemede ~250 ms sabit gecikme; IP başına
   60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After` (admin sayacıyla aynı mekanizma,
   AYRI sayaç). Admin sayacından FARKLI olarak başarılı deneme sayacı SIFIRLAMAZ (aksi hâlde
   kendi hesabıyla araya giriş serpiştiren biri başka hesaba sınırsız deneme yapabilirdi).
   Sıfırlama isteği her çağrıda sayaca yazılır ve gecikme alır (yanıt süresi adresin kayıtlı
-  olup olmadığını ele vermez). Eşzamanlı şifre özeti sayısı sınırlıdır (bellek tavanı).
+  olup olmadığını ele vermez). Sınır EŞZAMANLI isteklerde de tutar: süren (henüz sonuçlanmamış)
+  denemeler pencereye sayılır — bir IP'nin aynı anda gönderdiği istekler sınırı aşamaz. Başarıyla
+  biten deneme hakkı tüketmez (ve sayacı sıfırlamaz).
+- **Şifre özeti kuyruğu:** eşzamanlı şifre özeti sayısı sınırlıdır (bellek tavanı) ve sırada
+  bekleyen istek sayısı ile bekleme süresi de sınırlıdır; sınır dolunca istek bekletilmez,
+  `503` + `Retry-After` döner ("sunucu yoğun"). 503 başarısız deneme SAYILMAZ.
+  Girişte parametre yükseltme (eski özetin yeniden üretilmesi) en-iyi-çabadır: kuyruk doluysa
+  atlanır, doğru şifreyle giriş yine başarılıdır.
 - **Sıfırlama bağlantısının ömrü** 24 saattir (e-posta, `/sys` elle bağlantısı ve
   `create-sysadmin` için aynı).
+- **Sıfırlama isteğinde bekleme süresi (Teoman, 2026-12-03):** hesabın son 10 dakika içinde
+  üretilmiş, kullanılmamış bir sıfırlama kaydı varsa `POST /auth/password/reset-request`
+  yenisini ÜRETMEZ ve e-posta GÖNDERMEZ; yanıt yine 204'tür ve diğer durumlardan ayırt
+  edilemez (aynı sayaç yazımı, aynı gecikme). Sistem yöneticisinin elle ürettiği bağlantı
+  (§5.2) ve `create-sysadmin` bu beklemeye TABİ DEĞİLDİR (her zaman üretir).
 - **Çerez yalnız web, Bearer yalnız cihaz oturumunu** taşır; istekte Bearer varsa çereze
-  bakılmaz. Şifre değiştirme diğer oturumları iptal ETMEZ (sıfırlama eder).
+  bakılmaz. Şifre değiştirme diğer oturumları iptal ETMEZ (sıfırlama eder); ancak hesabın
+  bekleyen (kullanılmamış) sıfırlama bağlantılarını GEÇERSİZ kılar (Teoman, 2026-12-03).
+- **Kayıt temizliği (Teoman, 2026-12-03):** bitişinin (süre sonu ya da iptal) üzerinden 30 gün
+  geçmiş oturum kayıtları ile kullanılmış ya da süresi dolmuş olup üzerinden 30 gün geçmiş
+  sıfırlama kayıtları SİLİNİR. Uygulama açılışında ve sonrasında süreç içinde en fazla günde
+  bir kez yapılır; ayrı zamanlayıcı yoktur. Temizlik hatası hiçbir isteği bozmaz. Davet
+  kayıtları SİLİNMEZ (sistem yöneticisinin geçmişidir).
+- **Hesap başına deneme sınırı YOKTUR** (Teoman, 2026-12-03 — bilinçli): düz bir hesap kilidi,
+  e-postayı bilen birinin sahibini yeni girişlere kilitlemesine izin verirdi. Sınır yalnız IP
+  başınadır.
 - **Bilgi sızdırmama:** yanlış giriş her zaman aynı yanıtı verir ("E-posta veya şifre hatalı");
   sıfırlama isteği adres kayıtlı olsun olmasın 204 döner; geçersiz/süresi dolmuş/kullanılmış
   davet ve sıfırlama token'ları ayırt edilemez tek bir 404 döner.
 - **E-posta gizliliği:** bir hesabın e-postası yalnız (a) sahibine `GET /auth/me`'de ve
-  (b) sistem yöneticisine `/sys/*` uçlarında döner. Başka HİÇBİR yanıtta e-posta bulunmaz.
+  (b) sistem yöneticisine `/sys/*` uçlarında ve (c) davet bir e-postaya kilitliyse o davetin
+  token'ını elinde tutana `POST /auth/invite/preview`'de (§5.1) döner. Başka HİÇBİR yanıtta
+  e-posta bulunmaz.
 - **Önbellek:** `/api/v1/*` yanıtları `Vary: Cookie, Authorization, X-Group, X-API-Key` taşır;
   varsayılan `Cache-Control: no-store` kuralı (GÖREV 37) aynen geçerlidir.
 
 ## 4. Grup çözümleme ve erişim
 
 Site YALNIZ hesapla açılır (Teoman, 2026-12-01): oturumsuz ziyaretçi yalnız giriş, davet
-kabul ve şifre sıfırlama ekranlarını görür.
+kabul ve şifre sıfırlama ekranlarını görür. Otomatik API belgeleri (`/docs`, `/redoc`,
+`/openapi.json`) varsayılan olarak KAPALIDIR (404); yalnız `API_DOCS=1` ortam değişkeniyle
+(yerel geliştirme) açılır.
 
 - **Grup seçimi:** istek `X-Group: <ad>` header'ı taşır — ana grup için `main`, ek gruplar
   için küçük harfli ad (`g2`). Oturum (çerez ya da Bearer) + üyelik denetimi → o grubun DB'si
@@ -154,8 +184,10 @@ kabul ve şifre sıfırlama ekranlarını görür.
   `PUT /matches/{id}/positions`, `PUT /matches/{id}/items`. Diğer bütün uçlarda anahtar tek
   başına 401 alır. Web UI anahtar sormaz, saklamaz. Anahtarın tamamen kaldırılması collector
   0.5.0 yaygınlaştıktan sonra AYRI karardır.
-- **Kimlik öncelik sırası:** istekte `X-API-Key` VARSA geçerli olmalıdır (geçersiz anahtar,
-  geçerli oturum olsa bile 401). Oturum varsa grubu `X-Group` belirler, anahtar belirlemez.
+- **Kimlik öncelik sırası (grup uçları):** istekte `X-API-Key` VARSA geçerli olmalıdır (geçersiz
+  anahtar, geçerli oturum olsa bile 401). Bu kural grup çözümlemesi yapan uçlar içindir;
+  `/auth/*`, `/sys/*` ve `/profiles/*` anahtara hiç bakmaz. Oturum varsa grubu `X-Group`
+  belirler, anahtar belirlemez.
   Oturum yoksa anahtar yalnız altı uçta grubu belirler. `X-Group` eksik 400.
 - **`X-Admin-Key`:** bu aşamada aynen kalır (Kontrol Paneli şifresi), ancak artık oturumun
   ÜSTÜNE biner: önce oturum + üyelik, sonra admin anahtarı.
@@ -187,6 +219,11 @@ GET    /auth/sessions              → [{id, kind, label, created_at, last_seen_
 DELETE /auth/sessions/{id}         → 204
 DELETE /auth/account               {password} → 204
 ```
+- **Davet önizlemesi ANLIK GÖRÜNTÜ gösterir (Teoman, 2026-12-03):** `display_name` ve `riot_id`
+  davetin KESİLDİĞİ andaki değerlerdir (`invites` satırından); sonradan değişen grup verisinden
+  OKUNMAZ — davet edilen kişi, sistem yöneticisinin daveti keserken gördüğü kimliği görür.
+  Anlık görüntüsü olmayan eski davette (`riot_id` NULL) güncel değere düşülür. Davet e-postası
+  da aynı anlık görüntüyü kullanır.
 - **Davet kabulü atomiktir:** hesap oluşturma + bağ + davetin `used_at`'i tek transaction.
   E-posta zaten kayıtlıysa 409 ("bu e-postayla hesap var; giriş yapıp bağlantıyı tekrar aç").
 - **Hesap silme:** hesap, bağlar, oturumlar, vitrin silinir. Grup verisine DOKUNULMAZ: oyuncu

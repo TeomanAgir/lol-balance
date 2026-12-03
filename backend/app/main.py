@@ -14,9 +14,10 @@ from starlette.types import Scope
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from .config import get_settings
-from .auth_deps import ensure_control_db
+from .auth_deps import ensure_control_db, maybe_cleanup
 from .db import run_migrations
 from .deps import require_group
+from .services import passwords
 from .routers import (
     admin,
     auth,
@@ -120,9 +121,21 @@ def create_app() -> FastAPI:
         # (auth_deps.ensure_control_db).
         if Path(settings.control_db_path).exists():
             ensure_control_db(settings.control_db_path)
+            # auth_contract §3 "Kayıt temizliği": açılışta bir kez (sonrası
+            # istek içinde en fazla günde bir; hata açılışı bozmaz).
+            maybe_cleanup(settings.control_db_path, force=True)
         yield
 
-    app = FastAPI(title="lol-balance backend", lifespan=lifespan)
+    # auth_contract §4 (GÖREV 40): otomatik API belgeleri varsayılan KAPALI
+    # (oturumsuz ziyaretçi yalnız giriş/davet/sıfırlama görür); API_DOCS=1 açar.
+    docs_on = settings.api_docs
+    app = FastAPI(
+        title="lol-balance backend",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_on else None,
+        redoc_url="/redoc" if docs_on else None,
+        openapi_url="/openapi.json" if docs_on else None,
+    )
 
     # İstemci IP'si (GÖREV 30b): canlıda pod nginx ingress arkasındadır; bu
     # middleware olmadan `request.client.host` her istek için ingress IP'si
@@ -145,6 +158,17 @@ def create_app() -> FastAPI:
     async def validation_handler(request: Request, exc: RequestValidationError):
         return JSONResponse(
             status_code=422, content={"detail": _validation_detail(exc)}
+        )
+
+    @app.exception_handler(passwords.PasswordHashBusy)
+    async def password_busy_handler(request: Request, exc: passwords.PasswordHashBusy):
+        # auth_contract §3 "Şifre özeti kuyruğu": bekletilmez, 503 + Retry-After.
+        # Hız sınırı ayırması (auth_attempt) istisna yolunda bırakılmış olur;
+        # başarısız deneme SAYILMAZ.
+        return JSONResponse(
+            status_code=503,
+            content={"detail": passwords.BUSY_DETAIL},
+            headers={"Retry-After": str(passwords.BUSY_RETRY_AFTER_S)},
         )
 
     api_deps = [Depends(require_group)]

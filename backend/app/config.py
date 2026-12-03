@@ -98,6 +98,9 @@ class Settings:
     main_label: Optional[str] = None
     public_url: Optional[str] = None
     mail: Optional[MailConfig] = None
+    # auth_contract §4 (GÖREV 40): otomatik API belgeleri (/docs, /redoc,
+    # /openapi.json) varsayılan KAPALI; yalnız API_DOCS=1 ile (yerel geliştirme).
+    api_docs: bool = False
 
     @property
     def main_group(self) -> Group:
@@ -256,6 +259,7 @@ def get_settings() -> Settings:
         main_label=os.environ.get("MAIN_GROUP_LABEL", "").strip() or None,
         public_url=(os.environ.get("PUBLIC_URL", "").strip().rstrip("/") or None),
         mail=_parse_mail_config(os.environ),
+        api_docs=os.environ.get("API_DOCS", "").strip() == "1",
     )
     _validate_groups(settings)
     return settings

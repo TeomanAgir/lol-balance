@@ -14,12 +14,14 @@ Sonraki dilim (grup çözümleme, §4) oturum için `require_session` /
 """
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import TYPE_CHECKING, Iterator, Optional
 
 from fastapi import Depends, HTTPException, Request, Response
 
@@ -27,6 +29,11 @@ from .config import Settings, get_settings
 from .db import CONTROL_MIGRATIONS_DIR, connect, run_migrations
 from .services import accounts
 from .services.mailer import Mailer, SmtpMailer
+
+if TYPE_CHECKING:
+    from .deps import AttemptOutcome
+
+logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "lb_session"
 XRW_HEADER = "X-Requested-With"
@@ -64,9 +71,43 @@ def ensure_control_db(path: str) -> None:
             _control_ready.add(path)
 
 
+# ── Kayıt temizliği (auth_contract §3, GÖREV 40 dilim 2) ──────────────────
+# Açılışta (control.db varsa) ve sonra süreç içinde EN FAZLA bu aralıkla bir
+# kez, control.db'ye erişen isteğin içinde fırsatçı olarak koşar — ayrı
+# zamanlayıcı/iş parçacığı yok. Çağrı anında okunur (testler monkeypatch'ler).
+CLEANUP_INTERVAL_S = 24 * 60 * 60
+_cleanup_last: dict[str, float] = {}
+_cleanup_lock = threading.Lock()
+
+
+def maybe_cleanup(path: str, *, force: bool = False) -> None:
+    """Süresi geçmiş oturum/sıfırlama kayıtlarını siler (günde en fazla bir
+    kez). Hata HİÇBİR isteği bozmaz: yutulur + uyarı log'u (yalnız hata sınıfı;
+    log'a kimlik bilgisi yazılmaz). Başarısız deneme de aralığı tüketir —
+    kilitli DB'de her istekte yeniden denenmesin."""
+    now = time.monotonic()
+    with _cleanup_lock:
+        last = _cleanup_last.get(path)
+        if not force and last is not None and now - last < CLEANUP_INTERVAL_S:
+            return
+        _cleanup_last[path] = now
+    try:
+        conn = connect(path)
+        try:
+            sessions, resets = accounts.purge_old_records(conn)
+        finally:
+            conn.close()
+        if sessions or resets:
+            logger.info("Account record cleanup: %d sessions, %d password resets removed",
+                        sessions, resets)
+    except Exception as exc:  # noqa: BLE001 — temizlik isteği bozmaz
+        logger.warning("Account record cleanup failed: %s", type(exc).__name__)
+
+
 def get_control_db(settings: Settings = Depends(get_settings)) -> Iterator[sqlite3.Connection]:
     """control.db bağlantısı (auth_contract §2). Grup DB'leri buradan AÇILMAZ."""
     ensure_control_db(settings.control_db_path)
+    maybe_cleanup(settings.control_db_path)
     conn = connect(settings.control_db_path)
     try:
         yield conn
@@ -84,10 +125,13 @@ def get_mailer(settings: Settings = Depends(get_settings)) -> Optional[Mailer]:
 
 # ── Çerez yardımcıları ─────────────────────────────────────────────────────
 
-def set_session_cookie(response: Response, token: str) -> None:
+def set_session_cookie(response: Response, token: str,
+                       created_at: Optional[str] = None) -> None:
+    """Web oturum çerezi. `created_at` (var olan oturum) verilirse Max-Age
+    kalan mutlak ömrü AŞMAZ (auth_contract §3); yeni oturumda 30 gün."""
     response.set_cookie(
         COOKIE_NAME, token,
-        max_age=int(accounts.WEB_SESSION_TTL.total_seconds()),
+        max_age=accounts.web_cookie_max_age(created_at),
         httponly=True, secure=True, samesite="lax", path="/",
     )
 
@@ -138,6 +182,7 @@ def optional_session(
     if not os.path.exists(path):
         return None  # hesap DB'si yok → hiçbir token geçerli olamaz
     ensure_control_db(path)
+    maybe_cleanup(path)
     conn = connect(path)
     try:
         row = accounts.find_session(conn, token, kind)
@@ -149,12 +194,20 @@ def optional_session(
                 status_code=403,
                 detail="İstek doğrulanamadı: X-Requested-With başlığı eksik veya hatalı.",
             )
-        accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"])
+        try:
+            accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"],
+                                   row["created_at"])
+        except sqlite3.OperationalError as exc:
+            # GÖREV 40: "son görülme" yazımı (ör. database is locked) isteği
+            # BOZMAZ — oturum geçerlidir, kayan süre bir sonraki istekte
+            # uzar. Log'a token/özet/e-posta YAZILMAZ; yalnız hata sınıfı.
+            logger.warning("Session last-seen update skipped (session_id=%s): %s",
+                           row["session_id"], type(exc).__name__)
         puuids = tuple(accounts.linked_puuids(conn, row["account_id"]))
     finally:
         conn.close()
     if via_cookie:
-        set_session_cookie(response, token)
+        set_session_cookie(response, token, row["created_at"])
     return AuthSession(
         session_id=row["session_id"],
         account_id=row["account_id"],
@@ -183,25 +236,26 @@ def require_sysadmin(session: AuthSession = Depends(require_session)) -> AuthSes
 
 # ── Hız sınırı (auth_contract §3) ──────────────────────────────────────────
 
-def auth_rate_guard(request: Request) -> str:
-    """Pencere doluysa 429 + Retry-After (kimlik bilgisi HİÇ sınanmaz);
-    değilse istemci IP'sini döner. Admin sayacından AYRI sayaç."""
+@contextmanager
+def auth_attempt(request: Request) -> Iterator["AttemptOutcome"]:
+    """Hesap uçlarının hız sınırlı kimlik sınaması (admin sayacından AYRI sayaç).
+
+        with auth_attempt(request) as attempt:
+            ...
+            if not ok:
+                attempt.fail()          # sayaca yazılır + ~250 ms gecikme
+                raise HTTPException(...)
+
+    Pencere doluysa (başarısız + SÜREN denemeler ≥ limit) 429 + Retry-After;
+    kimlik bilgisi HİÇ sınanmaz. Kontrol + yer ayırma atomiktir; ayırma her
+    çıkış yolunda (HTTPException, 503 "sunucu yoğun", beklenmeyen hata)
+    bırakılır. Başarı ya da `fail()` çağrılmadan biten deneme hak TÜKETMEZ ve
+    sayacı SIFIRLAMAZ (GÖREV 40)."""
     from . import deps  # döngüsel içe aktarmayı önlemek için yerel (deps → auth_deps)
 
-    ip = deps._client_ip(request)
-    retry_after = deps.auth_limiter.retry_after(ip)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Çok fazla başarısız deneme; {retry_after} saniye sonra tekrar deneyin.",
-            headers={"Retry-After": str(retry_after)},
-        )
-    return ip
-
-
-def auth_failure(ip: str) -> None:
-    """Başarısız deneme: sayaca yaz + sabit gecikme (~250 ms)."""
-    from . import deps
-
-    deps.auth_limiter.record_failure(ip)
-    time.sleep(deps.AUTH_FAIL_DELAY_S)
+    with deps.limited_attempt(
+        deps.auth_limiter, deps._client_ip(request),
+        delay_s=lambda: deps.AUTH_FAIL_DELAY_S,
+        detail=lambda s: f"Çok fazla başarısız deneme; {s} saniye sonra tekrar deneyin.",
+    ) as attempt:
+        yield attempt

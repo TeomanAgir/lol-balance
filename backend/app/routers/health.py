@@ -1,7 +1,10 @@
 """Collector sağlığı uçları (api_contract §6 "Collector sağlığı (GÖREV 13)").
 
 Salt izleme: rating'e etkisi yoktur, `ingest_events` ve maç verisi değişmez.
-Diğer uçlar gibi `X-API-Key` ister (main.py'de dependency olarak eklenir).
+Grup çözümlemesi main.py'deki global `require_group` ile yapılır (oturum +
+`X-Group`, auth_contract §4). `POST /health/heartbeat` collector'ın altı
+ucundan biridir: geçiş döneminde `X-API-Key` tek başına da geçerlidir;
+`GET /health/collectors` oturum ister.
 """
 from __future__ import annotations
 

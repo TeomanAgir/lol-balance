@@ -1,8 +1,38 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-01 (orkestratör, GÖREV 39)
+Son güncelleme: 2026-12-03 (orkestratör, GÖREV 40)
 
-## 2026-12-01: GÖREV 39 — hesaplar, sahiplenme, sistem profili (branch `feat/g39-hesaplar`)
+## SIRADAKİ YÖN (Teoman, 2026-12-03)
+"İlk baş backend'i sağlamlaştırmadan UI kısmına girmeyeceğiz." Arayüzde yalnız kimlik
+sisteminin çalışması için gereken, mevcut konsepte uygun ekranlar yapıldı (GÖREV 39); UI/UX
+toparlama turu backend sağlamlaşana kadar BEKLİYOR. Collector tarafına şimdilik dokunulmuyor
+(cihaz token'ı kapsamı, grup API anahtarlarının yenilenmesi, `v0.5.0` dağıtımı sonraya).
+
+## 2026-12-03: GÖREV 40 — hesap backend'i sağlamlaştırma (branch `fix/g40-hesap-sertlestirme`)
+- GÖREV 39 canlıya alındıktan sonra iki bağımsız kaynak incelemesi (kimlik çekirdeği;
+  yetkilendirme + grup yalıtımı). Kritik/yüksek bulgu yok; korumasız grup ucu yok.
+- Dilim 1 (teknik — contract'ın dediğini yük altında da doğru kılar): hız sınırı atomik yer
+  ayırmayla eşzamanlılıkta tutar; şifre özeti kuyruğu sınırlı (dolunca 503 + `Retry-After`,
+  başarısız deneme sayılmaz); sayaç belleği sınırlı; `/docs`·`/redoc`·`/openapi.json` varsayılan
+  kapalı (`API_DOCS=1`); "son görülme" yazım hatası isteği bozmaz.
+- Dilim 2 (Teoman kararları, CHANGE_REQUESTS 2026-12-03): sıfırlama isteğinde hesap başına
+  10 dk bekleme; davet `riot_id` anlık görüntüsü (control.db migration 0002) — önizleme canlı
+  veriyi okumaz; web oturumuna 180 gün mutlak ömür; şifre değişince bekleyen sıfırlama
+  bağlantıları geçersiz; 30 günden eski bitmiş oturum/sıfırlama kayıtlarının temizliği.
+  Hesap başına deneme sınırı BİLİNÇLİ olarak eklenmedi (kilitleme ödünleşimi).
+- Testler: backend 759 → 805 (rating 179 değişmedi). Tam backend koşusu Docker'da ~5 dk → ~1 dk
+  (testlerde SQLite fsync'i kapatıldı; üretim kodu değişmedi).
+- DOĞRULANMADI: gerçek yük altında davranış; canlı `control.db` üzerinde migration 0002
+  (testte 0001'li kopya senaryosuyla sınandı).
+- CANLIYA ALIRKEN: PR merge → deploy yeter (migration açılışta uygulanır; secret değişmez).
+- Açık kalan, karar bekleyen sağlamlaştırma kalemleri public repoda TUTULMAZ — orkestratörün
+  yerel hafızasında.
+
+## 2026-12-01: GÖREV 39 — hesaplar, sahiplenme, sistem profili — CANLIDA (PR #94, 2026-12-03)
+- CANLIYA ALINDI (2026-12-03): merge + deploy; secret'a `PUBLIC_URL`, `MAIN_GROUP_LABEL`,
+  `GROUP_G2_LABEL` eklendi; sistem yöneticisi hesabı `create-sysadmin` ile açıldı. Site yalnız
+  hesapla açılıyor. Kalan: Teoman'ın toplu davetleri dağıtması; SMTP (Resend + DNS) henüz yok;
+  collector `v0.5.0` etiketi atılmadı (collector işi sonraya bırakıldı).
 - "GÖREV IMPOSSIBLE"ın ilk dilimi; Teoman kararları + onay CHANGE_REQUESTS 2026-12-01, spec
   `docs/auth_contract.md`. Mobil uygulama, lobi, Kontrol Paneli rolleri KAPSAM DIŞI kaldı.
 - Backend: `control.db` (hesap/oturum/davet/bağ; grup DB'lerinden bağımsız), `/auth/*`, `/sys/*`,
