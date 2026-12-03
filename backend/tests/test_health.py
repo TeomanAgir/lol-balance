@@ -221,6 +221,78 @@ def test_collectors_requires_api_key(client):
     assert client.get(COLLECTORS, headers={"X-API-Key": "wrong"}).status_code == 401
 
 
+# ── Yetki: GET /health/collectors grup admini ister [Teoman, 2026-12-04] ──
+
+MEMBER_TOKEN = "pytest-health-member-token"
+GADMIN_TOKEN = "pytest-health-gadmin-token"
+
+
+def _roles(client):
+    """Ana grupta oyuncusu olan iki hesap: normal üye ve (atanmış) grup admini.
+    `client` süper yönetici oturumudur."""
+    from conftest import install_session, make_role_payload
+
+    from app.config import get_settings
+
+    r = client.post("/api/v1/ingest/match", json=make_role_payload("H-1"))
+    assert r.status_code == 201, r.text
+    control = get_settings().control_db_path
+    member_id = install_session(control, MEMBER_TOKEN, sysadmin=False,
+                                puuids=("puuid-01",))
+    gadmin_id = install_session(control, GADMIN_TOKEN, sysadmin=False,
+                                puuids=("puuid-02",))
+    r = client.put(f"/api/v1/sys/groups/main/admins/{gadmin_id}")
+    assert r.status_code == 204, r.text
+    client.post(HEARTBEAT, json={"client_id": "Ali-PC"})
+    return (
+        {"Authorization": f"Bearer {MEMBER_TOKEN}", "X-Group": "main"},
+        {"Authorization": f"Bearer {GADMIN_TOKEN}", "X-Group": "main"},
+        member_id,
+    )
+
+
+def test_collectors_normal_member_gets_403(client):
+    member, _gadmin, _ = _roles(client)
+    r = client.get(COLLECTORS, headers=member)
+    assert r.status_code == 403
+    assert "Ali-PC" not in r.text  # cihaz adları sızmaz
+
+
+def test_collectors_group_admin_gets_200(client):
+    _member, gadmin, _ = _roles(client)
+    r = client.get(COLLECTORS, headers=gadmin)
+    assert r.status_code == 200
+    assert [c["client_id"] for c in r.json()] == ["Ali-PC"]
+
+
+def test_collectors_sysadmin_gets_200(client):
+    _roles(client)
+    r = client.get(COLLECTORS)  # varsayılan istemci = süper yönetici
+    assert r.status_code == 200
+    assert [c["client_id"] for c in r.json()] == ["Ali-PC"]
+
+
+def test_heartbeat_still_open_to_normal_member(client, db):
+    member, _gadmin, _ = _roles(client)
+    r = client.post(HEARTBEAT, json={"client_id": "Uye-PC"}, headers=member)
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert "Uye-PC" in [row["client_id"] for row in _rows(db)]
+
+
+def test_collectors_api_key_alone_is_401_heartbeat_still_works(client):
+    """Davranış DEĞİŞMEDİ: anahtar tek başına yalnız collector uçlarında
+    geçerli; `GET /health/collectors` onlardan değildir → 401."""
+    from conftest import API_KEY
+
+    from fastapi.testclient import TestClient
+
+    bare = {"X-API-Key": API_KEY}
+    with TestClient(client.app) as keyonly:  # oturum başlıkları YOK
+        assert keyonly.get(COLLECTORS, headers=bare).status_code == 401
+        r = keyonly.post(HEARTBEAT, json={"client_id": "Key-PC"}, headers=bare)
+        assert r.status_code == 200
+
+
 # ── Ingest'te client_id (ingest_contract "client_id") ─────────────────────
 
 
