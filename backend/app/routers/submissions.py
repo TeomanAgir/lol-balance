@@ -25,7 +25,7 @@ router = APIRouter()
 
 def _detail(conn: sqlite3.Connection, settings: Settings, sub: sqlite3.Row,
             is_admin: bool) -> dict:
-    out = submissions.render(sub)
+    out = submissions.render(sub, conn)
     out["senders"] = submissions.senders(conn, settings, sub) if is_admin else None
     return out
 
@@ -69,7 +69,7 @@ def list_submissions(
             "auto_approved": bool(sub["auto_approved"]),
             "senders": submissions.senders(conn, settings, sub),
             "new_players": submissions.new_players(sub),
-            "preview": submissions.render(sub),
+            "preview": submissions.render(sub, conn),
         }
         for sub in submissions.list_by_state(conn, state)
     ]

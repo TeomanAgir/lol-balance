@@ -290,7 +290,9 @@ def test_preview_shape_and_no_side_effects(env):
     assert preview["submission_id"] == sid and preview["senders"] is None
     assert preview["roulette"] is None
     parts = preview["participants"]
-    assert set(parts[0]) == set(match["participants"][0]) | {"is_new_player"}
+    # Dilim D (§4.3): önizleme katılımcısı ayrıca puuid taşır; işlenmiş maç şekli aynı.
+    assert set(parts[0]) == set(match["participants"][0]) | {"is_new_player", "puuid"}
+    assert "puuid" not in match["participants"][0]
     assert all(p["rating_change"] is None for p in parts)
     new = [p for p in parts if p["is_new_player"]]
     assert [(p["player_id"], p["display_name"]) for p in new] == [(None, "Yeni")]
@@ -528,3 +530,63 @@ def test_submission_audit_and_overview_counts(env):
     ]
     main = env.get("/api/v1/sys/overview").json()["groups"][0]
     assert (main["pending"], main["rejected"]) == (1, 1)
+
+
+# ── Dilim D: önizleme katılımcılarında puuid (§4.3) ────────────────────────
+
+def _expected_puuids(payload):
+    """Önizleme sırası: takım, sonra gövde sırası."""
+    return [p["puuid"] for _, p in sorted(enumerate(payload["participants"]),
+                                          key=lambda ip: (ip[1]["team"], ip[0]))]
+
+
+def test_preview_participants_carry_puuid_and_key_positions_by_it(env):
+    payload = new_player_payload("pu-1", played_at="2026-08-11T20:00:00Z")
+    payload["participants"][4] = {**payload["participants"][4], "puuid": None, "player_id": 5}
+    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
+    expected = _expected_puuids(payload)
+    h = bearer(ADMIN)
+    detail = env.get(f"/api/v1/submissions/{sid}", headers=h).json()
+    assert [p["puuid"] for p in detail["participants"]] == expected
+    assert None in expected  # gövdede puuid'siz katılımcı → null
+    new = next(p for p in detail["participants"] if p["is_new_player"])
+    assert new["puuid"] == "yeni-puuid"
+    listed = env.get("/api/v1/admin/submissions", headers=h).json()[0]["preview"]
+    assert [p["puuid"] for p in listed["participants"]] == expected
+    pending = [m for m in env.get("/api/v1/matches?include_pending=1", headers=h).json()
+               if m["id"] is None][0]
+    assert [p["puuid"] for p in pending["participants"]] == expected
+    # Yeni oyuncunun rolü önizlemedeki puuid'iyle düzeltilir.
+    r = env.put(f"/api/v1/admin/submissions/{sid}/positions",
+                json={"positions": {new["puuid"]: "JUNGLE"}}, headers=h)
+    assert r.status_code == 200, r.text
+    fixed = next(p for p in r.json()["participants"] if p["is_new_player"])
+    assert fixed["position"] == "JUNGLE" and fixed["puuid"] == "yeni-puuid"
+    assert [p["puuid"] for p in r.json()["participants"]] == expected
+    # İşlenmiş maçın şekli değişmez.
+    match_id = env.post(f"/api/v1/admin/submissions/{sid}/approve", headers=h).json()["match_id"]
+    assert all("puuid" not in p for p in
+               env.get(f"/api/v1/matches/{match_id}", headers=h).json()["participants"])
+
+
+def test_legacy_preview_without_puuid_is_filled_on_read(env):
+    payload = new_player_payload("pu-old", played_at="2026-08-11T20:00:00Z")
+    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
+    conn = sqlite3.connect(_main_db(env))
+    with conn:  # dilim D öncesi saklanmış önizlemeyi taklit et
+        doc = json.loads(conn.execute("SELECT preview_json FROM submissions WHERE id = ?",
+                                      (sid,)).fetchone()[0])
+        for p in doc["match"]["participants"]:
+            p.pop("puuid")
+        conn.execute("UPDATE submissions SET preview_json = ? WHERE id = ?",
+                     (json.dumps(doc), sid))
+    conn.close()
+    expected = _expected_puuids(payload)
+    h = bearer(ADMIN)
+    for preview in (
+        env.get(f"/api/v1/submissions/{sid}", headers=h).json(),
+        env.get("/api/v1/admin/submissions", headers=h).json()[0]["preview"],
+        next(m for m in env.get("/api/v1/matches?include_pending=1", headers=h).json()
+             if m["id"] is None),
+    ):
+        assert [p["puuid"] for p in preview["participants"]] == expected

@@ -171,7 +171,7 @@ def list_matches(
     # "pending", submission_id) played_at sırasına harmanlanır. Aynı played_at'te
     # bekleyen önce; toplam yine `limit` ile kesilir.
     keyed = [((m["played_at"], 0, m["id"]), m) for m in items]
-    keyed += [((sub["played_at"], 1, sub["id"]), submissions.render(sub))
+    keyed += [((sub["played_at"], 1, sub["id"]), submissions.render(sub, conn))
               for sub in submissions.list_by_state(conn, "pending", limit)]
     keyed.sort(key=lambda kv: kv[0], reverse=True)
     return [item for _, item in keyed[:limit]]

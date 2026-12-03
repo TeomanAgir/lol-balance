@@ -149,6 +149,9 @@ def build_preview(conn: sqlite3.Connection, body: IngestMatch, raw_payload: str,
     new_ids = {pid for pid in player_ids if pid not in existing}
     for part in match["participants"]:
         part["rating_change"] = None
+        # admin_contract §4.3 (GÖREV 41 dilim D): her katılımcı gövdedeki puuid'ini
+        # taşır (yoksa null) — yeni oyuncunun rol düzeltme anahtarı.
+        part["puuid"] = body.participants[player_ids.index(part["player_id"])].puuid
         if part["player_id"] in new_ids:
             part["player_id"] = None
             part["is_new_player"] = True
@@ -166,11 +169,27 @@ def build_preview(conn: sqlite3.Connection, body: IngestMatch, raw_payload: str,
     }
 
 
-def render(sub: sqlite3.Row) -> dict:
+def _fill_puuids(conn: sqlite3.Connection, sub: sqlite3.Row, participants: list[dict]) -> None:
+    """Dilim D öncesi saklanmış önizlemede `puuid` yok: okuma anında ham
+    gövdeden tamamlanır. Önizleme katılımcı sırası `_serialize_match`'inkidir
+    (`ORDER BY team, mp.id`; mp.id gövde sırasıyla artar) → gövde katılımcıları
+    (takım, gövde sırası) ile kararlı sıralanınca birebir hizalanır."""
+    body, _ = _stored_body(conn, sub)
+    ordered = [p for _, p in sorted(enumerate(body.participants),
+                                    key=lambda ip: (ip[1].team, ip[0]))]
+    for part, p in zip(participants, ordered):
+        part["puuid"] = p.puuid
+
+
+def render(sub: sqlite3.Row, conn: sqlite3.Connection) -> dict:
     """Saklanan önizleme → yanıt: `GET /matches/{id}` şekli; `id: null`,
-    `status` gönderimin durumu, `submission_id` dolu."""
+    `status` gönderimin durumu, `submission_id` dolu; katılımcılar `puuid`
+    taşır (§4.3). Eski satırda `puuid` eksikse `conn` ile ham gövdeden
+    tamamlanır."""
     doc = json.loads(sub["preview_json"])
     match = doc["match"]
+    if any("puuid" not in p for p in match["participants"]):
+        _fill_puuids(conn, sub, match["participants"])
     return {"id": None, "source_game_id": match["source_game_id"],
             "played_at": match["played_at"], "duration_s": match["duration_s"],
             "winner_team": match["winner_team"], "status": sub["state"],
