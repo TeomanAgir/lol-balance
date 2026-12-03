@@ -18,6 +18,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterator, Optional
@@ -70,9 +71,43 @@ def ensure_control_db(path: str) -> None:
             _control_ready.add(path)
 
 
+# ── Kayıt temizliği (auth_contract §3, GÖREV 40 dilim 2) ──────────────────
+# Açılışta (control.db varsa) ve sonra süreç içinde EN FAZLA bu aralıkla bir
+# kez, control.db'ye erişen isteğin içinde fırsatçı olarak koşar — ayrı
+# zamanlayıcı/iş parçacığı yok. Çağrı anında okunur (testler monkeypatch'ler).
+CLEANUP_INTERVAL_S = 24 * 60 * 60
+_cleanup_last: dict[str, float] = {}
+_cleanup_lock = threading.Lock()
+
+
+def maybe_cleanup(path: str, *, force: bool = False) -> None:
+    """Süresi geçmiş oturum/sıfırlama kayıtlarını siler (günde en fazla bir
+    kez). Hata HİÇBİR isteği bozmaz: yutulur + uyarı log'u (yalnız hata sınıfı;
+    log'a kimlik bilgisi yazılmaz). Başarısız deneme de aralığı tüketir —
+    kilitli DB'de her istekte yeniden denenmesin."""
+    now = time.monotonic()
+    with _cleanup_lock:
+        last = _cleanup_last.get(path)
+        if not force and last is not None and now - last < CLEANUP_INTERVAL_S:
+            return
+        _cleanup_last[path] = now
+    try:
+        conn = connect(path)
+        try:
+            sessions, resets = accounts.purge_old_records(conn)
+        finally:
+            conn.close()
+        if sessions or resets:
+            logger.info("Account record cleanup: %d sessions, %d password resets removed",
+                        sessions, resets)
+    except Exception as exc:  # noqa: BLE001 — temizlik isteği bozmaz
+        logger.warning("Account record cleanup failed: %s", type(exc).__name__)
+
+
 def get_control_db(settings: Settings = Depends(get_settings)) -> Iterator[sqlite3.Connection]:
     """control.db bağlantısı (auth_contract §2). Grup DB'leri buradan AÇILMAZ."""
     ensure_control_db(settings.control_db_path)
+    maybe_cleanup(settings.control_db_path)
     conn = connect(settings.control_db_path)
     try:
         yield conn
@@ -90,10 +125,13 @@ def get_mailer(settings: Settings = Depends(get_settings)) -> Optional[Mailer]:
 
 # ── Çerez yardımcıları ─────────────────────────────────────────────────────
 
-def set_session_cookie(response: Response, token: str) -> None:
+def set_session_cookie(response: Response, token: str,
+                       created_at: Optional[str] = None) -> None:
+    """Web oturum çerezi. `created_at` (var olan oturum) verilirse Max-Age
+    kalan mutlak ömrü AŞMAZ (auth_contract §3); yeni oturumda 30 gün."""
     response.set_cookie(
         COOKIE_NAME, token,
-        max_age=int(accounts.WEB_SESSION_TTL.total_seconds()),
+        max_age=accounts.web_cookie_max_age(created_at),
         httponly=True, secure=True, samesite="lax", path="/",
     )
 
@@ -144,6 +182,7 @@ def optional_session(
     if not os.path.exists(path):
         return None  # hesap DB'si yok → hiçbir token geçerli olamaz
     ensure_control_db(path)
+    maybe_cleanup(path)
     conn = connect(path)
     try:
         row = accounts.find_session(conn, token, kind)
@@ -156,7 +195,8 @@ def optional_session(
                 detail="İstek doğrulanamadı: X-Requested-With başlığı eksik veya hatalı.",
             )
         try:
-            accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"])
+            accounts.touch_session(conn, row["session_id"], kind, row["last_seen_at"],
+                                   row["created_at"])
         except sqlite3.OperationalError as exc:
             # GÖREV 40: "son görülme" yazımı (ör. database is locked) isteği
             # BOZMAZ — oturum geçerlidir, kayan süre bir sonraki istekte
@@ -167,7 +207,7 @@ def optional_session(
     finally:
         conn.close()
     if via_cookie:
-        set_session_cookie(response, token)
+        set_session_cookie(response, token, row["created_at"])
     return AuthSession(
         session_id=row["session_id"],
         account_id=row["account_id"],

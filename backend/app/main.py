@@ -14,7 +14,7 @@ from starlette.types import Scope
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from .config import get_settings
-from .auth_deps import ensure_control_db
+from .auth_deps import ensure_control_db, maybe_cleanup
 from .db import run_migrations
 from .deps import require_group
 from .services import passwords
@@ -121,6 +121,9 @@ def create_app() -> FastAPI:
         # (auth_deps.ensure_control_db).
         if Path(settings.control_db_path).exists():
             ensure_control_db(settings.control_db_path)
+            # auth_contract §3 "Kayıt temizliği": açılışta bir kez (sonrası
+            # istek içinde en fazla günde bir; hata açılışı bozmaz).
+            maybe_cleanup(settings.control_db_path, force=True)
         yield
 
     # auth_contract §4 (GÖREV 40): otomatik API belgeleri varsayılan KAPALI

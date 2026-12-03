@@ -45,7 +45,7 @@ from ..schemas import (
 )
 from ..services import accounts, membership
 from ..services.mailer import Mailer, reset_message, safe_send
-from ..services.passwords import hash_password, verify_password
+from ..services.passwords import PasswordHashBusy, hash_password, verify_password
 
 router = APIRouter()
 
@@ -82,7 +82,12 @@ def _authenticate(conn: sqlite3.Connection, email: str, password: str
         return None
     if needs_rehash:
         # auth_contract §3: parametreler değiştiyse eski özet girişte yenilenir.
-        new_hash = hash_password(password)
+        # En-iyi-çaba (GÖREV 40 dilim 2): özet kuyruğu doluysa yükseltme
+        # ATLANIR, giriş yine başarılıdır; eski özet bir sonraki girişte yenilenir.
+        try:
+            new_hash = hash_password(password)
+        except PasswordHashBusy:
+            return row
         with conn:
             conn.execute("UPDATE accounts SET password_hash = ? WHERE id = ?",
                          (new_hash, row["id"]))
@@ -147,12 +152,17 @@ def _invite_or_404(conn: sqlite3.Connection, token: str,
 def invite_preview(body: InvitePreviewIn, request: Request,
                    conn: sqlite3.Connection = Depends(get_control_db),
                    settings: Settings = Depends(get_settings)) -> dict:
-    """Kayıt ekranının "Bu sen misin?" bilgisi. Token gövdededir (§5.1)."""
+    """Kayıt ekranının "Bu sen misin?" bilgisi. Token gövdededir (§5.1).
+
+    ANLIK GÖRÜNTÜ (GÖREV 40 dilim 2): `display_name` ve `riot_id` davet
+    satırından — davetin kesildiği andaki değerler; canlı grup verisi
+    OKUNMAZ. Yalnız anlık görüntüsü olmayan eski davette (migration 0002
+    öncesi, `riot_id` NULL) güncel `riot_id`'ye düşülür."""
     with auth_attempt(request) as attempt:
         invite = _invite_or_404(conn, body.token, attempt)
     group = settings.group_by_name(invite["group_name"])
-    riot_id = None
-    if group is not None:
+    riot_id = invite["riot_id"]
+    if riot_id is None and group is not None:
         rows = membership.players_by_puuids(group, [invite["puuid"]])
         riot_id = rows[0]["riot_id"] if rows else None
     return {
@@ -260,6 +270,9 @@ def password_change(body: PasswordChangeIn, request: Request,
     with conn:
         conn.execute("UPDATE accounts SET password_hash = ? WHERE id = ?",
                      (new_hash, session.account_id))
+        # §3 (Teoman, 2026-12-03): bekleyen sıfırlama bağlantıları AYNI
+        # transaction'da geçersizleşir; diğer oturumlar iptal EDİLMEZ.
+        accounts.invalidate_pending_resets(conn, session.account_id)
 
 
 @router.post("/auth/password/reset-request", status_code=204)
@@ -273,7 +286,11 @@ def password_reset_request(
 ) -> None:
     """Adres kayıtlı olsun olmasın 204 (§3). Her istek hız sınırı sayacına
     yazılır ve aynı sabit gecikmeyi alır — yanıt süresi kaydı ele vermesin.
-    Posta gönderimi yanıttan SONRA (arka planda) yapılır, isteği bloklamaz."""
+    Posta gönderimi yanıttan SONRA (arka planda) yapılır, isteği bloklamaz.
+
+    Bekleme süresi (§3, Teoman 2026-12-03): hesabın son
+    `accounts.RESET_REQUEST_COOLDOWN` içinde üretilmiş kullanılmamış kaydı
+    varsa yenisi üretilmez, posta gönderilmez — yanıt, sayaç ve gecikme aynı."""
     with auth_attempt(request) as attempt:
         # Her çağrı sayaca yazılır (§3) — sonuç ne olursa olsun.
         attempt.fail()
@@ -282,10 +299,16 @@ def password_reset_request(
             acct = conn.execute("SELECT id, email FROM accounts WHERE email = ?",
                                 (email,)).fetchone()
             if acct is not None:
+                token = None
                 with conn:
-                    token, _ = accounts.create_reset(conn, acct["id"])
-                subject, text = reset_message(accounts.reset_url(settings, token))
-                background.add_task(safe_send, mailer, acct["email"], subject, text)
+                    # Denetim + üretim tek yazma kilidi altında: eşzamanlı iki
+                    # istek beklemeyi yarışla aşıp iki posta üretemesin.
+                    conn.execute("BEGIN IMMEDIATE")
+                    if not accounts.reset_recently_issued(conn, acct["id"]):
+                        token, _ = accounts.create_reset(conn, acct["id"])
+                if token is not None:
+                    subject, text = reset_message(accounts.reset_url(settings, token))
+                    background.add_task(safe_send, mailer, acct["email"], subject, text)
 
 
 @router.post("/auth/password/reset", status_code=204)
@@ -349,9 +372,9 @@ def device_login(body: DeviceLoginIn, request: Request,
 def list_sessions(session: AuthSession = Depends(require_session),
                   conn: sqlite3.Connection = Depends(get_control_db)) -> list[dict]:
     rows = conn.execute(
-        "SELECT id, kind, label, created_at, last_seen_at FROM sessions"
-        " WHERE account_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY id",
-        (session.account_id, accounts.now_db()),
+        "SELECT s.id, s.kind, s.label, s.created_at, s.last_seen_at FROM sessions s"
+        f" WHERE s.account_id = ? AND {accounts.LIVE_SESSION_SQL} ORDER BY s.id",
+        (session.account_id, *accounts.live_session_params()),
     ).fetchall()
     return [
         {
@@ -370,12 +393,12 @@ def list_sessions(session: AuthSession = Depends(require_session),
 def revoke_session(session_id: int,
                    session: AuthSession = Depends(require_session),
                    conn: sqlite3.Connection = Depends(get_control_db)) -> None:
-    now = accounts.now_db()
+    now, web_cutoff = accounts.live_session_params()
     with conn:
         changed = conn.execute(
-            "UPDATE sessions SET revoked_at = ? WHERE id = ? AND account_id = ?"
-            " AND revoked_at IS NULL AND expires_at > ?",
-            (now, session_id, session.account_id, now),
+            "UPDATE sessions AS s SET revoked_at = ? WHERE s.id = ? AND s.account_id = ?"
+            f" AND {accounts.LIVE_SESSION_SQL}",
+            (now, session_id, session.account_id, now, web_cutoff),
         ).rowcount
     if changed != 1:
         # Başka hesabın oturumu da "bulunamadı" — varlığı sızmaz.
