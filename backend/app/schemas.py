@@ -96,6 +96,9 @@ class PlayerOut(BaseModel):
     matches_played: int
     rating: RatingOut
     role_ratings: dict[str, RoleRatingOut]
+    # auth_contract §5.3 (GÖREV 39): bağlı hesabın sistem profili; null = henüz
+    # kayıt olmadı. Okuma anında control.db'den çözülür, grup DB'sine yazılmaz.
+    profile_id: Optional[int] = None
 
 
 class LeaderboardPlayerOut(PlayerOut):
@@ -174,6 +177,9 @@ class PlayerStatsOut(BaseModel):
     favorite_role: Optional[FavoriteRoleOut]
     synergy: list[SynergyOut]
     top_items: list[TopItemOut]
+    # auth_contract §5.3 (GÖREV 39): `player` bloğunun sahibinin profili (null =
+    # kayıt olmadı). Yanıtın üst seviyesindedir; `player` şekli değişmez.
+    profile_id: Optional[int] = None
 
 
 class RatingHistoryStatsOut(BaseModel):
@@ -634,3 +640,80 @@ class MetaHistoryOut(BaseModel):
 class MetaActivateOut(BaseModel):
     active_id: int
     patch: str
+
+
+# ── GÖREV 39: hesap uçları (auth_contract §5.1/§5.2) ─────────────────────
+# Şifre kuralı 8–128 karakter (§3). Giriş/silme/değiştirmede MEVCUT şifre
+# uzunlukla sınanmaz (yanlış şifre tek tip yanıt alsın); üst sınır yalnız
+# aşırı gövdeleri keser.
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=1024)
+    password: str = Field(max_length=1024)
+
+
+class DeviceLoginIn(LoginIn):
+    label: str = Field(min_length=1, max_length=64)
+
+
+class DeviceLoginOut(BaseModel):
+    token: str
+    expires_at: str
+
+
+class InvitePreviewIn(BaseModel):
+    # auth_contract §5.1: token HİÇBİR uçta URL'de taşınmaz; hep gövdededir.
+    token: str = Field(max_length=1024)
+
+
+class InviteAcceptIn(BaseModel):
+    token: str = Field(max_length=1024)
+    email: Optional[str] = Field(default=None, max_length=1024)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ResetRequestIn(BaseModel):
+    email: str = Field(max_length=1024)
+
+
+class ResetIn(BaseModel):
+    token: str = Field(max_length=1024)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class AccountDeleteIn(BaseModel):
+    password: str = Field(max_length=1024)
+
+
+class InviteCreateIn(BaseModel):
+    group: str = Field(max_length=64)
+    player_id: int
+    email: Optional[str] = Field(default=None, max_length=1024)
+
+
+class BulkInviteIn(BaseModel):
+    group: str = Field(max_length=64)
+
+
+# ── GÖREV 39: sistem profili vitrini (auth_contract §6) ───────────────────
+class ShowcaseBadgeIn(BaseModel):
+    group: str = Field(max_length=64)
+    badge: str = Field(max_length=64)
+
+
+class ShowcasePinIn(BaseModel):
+    group: str = Field(max_length=64)
+    match_id: int
+
+
+class ShowcaseIn(BaseModel):
+    # En çok 6 rozet kuralı router'da (Türkçe detail); burada yalnız aşırı
+    # gövde kesilir.
+    badges: list[ShowcaseBadgeIn] = Field(default_factory=list, max_length=64)
+    pinned_match: Optional[ShowcasePinIn] = None

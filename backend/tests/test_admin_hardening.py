@@ -20,7 +20,8 @@ import time
 from contextlib import contextmanager
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, POSITIONS, make_role_payload, make_roster_payload
+from conftest import (ADMIN_KEY, API_KEY, POSITIONS, make_role_payload, make_roster_payload,
+                      session_headers)
 
 # ASCII olmayan (Türkçe karakterli) anahtar — contract'taki kilitlenme senaryosu.
 NON_ASCII_ADMIN_KEY = "şifreğüç-123"
@@ -46,7 +47,7 @@ def _client_with_admin_key(db_path, monkeypatch, admin_key: str | None):
     app = create_app()
     try:
         with TestClient(app) as c:
-            c.headers.update({"X-API-Key": API_KEY})
+            c.headers.update(session_headers())
             yield c
     finally:
         get_settings.cache_clear()
@@ -201,8 +202,9 @@ def test_new_admin_endpoints_503_when_key_not_configured(db_path, monkeypatch):
 
 
 def test_api_key_layer_still_applies_on_new_admin_endpoints(client):
-    """Admin anahtarı EK katmandır: X-API-Key olmadan hâlâ 401 (403 değil)."""
-    client.headers.pop("X-API-Key")
+    """Admin anahtarı EK katmandır: oturum olmadan hâlâ 401 (403 değil).
+    GÖREV 39: alttaki katman X-API-Key değil oturumdur."""
+    client.headers.pop("Authorization")
     r = client.post("/api/v1/players", json={"display_name": "X"})
     assert r.status_code == 401
 

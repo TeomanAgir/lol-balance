@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, make_role_payload
+from conftest import ADMIN_KEY, API_KEY, make_role_payload, session_headers
 
 from app.services import meta_source, meta_store
 from app.services.meta_source import DDRAGON_CHAMPION, DDRAGON_VERSIONS, LANES
@@ -154,7 +154,7 @@ def _client(db_path, monkeypatch, webui_dir, admin_key=ADMIN_KEY, attach_admin=T
     app = create_app()
     try:
         with TestClient(app) as c:
-            headers = {"X-API-Key": API_KEY}
+            headers = session_headers()
             if attach_admin and admin_key:
                 headers["X-Admin-Key"] = admin_key
             c.headers.update(headers)
@@ -237,11 +237,11 @@ def test_get_meta_prefers_snapshot_over_seed(mc, db):
 
 
 def test_get_meta_requires_only_api_key(db_path, monkeypatch, webui_dir, net):
-    """GET /meta/* admin anahtarı İSTEMEZ; X-API-Key yoksa 401."""
+    """GET /meta/* admin anahtarı İSTEMEZ; oturum yoksa 401 (GÖREV 39)."""
     with _client(db_path, monkeypatch, webui_dir, admin_key=None) as c:
         assert c.get("/api/v1/meta/tiers").status_code == 200
         assert c.get("/api/v1/meta/counters").status_code == 200
-        c.headers.pop("X-API-Key")
+        c.headers.pop("Authorization")
         assert c.get("/api/v1/meta/tiers").status_code == 401
 
 
@@ -769,7 +769,7 @@ def test_admin_meta_403_without_or_wrong_header(db_path, monkeypatch, webui_dir,
 
 
 def test_admin_meta_401_without_api_key(mc):
-    mc.headers.pop("X-API-Key")
+    mc.headers.pop("Authorization")  # GÖREV 39: kimlik = oturum
     r = mc.get("/api/v1/admin/meta/status")
     assert r.status_code == 401
 

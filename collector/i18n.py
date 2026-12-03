@@ -52,7 +52,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cli.help.command": "backfill: same as --backfill; backfill-positions: infers "
                             "roles for the matches in raw_archive and writes them to "
                             "the backend; backfill-items: writes the end-of-game "
-                            "inventories of those matches to the backend",
+                            "inventories of those matches to the backend; login / "
+                            "logout: sign in with your account / sign out",
         "cli.help.backfill": "Scan match history backwards (with the roster filter)",
         "cli.help.since": "During backfill, ignore matches older than this date",
         "cli.help.dry_run": "backfill-positions / backfill-items: print what would be "
@@ -144,7 +145,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         # -- window (GOREV 16 phase C) --
         "gui.title": "LoL Balance Collector v{version}",
         "gui.banner": "LoL Balance Collector v{version} started.",
-        "gui.first_run": "No settings file yet - the setup wizard is starting.",
+        "gui.first_run": "No settings file yet - the setup wizard is starting (after it, "
+                         "sign in with your account).",
         "gui.unavailable": "The window could not be opened (tkinter is missing), "
                            "starting live mode in the console.",
         "gui.need_setup": "Settings are incomplete: run 'Settings' first.",
@@ -259,6 +261,98 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.first_setup.confirm": "Send {count} matches to the group \"{label}\"?",
         "gui.first_setup.none_selected": "No match ticked, nothing was sent.",
         "gui.first_setup.done": "{sent} matches sent to the group \"{label}\".",
+        # -- account sign-in (GOREV 39) --
+        "account.error.missing_fields": "Enter your e-mail and password.",
+        "account.error.unreachable": "Could not reach the server ({url}): {error}. "
+                                     "Check your internet connection.",
+        "account.error.rate_limited": "Too many attempts. Wait {seconds} seconds and "
+                                      "try again.",
+        "account.error.bad_credentials": "Wrong e-mail or password.",
+        "account.error.not_supported": "This server ({url}) does not support account "
+                                       "sign-in yet. Keep using the API key for now.",
+        "account.error.unexpected": "Unexpected answer from the server (HTTP {status}). "
+                                    "Try again later.",
+        "account.error.session_expired": "Your sign-in is no longer valid (expired or "
+                                         "revoked). Please sign in again.",
+        "account.error.storage": "The sign-in could not be saved securely on this "
+                                 "computer (Windows data protection is unavailable).",
+        "account.session_expired_log": "Your sign-in is no longer valid - matches are kept "
+                                       "in the outbox and sent as soon as you sign in again.",
+        "account.session_renewed_log": "New sign-in found - pending matches are being sent.",
+        "account.forbidden_log": "Your account is not a member of the group \"{group}\" - "
+                                 "the match is kept in the outbox. Ask the group admin.",
+        "account.rate_limited_log": "The server is limiting requests, retrying in about "
+                                    "{seconds} seconds (match kept in the outbox).",
+        "account.no_player": "no player of yours",
+        "account.group_line": "{label} - player: {players}",
+        "wizard.account_next": "Next step: sign in with your account (e-mail + password). "
+                               "No API key is needed.",
+        # -- account sign-in: CLI --
+        "cli.help.email": "login: e-mail address (asked if omitted)",
+        "cli.help.label": "login: device name shown on your account page "
+                          "(default: CLIENT_ID / computer name)",
+        "cli.mode.login": "account sign-in",
+        "cli.mode.logout": "sign out",
+        "cli.login.email": "E-mail: ",
+        "cli.login.password": "Password (not shown, not saved): ",
+        "cli.login.ok": "Signed in as {email}. Your password was not saved.",
+        "cli.login.groups": "Your groups:",
+        "cli.login.no_tty": "Sign-in needs an interactive terminal (e-mail and password "
+                            "are asked).",
+        "cli.logout.done": "Signed out: the sign-in was removed from this computer.",
+        "cli.logout.none": "You were not signed in.",
+        "cli.account.signed_in": "Account: {email}",
+        "cli.account.expired": "WARNING: your sign-in is no longer valid. Matches are "
+                               "kept in the outbox; run `collector login` to sign in again.",
+        "cli.account.offline": "Account groups could not be refreshed ({problem}) - "
+                               "continuing with the last known groups.",
+        "cli.account.no_groups": "Your account has no groups yet (you need to have played "
+                                 "at least one match in a group).",
+        "cli.account.legacy_outbox": "NOTE: {count} pending record(s) from the API key "
+                                     "setup stay in the outbox (not sent while signed in "
+                                     "with an account, not deleted).",
+        "cli.account.hint": "Tip: you can sign in with your account instead of the API "
+                            "key: `collector login`.",
+        "cli.need_login": "Not signed in and no API key in the settings. Sign in first: "
+                          "`collector login`.",
+        # -- account sign-in: window --
+        "gui.login.heading": "Sign in with your account (e-mail + password). No API key "
+                             "is needed; your password is not saved.",
+        "gui.login.email": "E-mail:",
+        "gui.login.password": "Password:",
+        "gui.login.label": "Device name:",
+        "gui.login.button": "Sign in",
+        "gui.login.cancel": "Cancel",
+        "gui.login.working": "Signing in...",
+        "gui.account.heading": "Account: {email}",
+        "gui.account.groups_none": "No groups yet (play a match in a group first).",
+        "gui.account.logout": "Sign out",
+        "gui.account.relogin": "Sign in again",
+        "gui.account.logout_title": "Sign out?",
+        "gui.account.logout_question": "Sign out of {email} on this computer?",
+        "gui.account.logout_pending": "\n\n{count} pending match(es) stay in the outbox "
+                                      "and are sent when you sign in again.",
+        "gui.account.logged_out": "Signed out.",
+        "gui.account.signed_in": "Signed in as {email}.",
+        "gui.account.expired": "Your sign-in is no longer valid - sign in again. Matches "
+                               "are kept in the outbox until then.",
+        "gui.account.need_login": "Sign in with your account first.",
+        "gui.account.no_groups": "Your account has no groups yet - nothing to send to.",
+        "gui.account.offline": "Account groups could not be refreshed ({problem}) - "
+                               "using the last known groups.",
+        "gui.account.legacy_outbox": "NOTE: {count} pending record(s) from the API key "
+                                     "setup stay in the outbox (not sent while signed in, "
+                                     "not deleted).",
+        "gui.account.restart_job": "Signed in. Stop and restart the running job so that "
+                                   "it uses your account.",
+        "gui.account.busy": "Wait until the running job finishes.",
+        "gui.account.key_hint": "This setup uses an API key. You can switch to signing in "
+                                "with your account (recommended).",
+        "gui.account.switch": "Sign in with account",
+        "gui.job.name.sync": "sending pending matches",
+        "gui.status.sync": "sending pending matches",
+        "gui.job.name.logout": "sign out",
+        "gui.status.logout": "signing out",
     },
     "tr": {
         # -- dil seçimi (bilerek iki dilde de aynı) --
@@ -277,7 +371,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cli.help.command": "backfill: --backfill ile aynı; backfill-positions: "
                             "raw_archive'daki maçların rollerini tahmin edip "
                             "backend'e yazar; backfill-items: aynı maçların maç sonu "
-                            "eşya envanterlerini backend'e yazar",
+                            "eşya envanterlerini backend'e yazar; login / logout: "
+                            "hesabınla giriş / çıkış",
         "cli.help.backfill": "Match history'yi geriye tara (roster filtresiyle)",
         "cli.help.since": "Backfill'de bu tarihten eski maçlara bakma",
         "cli.help.dry_run": "backfill-positions / backfill-items: ne gönderileceğini "
@@ -369,7 +464,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         # -- arayüz (GÖREV 16 Faz C) --
         "gui.title": "LoL Balance Collector v{version}",
         "gui.banner": "LoL Balance Collector v{version} başlatıldı.",
-        "gui.first_run": "Henüz ayar dosyası yok — kurulum sihirbazı açılıyor.",
+        "gui.first_run": "Henüz ayar dosyası yok — kurulum sihirbazı açılıyor (ardından "
+                         "hesabınla giriş yap).",
         "gui.unavailable": "Pencere açılamadı (tkinter yok), canlı mod konsolda "
                            "başlatılıyor.",
         "gui.need_setup": "Ayarlar eksik: önce 'Ayarlar'ı çalıştır.",
@@ -482,6 +578,98 @@ MESSAGES: dict[str, dict[str, str]] = {
         "gui.first_setup.confirm": "{count} maç \"{label}\" grubuna gönderilsin mi?",
         "gui.first_setup.none_selected": "Hiç maç işaretlenmedi, hiçbir şey gönderilmedi.",
         "gui.first_setup.done": "{sent} maç \"{label}\" grubuna gönderildi.",
+        # -- hesapla giriş (GÖREV 39) --
+        "account.error.missing_fields": "E-posta ve şifreni gir.",
+        "account.error.unreachable": "Sunucuya ulaşılamadı ({url}): {error}. İnternet "
+                                     "bağlantını kontrol et.",
+        "account.error.rate_limited": "Çok fazla deneme. {seconds} saniye bekleyip "
+                                      "tekrar dene.",
+        "account.error.bad_credentials": "E-posta veya şifre hatalı.",
+        "account.error.not_supported": "Bu sunucu ({url}) henüz hesapla girişi "
+                                       "desteklemiyor. Şimdilik API anahtarıyla devam et.",
+        "account.error.unexpected": "Sunucudan beklenmeyen yanıt (HTTP {status}). Daha "
+                                    "sonra tekrar dene.",
+        "account.error.session_expired": "Girişin artık geçerli değil (süresi doldu ya da "
+                                         "iptal edildi). Yeniden giriş yap.",
+        "account.error.storage": "Giriş bu bilgisayarda güvenli biçimde saklanamadı "
+                                 "(Windows veri koruması kullanılamıyor).",
+        "account.session_expired_log": "Girişin artık geçerli değil — maçlar outbox'ta "
+                                       "tutuluyor, yeniden giriş yapınca gönderilecek.",
+        "account.session_renewed_log": "Yeni giriş bulundu — bekleyen maçlar gönderiliyor.",
+        "account.forbidden_log": "Hesabın \"{group}\" grubunun üyesi değil — maç "
+                                 "outbox'ta tutuluyor. Grup yöneticisine danış.",
+        "account.rate_limited_log": "Sunucu istekleri sınırlıyor, yaklaşık {seconds} saniye "
+                                    "sonra yeniden denenecek (maç outbox'ta).",
+        "account.no_player": "oyuncun yok",
+        "account.group_line": "{label} — oyuncu: {players}",
+        "wizard.account_next": "Sıradaki adım: hesabınla giriş yap (e-posta + şifre). API "
+                               "anahtarı gerekmez.",
+        # -- hesapla giriş: CLI --
+        "cli.help.email": "login: e-posta adresi (verilmezse sorulur)",
+        "cli.help.label": "login: hesap sayfanda görünecek cihaz adı "
+                          "(varsayılan: CLIENT_ID / bilgisayar adı)",
+        "cli.mode.login": "hesapla giriş",
+        "cli.mode.logout": "çıkış",
+        "cli.login.email": "E-posta: ",
+        "cli.login.password": "Şifre (görünmez, saklanmaz): ",
+        "cli.login.ok": "{email} olarak giriş yapıldı. Şifren saklanmadı.",
+        "cli.login.groups": "Grupların:",
+        "cli.login.no_tty": "Giriş için etkileşimli bir terminal gerekir (e-posta ve "
+                            "şifre sorulur).",
+        "cli.logout.done": "Çıkış yapıldı: giriş bu bilgisayardan silindi.",
+        "cli.logout.none": "Zaten giriş yapılmamıştı.",
+        "cli.account.signed_in": "Hesap: {email}",
+        "cli.account.expired": "UYARI: girişin artık geçerli değil. Maçlar outbox'ta "
+                               "tutuluyor; yeniden giriş için `collector login` çalıştır.",
+        "cli.account.offline": "Hesabın grupları yenilenemedi ({problem}) — bilinen son "
+                               "gruplarla devam ediliyor.",
+        "cli.account.no_groups": "Hesabının henüz grubu yok (bir grupta en az bir maç "
+                                 "oynamış olman gerekir).",
+        "cli.account.legacy_outbox": "NOT: API anahtarlı kurulumdan kalan {count} bekleyen "
+                                     "kayıt outbox'ta duruyor (hesapla girişteyken "
+                                     "gönderilmez, silinmez).",
+        "cli.account.hint": "İpucu: API anahtarı yerine hesabınla giriş yapabilirsin: "
+                            "`collector login`.",
+        "cli.need_login": "Giriş yapılmamış ve ayarlarda API anahtarı yok. Önce giriş yap: "
+                          "`collector login`.",
+        # -- hesapla giriş: pencere --
+        "gui.login.heading": "Hesabınla giriş yap (e-posta + şifre). API anahtarı gerekmez; "
+                             "şifren saklanmaz.",
+        "gui.login.email": "E-posta:",
+        "gui.login.password": "Şifre:",
+        "gui.login.label": "Cihaz adı:",
+        "gui.login.button": "Giriş yap",
+        "gui.login.cancel": "Vazgeç",
+        "gui.login.working": "Giriş yapılıyor...",
+        "gui.account.heading": "Hesap: {email}",
+        "gui.account.groups_none": "Henüz grubun yok (önce bir grupta maç oyna).",
+        "gui.account.logout": "Çıkış",
+        "gui.account.relogin": "Yeniden giriş",
+        "gui.account.logout_title": "Çıkış yapılsın mı?",
+        "gui.account.logout_question": "Bu bilgisayarda {email} hesabından çıkılsın mı?",
+        "gui.account.logout_pending": "\n\n{count} bekleyen maç outbox'ta kalır, yeniden "
+                                      "giriş yapınca gönderilir.",
+        "gui.account.logged_out": "Çıkış yapıldı.",
+        "gui.account.signed_in": "{email} olarak giriş yapıldı.",
+        "gui.account.expired": "Girişin artık geçerli değil — yeniden giriş yap. O zamana "
+                               "kadar maçlar outbox'ta tutulur.",
+        "gui.account.need_login": "Önce hesabınla giriş yap.",
+        "gui.account.no_groups": "Hesabının henüz grubu yok — gönderilecek yer yok.",
+        "gui.account.offline": "Hesabın grupları yenilenemedi ({problem}) — bilinen son "
+                               "gruplar kullanılıyor.",
+        "gui.account.legacy_outbox": "NOT: API anahtarlı kurulumdan kalan {count} bekleyen "
+                                     "kayıt outbox'ta duruyor (giriş yapılıyken "
+                                     "gönderilmez, silinmez).",
+        "gui.account.restart_job": "Giriş yapıldı. Çalışan işin hesabını kullanması için "
+                                   "işi durdurup yeniden başlat.",
+        "gui.account.busy": "Çalışan iş bitene kadar bekle.",
+        "gui.account.key_hint": "Bu kurulum API anahtarıyla çalışıyor. Hesabınla girişe "
+                                "geçebilirsin (önerilir).",
+        "gui.account.switch": "Hesapla giriş yap",
+        "gui.job.name.sync": "bekleyen maçların gönderimi",
+        "gui.status.sync": "bekleyen maçlar gönderiliyor",
+        "gui.job.name.logout": "çıkış",
+        "gui.status.logout": "çıkış yapılıyor",
     },
 }
 

@@ -30,10 +30,34 @@
      dönemindekiyle birebir aynıdır; liste GRUPLANDI (GÖREV 22): .sb-group
      başlığı + ardından .sb-item'lar, gruplar arası .sb-gap ayracı. SSS/Sağlık
      listenin sonunda grupsuz (yalnız üstlerinde ayraç var, başlık yok). -->
-<div id="sb-app" class="sb-app">
+<!-- ═══ Oturumsuz ekranlar (GÖREV 39, auth_contract §7; ac- öneki) ═══
+     Site YALNIZ hesapla açılır: GET /auth/me 401 dönerse uygulama kabuğu
+     (#sb-app) gizli kalır, burada giriş · davet kabul (#davet=<token>) · şifremi
+     unuttum · şifre sıfırlama (#sifirla=<token>) · geçersiz bağlantı ekranları
+     çizilir. Açılışta kabuk gizlidir; app.js oturumu doğrulayınca açar.
+     İçerik tamamen app.js'te kurulur (acRender). -->
+<div id="ac-screen" class="ac-screen">
+  <div class="ac-wrap">
+    <div class="ac-brand">LoL <span>Balance</span></div>
+    <div id="ac-body" class="ac-card" aria-live="polite"></div>
+    <div class="ac-foot">
+      <button id="ac-lang" class="sb-kb sb-lang" type="button"
+              data-i18n="common.lang_btn" data-i18n-title="common.lang_btn_title"></button>
+    </div>
+  </div>
+</div>
+
+<div id="sb-app" class="sb-app" hidden>
 
 <aside id="sb-nav" class="sb-nav" data-i18n-aria-label="common.nav_aria">
   <div class="sb-brand">LoL <span>Balance</span></div>
+  <!-- Grup değiştirici (GÖREV 39): /auth/me grupları; tek grupta gizli kalır.
+       Seçim localStorage'da yalnız grup ADI olarak durur; değişimde sayfa TAM
+       yenilenir (GÖREV 37 kuralı). Seçenekler app.js'te kurulur. -->
+  <div id="ac-groupbox" class="ac-groupbox" hidden>
+    <label for="ac-group" class="ac-group-lbl" data-i18n="account.group_label"></label>
+    <select id="ac-group" class="ac-group-sel"></select>
+  </div>
   <nav class="sb-list">
     <div class="sb-group" data-i18n="common.nav_group_room"></div>
     <button class="sb-item active" data-view="balance"     type="button" data-i18n="common.tab_balance"></button>
@@ -52,14 +76,21 @@
     <button class="sb-item"        data-view="health"      type="button" data-i18n="common.tab_health"></button>
     <!-- Kontrol Paneli (fix-2): satır herkese görünür, İÇERİK şifre ister. -->
     <button class="sb-item"        data-view="control"     type="button" data-i18n="common.tab_control"></button>
+
+    <!-- Hesap bölümü (GÖREV 39). "Davetler" yalnız sistem yöneticisine görünür
+         (app.js is_sysadmin'e göre açar). -->
+    <div class="sb-gap" aria-hidden="true"></div>
+    <div class="sb-group" data-i18n="common.nav_group_account"></div>
+    <button class="sb-item"        data-view="sysprofile"  type="button" data-i18n="common.tab_sysprofile"></button>
+    <button class="sb-item"        data-view="account"     type="button" data-i18n="common.tab_account"></button>
+    <button class="sb-item"        data-view="invites"     type="button" data-i18n="common.tab_invites" hidden></button>
   </nav>
   <div class="sb-bottom">
     <!-- Dil düğmesi hedef dili gösterir: tr sözlüğünde "EN", en sözlüğünde "TR" —
          böylece apply() düğmeyi de kendiliğinden günceller. -->
     <button id="btn-lang" class="sb-kb sb-lang" type="button"
             data-i18n="common.lang_btn" data-i18n-title="common.lang_btn_title"></button>
-    <button id="btn-key" class="sb-kb" type="button"
-            data-i18n="common.key_btn" data-i18n-title="common.key_btn_title"></button>
+    <button id="btn-logout" class="sb-kb" type="button" data-i18n="account.logout_btn"></button>
   </div>
 </aside>
 
@@ -358,8 +389,8 @@
   <!-- ═══ Kontrol Paneli (fix-2; iç düzen fix-3) — şifre korumalı idari yüzey ═══ -->
   <!-- Sayfa girişte şifre sorar; şifre YALNIZ bellekte tutulur (localStorage'a
        YAZILMAZ) ve her sayfa yenilemesinde yeniden istenir. Doğrulama yan
-       etkisiz GET /admin/ping (204) iledir; idari çağrılar X-API-Key'e EK
-       olarak X-Admin-Key taşır (api_contract "Admin anahtarı"). İçerik tamamen
+       etkisiz GET /admin/ping (204) iledir; idari çağrılar oturumun (çerez +
+       X-Group) ÜSTÜNE X-Admin-Key taşır (auth_contract §4). İçerik tamamen
        app.js'te kurulur (loadControl → renderControlGate | renderControlPanel):
        sekmeli panel — Maçlar (tüm maçlar + arama/süzgeç, Void/Geri Al, rol
        düzeltme, rulet bağını çözme) · Oyuncular (ad düzeltme) · Bakım (replay)
@@ -373,25 +404,39 @@
     <div id="control-body"></div>
   </section>
 
+  <!-- ═══ Hesabım (GÖREV 39, auth_contract §5.1) ═══
+       E-posta · bağlı Riot hesapları · oturumlar/cihazlar (iptal) · şifre
+       değiştir · çıkış · hesabı sil (şifre + açık onay adımı). İçerik
+       app.js'te kurulur (loadAccount); dinleyiciler kutuya TEK KEZ bağlanır. -->
+  <section id="view-account" class="view" hidden>
+    <p class="view-hint" data-i18n="account.hint"></p>
+    <div id="account-body"></div>
+  </section>
+
+  <!-- ═══ Davetler (GÖREV 39, auth_contract §5.2) — yalnız sistem yöneticisi ═══
+       Grup seç → oyuncu tablosu (kayıtlı / davetli / uygun / uygun değil) →
+       tek ya da toplu davet. Üretilen bağlantılar BİR KEZ gösterilir (token
+       sunucuda saklanmaz). E-posta adresleri YALNIZ bu ekranda görünür. -->
+  <section id="view-invites" class="view" hidden>
+    <p class="view-hint" data-i18n="invites.hint"></p>
+    <div id="invites-body"></div>
+  </section>
+
+  <!-- ═══ Sistem profili (GÖREV 39 §6, 2. tur; sp- öneki) ═══
+       Tek giriş noktası app.js openSystemProfile(profileId). Grup bağımsızdır
+       (/profiles uçları X-Group taşımaz). Kaide + grup kartları + vitrin +
+       birleşik maç geçmişi; içerik tamamen app.js'te kurulur (loadSysProfile). -->
+  <section id="view-sysprofile" class="view" hidden>
+    <button id="btn-sysprofile-back" class="back-btn" type="button" hidden></button>
+    <div id="sysprofile-body"></div>
+  </section>
+
 </main>
 
 </div><!-- /.sb-content -->
 </div><!-- /#sb-app -->
 
-<!-- API key modal -->
-<div id="key-modal" class="modal-backdrop" hidden>
-  <form id="key-form" class="modal">
-    <h2 data-i18n="keymodal.title"></h2>
-    <!-- Cümle <code>.env</code> etrafında iki span'e bölündü: data-i18n textContent
-         yazdığı için işaretlemeyi içeremez; iki dilde de bu bölünme dilbilgisel çalışır. -->
-    <p><span data-i18n="keymodal.desc1"></span> <code>.env</code> <span data-i18n="keymodal.desc2"></span></p>
-    <input id="key-input" type="password" autocomplete="off"
-           data-i18n-placeholder="keymodal.placeholder" required>
-    <button class="btn-primary" type="submit" data-i18n="keymodal.save_btn"></button>
-  </form>
-</div>
-
-<!-- Rol sıralaması pop-up'ı (GÖREV 4) — API anahtarı modalıyla aynı backdrop deseni -->
+<!-- Rol sıralaması pop-up'ı (GÖREV 4) — ortak .modal-backdrop deseni -->
 <div id="role-modal" class="modal-backdrop" hidden>
   <div class="modal modal-list" role="dialog" aria-modal="true" aria-labelledby="role-modal-title">
     <button id="role-modal-close" class="modal-x" type="button"

@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 
-from conftest import ADMIN_KEY, API_KEY, make_role_payload
+from conftest import ADMIN_KEY, API_KEY, make_role_payload, session_headers
 
 ADMIN_ENDPOINTS = [
     ("GET", "/api/v1/admin/ping"),
@@ -44,7 +44,7 @@ def _client(db_path, monkeypatch, admin_key: str | None):
     app = create_app()
     try:
         with TestClient(app) as c:
-            c.headers.update({"X-API-Key": API_KEY})
+            c.headers.update(session_headers())
             yield c
     finally:
         get_settings.cache_clear()
@@ -140,9 +140,10 @@ def test_admin_endpoints_403_with_wrong_header(db_path, monkeypatch):
 
 
 def test_api_key_layer_still_applies_on_admin_endpoints(db_path, monkeypatch):
-    """Admin anahtarı EK katmandır: X-API-Key olmadan hâlâ 401."""
+    """Admin anahtarı EK katmandır: oturum olmadan hâlâ 401 (GÖREV 39: alttaki
+    katman X-API-Key değil oturumdur)."""
     with _client(db_path, monkeypatch, admin_key=ADMIN_KEY) as c:
-        c.headers.pop("X-API-Key")
+        c.headers.pop("Authorization")
         r = c.get("/api/v1/admin/ping", headers={"X-Admin-Key": ADMIN_KEY})
         assert r.status_code == 401
 

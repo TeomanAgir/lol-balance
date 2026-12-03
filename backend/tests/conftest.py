@@ -138,6 +138,89 @@ def admin_rate_limit_reset(monkeypatch):
     deps.reset_admin_rate_limit()
 
 
+# GÖREV 39 (auth_contract §4): grup uçları oturum + X-Group ister. Testlerin
+# varsayılan kimliği: sistem yöneticisi bayraklı bir hesabın CİHAZ oturumu
+# (Bearer; çerez/X-Requested-With gerekmez). Sistem yöneticisi her grubun
+# üyesidir. Token yalnız test sabitidir.
+SYSADMIN_TOKEN = "pytest-sysadmin-device-token"
+
+
+def install_session(control_db_path, token: str = SYSADMIN_TOKEN, *,
+                    sysadmin: bool = True, puuids=(), email=None) -> int:
+    """control.db'ye (yoksa kurarak) hesap + cihaz oturumu yazar; hesap id'si.
+
+    Aynı token zaten kuruluysa yeniden yazmaz (idempotent)."""
+    from app.auth_deps import ensure_control_db
+    from app.db import connect
+    from app.services import accounts
+
+    path = str(control_db_path)
+    ensure_control_db(path)
+    conn = connect(path)
+    try:
+        row = conn.execute("SELECT account_id FROM sessions WHERE token_hash = ?",
+                           (accounts.token_hash(token),)).fetchone()
+        if row is not None:
+            return row["account_id"]
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO accounts (email, password_hash, is_sysadmin) VALUES (?, '!', ?)",
+                (email or f"{accounts.token_hash(token)[:12]}@pytest.test", int(sysadmin)),
+            )
+            account_id = cur.lastrowid
+            for puuid in puuids:
+                conn.execute("INSERT INTO account_links (account_id, puuid) VALUES (?, ?)",
+                             (account_id, puuid))
+            conn.execute(
+                "INSERT INTO sessions (token_hash, account_id, kind, label, expires_at)"
+                " VALUES (?, ?, 'device', 'pytest', '9999-12-31 00:00:00')",
+                (accounts.token_hash(token), account_id),
+            )
+        return account_id
+    finally:
+        conn.close()
+
+
+def session_headers(group: str = "main", token: str = SYSADMIN_TOKEN, **kw) -> dict:
+    """Etkin ayarların control.db'sine oturum kurar; Bearer + X-Group döner."""
+    from app.config import get_settings
+
+    install_session(get_settings().control_db_path, token, **kw)
+    return {"Authorization": f"Bearer {token}", "X-Group": group}
+
+
+@pytest.fixture(autouse=True)
+def no_dotenv(monkeypatch):
+    """Testler geliştiricinin gerçek `backend/.env` dosyasından ETKİLENMEZ.
+
+    `get_settings()` her çağrıda `load_dotenv(backend/.env)` çalıştırır ve
+    ortamda OLMAYAN değişkenleri dosyadan doldurur: test bir değişkeni bilerek
+    sildiğinde (ör. ADMIN_KEY yok → 503, PUBLIC_URL yok → göreli bağlantı)
+    yerel .env onu geri getirir, CI'da (dosya yok) sonuç farklı olurdu. Ortam
+    yalnız testin kendi monkeypatch'iyle kurulur."""
+    from app import config
+
+    monkeypatch.setattr(config, "load_dotenv", lambda *a, **kw: False)
+
+
+@pytest.fixture(autouse=True)
+def auth_test_speed(monkeypatch):
+    """Hesap hız sınırı sayacı test izolasyonu + hızlı scrypt.
+
+    scrypt testlerde küçük N ile koşar; GERÇEK parametreler
+    test_accounts_core.py'de ayrıca sınanır. Başarısız denemedeki sabit
+    gecikme sıfırlanır (gecikmeyi sınayan testler kendisi ayarlar)."""
+    from app import deps
+    from app.services import passwords
+
+    deps.reset_auth_rate_limit()
+    monkeypatch.setattr(deps, "AUTH_FAIL_DELAY_S", 0.0)
+    monkeypatch.setattr(passwords, "SCRYPT_LOG2_N", 4)
+    monkeypatch.setattr(passwords, "SCRYPT_P", 1)
+    yield
+    deps.reset_auth_rate_limit()
+
+
 @pytest.fixture
 def db_path(tmp_path):
     return tmp_path / "test.db"
@@ -145,7 +228,9 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def client(db_path, monkeypatch):
-    """Varsayılan istemci: API anahtarı + admin anahtarı yapılandırılmış.
+    """Varsayılan istemci: oturum (sistem yöneticisi, Bearer) + `X-Group: main`
+    + admin anahtarı (GÖREV 39: grup uçları oturum ister; X-API-Key yalnız
+    collector'ın altı ucunda tek başına geçer).
 
     İdari uçlar (void/unvoid/replay/ping) `X-Admin-Key` ister; testlerin
     geri kalanı bu ucu "yetkili" kullandığı için header istemciye takılıdır.
@@ -165,7 +250,7 @@ def client(db_path, monkeypatch):
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as c:
-        c.headers.update({"X-API-Key": API_KEY, "X-Admin-Key": ADMIN_KEY})
+        c.headers.update({**session_headers(), "X-Admin-Key": ADMIN_KEY})
         yield c
     get_settings.cache_clear()
 

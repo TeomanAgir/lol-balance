@@ -5,6 +5,9 @@ import sqlite3
 from pathlib import Path
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
+# GÖREV 39 (auth_contract §2): control.db'nin KENDİ migration dizini. Grup
+# DB'lerine asla uygulanmaz; control.db'ye de grup migration'ları uygulanmaz.
+CONTROL_MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations_control"
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -18,11 +21,12 @@ def connect(db_path: str) -> sqlite3.Connection:
     return conn
 
 
-def run_migrations(db_path: str) -> list[str]:
-    """migrations/*.sql dosyalarını isim sırasıyla uygular.
+def run_migrations(db_path: str, migrations_dir: Path | None = None) -> list[str]:
+    """`migrations_dir`/*.sql dosyalarını isim sırasıyla uygular.
 
     Uygulananlar schema_migrations'a işlenir; tekrar çalıştırmak güvenlidir.
-    Uygulanan dosya adlarının listesini döner.
+    Uygulanan dosya adlarının listesini döner. Varsayılan dizin grup
+    migration'larıdır; control.db için CONTROL_MIGRATIONS_DIR verilir.
     """
     conn = connect(db_path)
     try:
@@ -36,7 +40,8 @@ def run_migrations(db_path: str) -> list[str]:
             for row in conn.execute("SELECT filename FROM schema_migrations")
         }
         applied = []
-        for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        source = MIGRATIONS_DIR if migrations_dir is None else Path(migrations_dir)
+        for path in sorted(source.glob("*.sql")):
             if path.name in done:
                 continue
             with conn:  # migration + kayıt tek transaction

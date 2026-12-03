@@ -1,6 +1,30 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-11-10 (orkestratör, GÖREV 35)
+Son güncelleme: 2026-12-01 (orkestratör, GÖREV 39)
+
+## 2026-12-01: GÖREV 39 — hesaplar, sahiplenme, sistem profili (branch `feat/g39-hesaplar`)
+- "GÖREV IMPOSSIBLE"ın ilk dilimi; Teoman kararları + onay CHANGE_REQUESTS 2026-12-01, spec
+  `docs/auth_contract.md`. Mobil uygulama, lobi, Kontrol Paneli rolleri KAPSAM DIŞI kaldı.
+- Backend: `control.db` (hesap/oturum/davet/bağ; grup DB'lerinden bağımsız), `/auth/*`, `/sys/*`,
+  `/profiles/*`, `create-sysadmin` CLI; grup çözümleme oturum + `X-Group` + üyelik
+  (`deps.require_group`); `X-API-Key` yalnız collector'ın altı ucunda; oyuncu yanıtlarında `profile_id`.
+- Web UI: giriş / davet / sıfırlama ekranları, grup değiştirici, Hesabım, Davetler (yalnız sistem
+  yöneticisi), kendi satırım işareti, sistem profili (`sp-`; grup kartları, vitrin, birleşik maç
+  geçmişi, kart içinde açılan maç detayı). API anahtarı modalı kalktı.
+- Collector 0.5.0: hesapla giriş (`account.py`, token DPAPI'li `account.dat`), gruplar hesaptan;
+  anahtar modu geriye uyumlu.
+- Testler: backend 591 → 759 · webui 131 → 174 · collector 533 → 584 · rating 179 (değişmedi).
+- Orkestratör doğrulaması: gerçek süreçte duman testleri (hesap çekirdeği 34/34, grup çözümleme,
+  collector hesap katmanı) + gerçek backend'e karşı tarayıcı E2E (giriş, toplu davet, davetle
+  kayıt, grup geçişi, kayıtsız oyuncu uyarısı, sistem profili + kart içi maç detayı).
+- DOĞRULANMADI: collector penceresi + LoL client (Teoman'da — deneme listesi worker raporunda /
+  PR gövdesinde); gerçek SMTP ile e-posta gönderimi; nginx ingress arkasında çerez davranışı.
+- CANLIYA ALIRKEN (sıra önemli — merge anında hesabı olmayan kimse siteye GİREMEZ):
+  (1) PR merge → deploy; (2) pod'da `python -m app.cli create-sysadmin --email … --group main
+  --player-id …` → çıkan bağlantıyla şifre belirle; (3) Davetler → her grup için toplu davet →
+  bağlantıları dağıt; (4) isteğe bağlı: secret'a `PUBLIC_URL`, `SMTP_*`, `MAIL_FROM`,
+  `MAIN_GROUP_LABEL`, `GROUP_G2_LABEL` + restart; (5) `v0.5.0` etiketi → collector release.
+- Bu makinede backend + rating testleri DOCKER'da koşar (tarif `00-ortak.md` Windows bölümü).
 
 ## 2026-11-11: GÖREV 38 — lol-balance dağıtım sertleştirmesi
 - `deploy/k8s.yaml`: ingress'te IP başına hız/bağlantı sınırı (30 istek/sn, ani 300, 150 bağlantı),

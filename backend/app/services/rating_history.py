@@ -78,31 +78,76 @@ def match_perf_prefixes(
     `rating_history()` döngüsüyle birebir aynıdır (oyuncu başına kronolojik
     artan), böylece iki endpoint'in score'ları bit-bit tutarlı kalır.
     """
+    walk, totals = _walk_prefixes(
+        conn, engine_version, player_ids, until=(played_at, match_id)
+    )
+    # Hedef maç önekin SON elemanıdır (sort-key maksimumu): "sonra" öneki
+    # oyuncunun toplamıdır; maçta satırı olmayan oyuncuda "önce" = "sonra".
+    return {
+        pid: walk.get((pid, match_id), (totals[pid], totals[pid]))
+        for pid in player_ids
+    }
+
+
+def perf_prefixes_by_match(
+    conn: sqlite3.Connection,
+    engine_version: str,
+    player_ids: Sequence[int],
+) -> dict[tuple[int, int], tuple[tuple[float, int], tuple[float, int]]]:
+    """`match_perf_prefixes`'in TOPLU hâli (GÖREV 39 sistem profili):
+    (player_id, match_id) → ((önce_sum, önce_count), (sonra_sum, sonra_count)),
+    oyuncuların bütün valid maçları için TEK sorguyla. Aynı yürüyüşü
+    (`_walk_prefixes`) paylaştığı için değerler maç başına çağrıyla bit-bit
+    aynıdır; profil maç geçmişi maç başına sorgu atmaz (N+1 yok)."""
+    walk, _ = _walk_prefixes(conn, engine_version, player_ids, until=None)
+    return walk
+
+
+def _walk_prefixes(
+    conn: sqlite3.Connection,
+    engine_version: str,
+    player_ids: Sequence[int],
+    until: tuple[str, int] | None,
+) -> tuple[
+    dict[tuple[int, int], tuple[tuple[float, int], tuple[float, int]]],
+    dict[int, tuple[float, int]],
+]:
+    """Önek toplamlarının TEK yürüyüşü (match_perf_prefixes + toplu hâli).
+
+    Satırlar replay sort-key'iyle (`replay_order_by`) gelir; `until` verilirse
+    (played_at, id) ≤ until ile sınırlanır — `ratings.is_out_of_order`daki
+    çevirinin aynısı. Toplama SIRASI `rating_history()` döngüsüyle birebir
+    aynıdır (oyuncu başına kronolojik artan), böylece endpoint'lerin score'ları
+    bit-bit tutarlı kalır.
+    """
     totals: dict[int, tuple[float, int]] = {pid: (0.0, 0) for pid in player_ids}
-    before: dict[int, tuple[float, int]] = {}
+    walk: dict[tuple[int, int], tuple[tuple[float, int], tuple[float, int]]] = {}
+    if not player_ids:
+        return walk, totals
     placeholders = ",".join("?" for _ in player_ids)
+    bound = ""
+    params: list = [engine_version, *player_ids]
+    if until is not None:
+        bound = "AND (m.played_at < ? OR (m.played_at = ? AND m.id <= ?)) "
+        params += [until[0], until[0], until[1]]
     rows = conn.execute(
         "SELECT rh.player_id, rh.match_id, rh.perf_score "
         "FROM rating_history rh "
         "JOIN matches m ON m.id = rh.match_id "
         "WHERE rh.engine_version = ? AND m.status = 'valid' "
         f"AND rh.player_id IN ({placeholders}) "
-        "AND (m.played_at < ? OR (m.played_at = ? AND m.id <= ?)) "
+        f"{bound}"
         f"{replay_order_by('m')}",
-        (engine_version, *player_ids, played_at, played_at, match_id),
+        params,
     )
     for row in rows:
         pid = row["player_id"]
-        if row["match_id"] == match_id:
-            # Hedef maç önekin SON elemanıdır (sort-key maksimumu); o âna
-            # kadarki toplam = "önce" öneki.
-            before[pid] = totals[pid]
+        before = totals[pid]
         if row["perf_score"] is not None:
-            perf_sum, perf_count = totals[pid]
+            perf_sum, perf_count = before
             totals[pid] = (perf_sum + row["perf_score"], perf_count + 1)
-    return {
-        pid: (before.get(pid, totals[pid]), totals[pid]) for pid in player_ids
-    }
+        walk[(pid, row["match_id"])] = (before, totals[pid])
+    return walk, totals
 
 
 def rating_history(

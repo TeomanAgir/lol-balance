@@ -296,6 +296,31 @@ Payload ve uçlar değişmez.
 - Grup seçici/yönetimi bir iş (canlı mod dahil) çalışırken kilitlidir; seçimi
   değiştirmek için canlı modu durdur.
 
+## Hesapla giriş (GÖREV 39, sürüm 0.5.0)
+
+Spec: `docs/auth_contract.md` §3, §4, §8. API anahtarı yerine hesapla (e-posta + şifre)
+giriş yapılır; gruplar hesaptan gelir (`groups.json` / anahtar gerekmez).
+
+- **Giriş:** pencerede giriş paneli (e-posta, şifre, cihaz adı) ya da
+  `python -m collector login [--email E] [--label CİHAZ]` → `POST /auth/device-login`.
+  Şifre SAKLANMAZ ve log'a yazılmaz. Cihaz token'ı exe'nin yanında `account.dat`'ta
+  Windows DPAPI ile (kullanıcıya bağlı) şifreli durur; başka PC/kullanıcıda açılmaz.
+  Windows dışında güvenli saklama olmadığı için giriş kaydedilmez (düz metne düşülmez).
+- **Hesap modu** (`account.dat` varsa): bütün istekler `Authorization: Bearer` + `X-Group`
+  ile atılır, `X-API-Key` hiç gönderilmez. Gruplar `GET /auth/me`'den gelir (son liste
+  önbellekte tutulur; ağ yoksa onunla devam edilir). Otomatik yönlendirme (GÖREV 36) aynen
+  çalışır; seçili grup hesap kaydında saklanır. Outbox: `outbox/account/<grup>/`.
+- **Oturum düşerse (401):** maçlar outbox'ta KALIR, istek atılmaz; pencere giriş panelini
+  açar. Yeniden girişten sonra bekleyenler kendiliğinden gönderilir (CLI'da başka bir
+  terminalden `collector login` yeterli). **403** (grubun üyesi değil): kayıt outbox'ta
+  kalır, aynı oturumda o grup yeniden denenmez. **429**: bekleyip yeniden dener.
+- **Çıkış:** pencerede "Çıkış" ya da `python -m collector logout` — sunucudaki cihaz
+  oturumu iptal edilmeye çalışılır, yerel `account.dat` her durumda silinir.
+- **Anahtar modu sürer:** giriş yapılmamış, `.env`'de `API_KEY` olan kurulum bugünkü gibi
+  çalışır (pencerede "Hesapla giriş yap" önerisi). Anahtar modundan kalan bekleyen
+  kayıtlar hesap modunda gönderilmez/silinmez (log uyarır); anahtar moduna dönülünce gider.
+- İlk açılış sihirbazı API anahtarı SORMAZ; ardından giriş paneli açılır.
+
 ## Teslimat garantisi (outbox)
 
 Gönderim başarısız olursa (ağ hatası / 5xx) payload `collector/outbox/`'a JSON olarak

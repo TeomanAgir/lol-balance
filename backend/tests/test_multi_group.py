@@ -8,6 +8,12 @@ Kapsam (kabul ölçütleri):
   e) Meta ORTAKTIR: ana grubun DB'sindeki meta_snapshots kullanılır.
   f) Yapılandırma: 401, yinelenen anahtar, boş değer, geçersiz <AD>.
   g) Açılışta her grubun DB dosyası oluşur ve tüm migration'lar uygulanır.
+
+GÖREV 39 (auth_contract §4): grup artık oturum + `X-Group` ile seçilir; A/B/C
+başlıkları sistem yöneticisi oturumu (her grubun üyesi) + grubun adıdır.
+`X-API-Key` yalnız collector'ın altı ucunda tek başına geçerli olduğu için
+anahtar anlamını sınayan testler (c, f) bu kurala göre yeniden yazıldı.
+Üyelik yalıtımının (üye olmayan 403) testleri: test_group_resolution.py.
 """
 from __future__ import annotations
 
@@ -18,7 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, make_role_payload
+from conftest import ADMIN_KEY, API_KEY, SYSADMIN_TOKEN, install_session, make_role_payload
 from test_meta_api import CHAMPIONS_JSON, SEED_COUNTERS, SEED_TIERS, VENDORED, FakeNet
 
 from app.db import MIGRATIONS_DIR
@@ -28,9 +34,12 @@ B_KEY = "group-b-test-key"
 B_ADMIN = "group-b-admin-test-key"
 C_KEY = "group-c-test-key"  # admin anahtarı TANIMSIZ grup
 
-A = {"X-API-Key": API_KEY, "X-Admin-Key": ADMIN_KEY}
-B = {"X-API-Key": B_KEY, "X-Admin-Key": B_ADMIN}
-C = {"X-API-Key": C_KEY}
+SESSION = {"Authorization": f"Bearer {SYSADMIN_TOKEN}"}
+A = {**SESSION, "X-Group": "main", "X-Admin-Key": ADMIN_KEY}
+B = {**SESSION, "X-Group": "b", "X-Admin-Key": B_ADMIN}
+C = {**SESSION, "X-Group": "c"}
+# Collector'ın anahtar yolu (yalnız altı uçta tek başına geçerli).
+A_KEY = {"X-API-Key": API_KEY}
 
 
 def _clear_group_env(monkeypatch):
@@ -56,7 +65,7 @@ def _set_env(monkeypatch, tmp_path, extra: dict[str, str] | None = None,
 
 
 @contextmanager
-def _app(monkeypatch, tmp_path, extra=None, webui_dir=None, drop=()):
+def _app(monkeypatch, tmp_path, extra=None, webui_dir=None, drop=(), session=True):
     from fastapi.testclient import TestClient
 
     from app.config import get_settings
@@ -68,6 +77,8 @@ def _app(monkeypatch, tmp_path, extra=None, webui_dir=None, drop=()):
     get_settings.cache_clear()
     try:
         with TestClient(create_app()) as c:
+            if session:
+                install_session(get_settings().control_db_path)
             yield c
     finally:
         get_settings.cache_clear()
@@ -193,12 +204,12 @@ def test_c_admin_key_bound_to_group(mg):
     ping = "/api/v1/admin/ping"
     assert mg.get(ping, headers=A).status_code == 204
     assert mg.get(ping, headers=B).status_code == 204
-    # Çapraz eşleşme: A'nın admini + B'nin API anahtarı → 403 (ve tersi).
-    assert mg.get(ping, headers={"X-API-Key": B_KEY, "X-Admin-Key": ADMIN_KEY}).status_code == 403
-    assert mg.get(ping, headers={"X-API-Key": API_KEY, "X-Admin-Key": B_ADMIN}).status_code == 403
+    # Çapraz eşleşme: A'nın admini + B grubu (X-Group) → 403 (ve tersi).
+    assert mg.get(ping, headers={**B, "X-Admin-Key": ADMIN_KEY}).status_code == 403
+    assert mg.get(ping, headers={**A, "X-Admin-Key": B_ADMIN}).status_code == 403
     # Admin anahtarı tanımsız grup → 503 (hangi admin anahtarı verilirse verilsin).
     for admin in (ADMIN_KEY, B_ADMIN, None):
-        h = {"X-API-Key": C_KEY} | ({"X-Admin-Key": admin} if admin else {})
+        h = C | ({"X-Admin-Key": admin} if admin else {})
         r = mg.get(ping, headers=h)
         assert r.status_code == 503
         assert "GROUP_C_ADMIN_KEY" in r.json()["detail"]
@@ -210,7 +221,7 @@ def test_c_admin_key_bound_to_group(mg):
 def test_c_main_group_detail_unchanged(monkeypatch, tmp_path):
     """Ana grubun 503 mesajı tek gruplu kurulumla birebir aynı."""
     with _app(monkeypatch, tmp_path, DEFAULT_GROUPS, drop=("ADMIN_KEY",)) as c:
-        r = c.get("/api/v1/admin/ping", headers={"X-API-Key": API_KEY})
+        r = c.get("/api/v1/admin/ping", headers={**SESSION, "X-Group": "main"})
         assert r.status_code == 503
         assert r.json()["detail"] == (
             "Yönetim anahtarı sunucuda yapılandırılmamış (ADMIN_KEY); "
@@ -226,7 +237,7 @@ def test_c_rate_limit_shared_across_groups(mg, monkeypatch):
 
     monkeypatch.setattr(deps, "ADMIN_FAIL_LIMIT", 3)
     for _ in range(3):
-        r = mg.get("/api/v1/admin/ping", headers={"X-API-Key": B_KEY, "X-Admin-Key": "x"})
+        r = mg.get("/api/v1/admin/ping", headers={**B, "X-Admin-Key": "x"})
         assert r.status_code == 403
     r = mg.get("/api/v1/admin/ping", headers=A)
     assert r.status_code == 429
@@ -334,12 +345,12 @@ def test_e_meta_activate_from_extra_group_visible_in_main(meta_mg, db_dir):
 
 
 def test_e_meta_admin_uses_callers_own_admin_key(meta_mg):
-    # B'nin API anahtarı + A'nın admin anahtarı → 403; C (admin tanımsız) → 503.
+    # B grubu + A'nın admin anahtarı → 403; C (admin tanımsız) → 503.
     r = meta_mg.post("/api/v1/admin/meta/refresh", json={},
-                     headers={"X-API-Key": B_KEY, "X-Admin-Key": ADMIN_KEY})
+                     headers={**B, "X-Admin-Key": ADMIN_KEY})
     assert r.status_code == 403
     r = meta_mg.post("/api/v1/admin/meta/refresh", json={},
-                     headers={"X-API-Key": C_KEY, "X-Admin-Key": ADMIN_KEY})
+                     headers={**C, "X-Admin-Key": ADMIN_KEY})
     assert r.status_code == 503
     # Herkese açık GET'ler admin istemez, ama bilinmeyen anahtar 401.
     assert meta_mg.get("/api/v1/meta/tiers", headers=C).status_code == 200
@@ -415,8 +426,10 @@ def test_f_empty_and_invalid_groups_ignored(monkeypatch, tmp_path, caplog):
 
 
 def test_f_ignored_group_key_gets_401(monkeypatch, tmp_path):
+    # Yalnız anahtar yolu (GET /players collector ucudur); oturum kurulmaz ki
+    # veri dizininde control.db oluşmasın.
     with _app(monkeypatch, tmp_path, {"GROUP_BAD_NAME_API_KEY": "bad-key",
-                                      "GROUP_E_API_KEY": ""}) as c:
+                                      "GROUP_E_API_KEY": ""}, session=False) as c:
         assert c.get("/api/v1/players", headers={"X-API-Key": "bad-key"}).status_code == 401
         assert c.get("/api/v1/players", headers={"X-API-Key": ""}).status_code == 401
         assert c.get("/api/v1/players", headers={"X-API-Key": API_KEY}).status_code == 200
@@ -428,13 +441,13 @@ def test_f_single_group_setup_unchanged(monkeypatch, tmp_path):
     """Yalnız API_KEY: tek grup, tek dosya, eski davranış."""
     from app.config import get_settings
 
-    with _app(monkeypatch, tmp_path) as c:
+    with _app(monkeypatch, tmp_path, session=False) as c:
         s = get_settings()
         assert len(s.groups) == 1 and s.groups[0].is_main
         assert s.groups[0].db_path == s.db_path
-        assert c.get("/api/v1/players", headers=A).status_code == 200
+        assert c.get("/api/v1/players", headers=A_KEY).status_code == 200
         assert c.get("/api/v1/players", headers={"X-API-Key": "x"}).status_code == 401
-        _ingest(c, A, make_role_payload("S-1"))
+        _ingest(c, A_KEY, make_role_payload("S-1"))
     assert sorted(p.name for p in (tmp_path / "data").iterdir() if p.suffix == ".db") == [
         "main.db"]
 

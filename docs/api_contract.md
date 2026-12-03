@@ -1,6 +1,6 @@
 # Backend API Contract — v1
 
-Base: `{BACKEND_URL}/api/v1` · Auth: tüm endpoint'lerde `X-API-Key` header (GRUP başına tek shared secret; arkadaş grubu ölçeği için yeterli, kullanıcı bazlı auth bilinçli olarak kapsam dışı).
+Base: `{BACKEND_URL}/api/v1` · Auth: **GÖREV 39'dan (Teoman, 2026-12-01) itibaren hesap oturumu + `X-Group`** — tek doğruluk kaynağı `auth_contract.md`. Bu dosyada "`X-API-Key` ister" diye geçen her uç artık "oturum + grup üyeliği ister" diye okunur; `X-API-Key` yalnız geçiş döneminde ve yalnız collector'ın altı ucunda geçerlidir (auth_contract §4). Grup DB'si, izolasyon ve `X-Admin-Key` kuralları aşağıda yazıldığı gibi sürer (admin anahtarı oturumun ÜSTÜNE biner). Oyuncu taşıyan yanıtlara `profile_id` eklenir (auth_contract §5.3). Tarihsel not: önceki model GRUP başına tek shared secret idi ve kullanıcı bazlı auth bilinçli olarak kapsam dışıydı.
 
 **Çoklu grup (GÖREV 35, Teoman 2026-11-10):** Tek backend süreci birden fazla arkadaş
 grubuna ("grup") hizmet eder. Her grubun KENDİ API anahtarı, KENDİ admin anahtarı ve KENDİ

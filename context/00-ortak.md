@@ -59,11 +59,29 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
   - rating: `backend\rating\.venv\Scripts\python.exe -m pytest backend/rating`
 - Not: `pytest backend` (tests yerine kök) rating alt dizini yüzünden collection
   error verir — `backend/tests` kullan.
-- `gh`: `C:\Program Files\GitHub CLI\gh.exe` (worker kullanmaz). LoL: `F:\Riot Games\League of Legends`.
+- `gh`: `C:\Program Files\GitHub CLI\gh.exe` (worker kullanmaz). LoL: `K:\Riot Games\League of Legends`.
+- **2026-12-01'den beri bu makinede (repo `D:\TRANSIT\lol-balance`) backend + rating testleri
+  venv'de ÇALIŞMAZ:** Windows Akıllı Uygulama Denetimi `openskill`'in derlenmiş dosyasını
+  engeller ("Uygulama Denetimi ilkesi bu dosyayı engelledi"). Bu iki paket DOCKER'da koşulur
+  (collector + webui testleri venv'de çalışır). Git Bash'ten, repo kökünden:
+  ```
+  MSYS_NO_PATHCONV=1 docker run --rm -v "D:/TRANSIT/lol-balance:/src:ro" python:3.12-slim sh -c '
+  mkdir /work && cd /src && tar --exclude=.venv --exclude=.git --exclude=__pycache__ \
+    --exclude=.pytest_cache --exclude=.hypothesis --exclude=.env -cf - backend collector webui docs deploy | tar -xf - -C /work
+  cd /work/backend && pip install -q --root-user-action=ignore -r requirements.txt -r requirements-dev.txt
+  cd /work && pip install -q --root-user-action=ignore "backend/rating[dev]"
+  cd /work/backend/rating && pytest -q -p no:cacheprovider --color=no
+  cd /work/backend && pytest tests -q -p no:cacheprovider --color=no'
+  ```
+  Tek dosya/tek test için son satırı daralt (`pytest tests/test_x.py -q`). Tam backend koşusu
+  ~4 dk. Çıktıyı dosyaya yönlendirip sonunu oku (sayım tuzağı aşağıda). `--exclude=.env` ŞART:
+  gitignore'lu yerel `backend/.env` kopyalanırsa CI'da olmayan `API_KEY` testlere sızar ve
+  CI'da düşen hatayı yerelde gizler (GÖREV 39'da yaşandı).
 
 ## Contract'lar (tek doğruluk kaynağı, READ-ONLY)
 `docs/api_contract.md` · `docs/ingest_contract.md` · `docs/rating_contract.md` ·
-`docs/db_schema.md` · `docs/i18n_contract.md` · karar günlüğü `docs/CHANGE_REQUESTS.md`
+`docs/db_schema.md` · `docs/i18n_contract.md` · `docs/auth_contract.md` (GÖREV 39: hesap,
+oturum, davet, grup çözümleme, sistem profili) · karar günlüğü `docs/CHANGE_REQUESTS.md`
 
 ## Genel konvansiyonlar
 - Kullanıcıya görünen metinler i18n'lidir (tr + en, eksik anahtar CI'da test kırar):
@@ -72,8 +90,8 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
 - Kod yorumları/log'lar mevcut dosyanın diline uyar (çoğunlukla TR yorum, EN log).
 - Deterministiklik esastır: eşitlik kırılımları contract'ta tanımlanır; testler
   bit-bit eşitlik kanıtlayabilmelidir (replay == incremental gibi).
-- Test tabanları (2026-11-10, GÖREV 35 sonrası): rating 179 · backend 591 · collector 533
-  (475+4 skip) · webui 131 (`pytest webui/tests`, backend venv'iyle). (Önceki taban 2026-08-20:
+- Test tabanları (2026-12-01, GÖREV 39 sonrası): rating 179 · backend 759 · collector 584
+  · webui 174 (`pytest webui/tests`, backend venv'iyle). (Önceki taban 2026-08-20:
   167 / 473 / 475+4 / 118; GÖREV 30-33 ile rating 179 / backend 480 / webui 118 olmuştu.)
   Worker, taban sayıyı DÜŞÜRMEDEN teslim eder ve önce/sonra sayısını raporlar.
   **Sayım tuzağı:** pytest çıktısını `tail`/`head` ile boruya sokma — renkli ilerleme

@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 
-from conftest import ADMIN_KEY, API_KEY, make_payload, make_role_payload
+from conftest import ADMIN_KEY, API_KEY, make_payload, make_role_payload, session_headers
 
 INGEST_URL = "/api/v1/ingest/match"
 
@@ -35,7 +35,7 @@ def _client_for(db_path, monkeypatch):
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as c:
-        c.headers.update({"X-API-Key": API_KEY, "X-Admin-Key": ADMIN_KEY})
+        c.headers.update({**session_headers(), "X-Admin-Key": ADMIN_KEY})
         yield c
     get_settings.cache_clear()
 

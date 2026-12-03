@@ -1,13 +1,16 @@
 """GÖREV 37 — /api/v1 önbellek yalıtım başlıkları (api_contract "İstemci tarafı yalıtım").
 
-`Vary: X-API-Key` her API yanıtında (hatalar dahil); Cache-Control'ü uç koymadıysa
+`Vary: Cookie, Authorization, X-Group, X-API-Key` her API yanıtında (hatalar dahil;
+GÖREV 39 / auth_contract §3 — önceden yalnız X-API-Key); Cache-Control'ü uç koymadıysa
 `no-store`; uç koyduysa (meta: no-cache) dokunulmaz; statik mount etkilenmez.
 """
 from __future__ import annotations
 
 import pytest
 from fastapi import FastAPI, Response
-from conftest import ADMIN_KEY, API_KEY, make_payload
+from conftest import ADMIN_KEY, API_KEY, make_payload, session_headers
+
+VARY = ["cookie", "authorization", "x-group", "x-api-key"]
 
 
 def _vary_tokens(r):
@@ -15,7 +18,7 @@ def _vary_tokens(r):
 
 
 def _assert_isolated(r):
-    assert "x-api-key" in _vary_tokens(r), dict(r.headers)
+    assert _vary_tokens(r) == VARY, dict(r.headers)
     assert r.headers.get("cache-control") == "no-store", dict(r.headers)
 
 
@@ -69,7 +72,7 @@ def test_admin_503_has_headers(db_path, monkeypatch):
     with TestClient(create_app()) as c:
         r = c.get(
             "/api/v1/admin/ping",
-            headers={"X-API-Key": API_KEY, "X-Admin-Key": ADMIN_KEY},
+            headers={**session_headers(), "X-Admin-Key": ADMIN_KEY},
         )
     get_settings.cache_clear()
     assert r.status_code == 503
@@ -118,9 +121,10 @@ def test_endpoint_own_cache_control_and_vary_preserved_and_merged():
     c = TestClient(app)
     r = c.get("/api/v1/x")
     assert r.headers["cache-control"] == "no-cache"
-    assert _vary_tokens(r) == ["accept-encoding", "x-api-key"]
+    assert _vary_tokens(r) == ["accept-encoding", *VARY]
     r = c.get("/api/v1/y")
-    assert r.headers["vary"] == "x-api-key"  # zaten var: tekrar eklenmez
+    # Zaten olan başlık tekrar eklenmez; eksikler sırayla eklenir.
+    assert _vary_tokens(r) == ["x-api-key", "cookie", "authorization", "x-group"]
     r = c.get("/disari")
     assert "cache-control" not in r.headers and "vary" not in r.headers
 
@@ -131,7 +135,7 @@ def test_meta_endpoints_keep_no_cache_and_get_vary(client):
         assert r.headers["cache-control"] == "no-cache"
     else:  # tohum yok → 404, uç Cache-Control koymaz
         assert r.headers["cache-control"] == "no-store"
-    assert "x-api-key" in _vary_tokens(r)
+    assert _vary_tokens(r) == VARY
 
 
 def test_static_mount_unaffected(db_path, tmp_path, monkeypatch):
