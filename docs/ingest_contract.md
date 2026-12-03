@@ -1,5 +1,7 @@
 # Ingest Contract — LCU Collector → Backend — v1
 
+> **GÖREV 41 (Teoman, 2026-12-03) — `admin_contract.md` §4 bu dosyanın üstüne biner.** Gövde DEĞİŞMEDİ. Değişenler: (1) gönderim doğrudan işlenmez, ONAYA düşer (admin gönderdiyse kendiliğinden onaylanır); (2) oturumla gönderen hesap maçın on oyuncusundan biri olmak ZORUNDADIR (aksi 403); (3) yanıt `{"match_id": int|null, "duplicate": bool, "status": "pending"|"approved"|"rejected", "submission_id": int|null}` — `match_id` yalnız onaylanınca dolar; (4) **"İsim tazeleme" duplicate gönderimde ARTIK UYGULANMAZ** — ad yalnız bir gönderim onaylanıp işlenirken tazelenir; (5) "Sıra-dışı geliş" kuralı onay anında uygulanır.
+
 Collector, LCU'nun end-of-game verisini **normalize ederek** aşağıdaki forma çevirir ve backend'e gönderir. Backend LCU'nun ham EOG formatını BİLMEZ; tek bildiği bu contract'tır. (Neden: LCU şeması patch'lerde değişebilir; kırılganlık collector'da izole kalır.)
 
 ## Endpoint

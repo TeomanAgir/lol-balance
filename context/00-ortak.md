@@ -83,7 +83,9 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
 ## Contract'lar (tek doğruluk kaynağı, READ-ONLY)
 `docs/api_contract.md` · `docs/ingest_contract.md` · `docs/rating_contract.md` ·
 `docs/db_schema.md` · `docs/i18n_contract.md` · `docs/auth_contract.md` (GÖREV 39: hesap,
-oturum, davet, grup çözümleme, sistem profili) · karar günlüğü `docs/CHANGE_REQUESTS.md`
+oturum, davet, grup çözümleme, sistem profili) · `docs/admin_contract.md` (GÖREV 41: grup
+admini rolü, maç onay katmanı, engelleme, süper yönetici paneli — diğer contract'ların ÜSTÜNE
+biner) · karar günlüğü `docs/CHANGE_REQUESTS.md`
 
 ## Genel konvansiyonlar
 - Kullanıcıya görünen metinler i18n'lidir (tr + en, eksik anahtar CI'da test kırar):

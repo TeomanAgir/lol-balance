@@ -1,5 +1,11 @@
 # Hesap ve Kimlik Contract — v1
 
+> **GÖREV 41 (Teoman, 2026-12-03) — `admin_contract.md` bu dosyanın üstüne biner:** §4'teki
+> `X-Admin-Key` maddesi KALKTI (yetki grup admini ROLÜNE bağlı); `X-API-Key` altı değil DÖRT
+> uçta ve grup başına şalterle geçerlidir; `GET /auth/me` → `groups[].is_admin`; "sistem
+> yöneticisi" = süper yönetici (her grubun örtük admini); `access` engeli olan hesap giremez ve
+> oturumları geçersizdir; `/sys` uçlarına eklenenler `admin_contract §7`'dedir.
+
 GÖREV 39 ("GÖREV IMPOSSIBLE"ın ilk dilimi). **Teoman onayı: 2026-12-01** (karar günlüğü:
 CHANGE_REQUESTS 2026-12-01). Kimlik doğrulama, grup çözümleme ve hesap/profil uçlarında TEK
 doğruluk kaynağı bu dosyadır; `api_contract.md`'nin `X-API-Key` ile ilgili kuralları §4'teki
