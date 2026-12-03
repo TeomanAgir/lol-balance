@@ -404,6 +404,9 @@ class CollectorApp:
             self.container.destroy()
         except Exception:  # noqa: BLE001
             pass
+        # eski görünümler (widget'lar + döngüleri) burada, arayüz iş parçacığında bırakılır
+        self.views = self.buttons = self.log_text = self.setup_view = self.container = None
+        _collect_on_main_thread()
         self._build()
         if log_content:
             self.log_text.configure(state="normal")
@@ -1359,34 +1362,47 @@ class CollectorApp:
 
         scroll = theme.Scrollable(dialog, bg=theme.BG)
         scroll.outer.pack(fill="both", expand=True, padx=16)
-        ticks: list[Any] = []
-        for candidate in candidates:  # varsayılan: hiçbiri işaretli DEĞİL
-            var = tk.BooleanVar(value=False)
-            ticks.append(var)
-            tk.Checkbutton(
-                scroll.inner, text=format_setup_row(candidate), variable=var, anchor="w",
+        # İşaret durumu Python listesinde tutulur — `tkinter.BooleanVar` YOK: Variable'ın
+        # `__del__`'i Tcl'e dokunur ve iş parçacığında çöp toplanırsa süreci düşürür.
+        ticks: list[bool] = [False] * len(candidates)  # varsayılan: hiçbiri işaretli DEĞİL
+        boxes: list[Any] = []
+
+        def toggle(index: int) -> None:
+            ticks[index] = not ticks[index]
+
+        for index, candidate in enumerate(candidates):
+            box = tk.Checkbutton(
+                scroll.inner, text=format_setup_row(candidate), anchor="w",
                 justify="left", wraplength=700, bg=theme.BG, fg=theme.TEXT,
                 activebackground=theme.BG, activeforeground=theme.TEXT,
                 selectcolor=theme.SURFACE_2, font=fonts.body, highlightthickness=0,
-            ).pack(fill="x", anchor="w", pady=1)
+                command=lambda i=index: toggle(i),
+            )
+            box.deselect()
+            box.pack(fill="x", anchor="w", pady=1)
+            boxes.append(box)
 
         def set_all(value: bool) -> None:
-            for var in ticks:
-                var.set(value)
+            for index, box in enumerate(boxes):
+                ticks[index] = value
+                box.select() if value else box.deselect()
 
         def cancel() -> None:
             dialog.destroy()
+            _collect_on_main_thread()
             self.append_log(msg("gui.dry_run.cancelled"))
 
         def send() -> None:
-            chosen = pick_candidates(candidates, [bool(var.get()) for var in ticks])
+            chosen = pick_candidates(candidates, list(ticks))
             if not chosen:
                 dialog.destroy()
+                _collect_on_main_thread()
                 self.append_log(msg("gui.first_setup.none_selected"))
                 return
             if not self._ask_yes_no(msg("gui.first_setup.confirm_title"), confirm(len(chosen))):
                 return  # liste açık kalır; kullanıcı düzeltebilir ya da vazgeçebilir
             dialog.destroy()
+            _collect_on_main_thread()
             self.start_job(
                 job, make_work(chosen), on_done=lambda stats: self.append_log(done(stats))
             )
@@ -1452,17 +1468,47 @@ class CollectorApp:
             self.stop_event.set()
         self.shutdown()
 
+    #: Tk'ye (dolayısıyla Tcl yorumlayıcısına) referans tutan öznitelikler.
+    TK_ATTRS = ("views", "buttons", "log_text", "setup_view", "container", "fonts", "root")
+
     def shutdown(self) -> None:
+        """Pencereyi kapatır ve Tk'ye tutulan BÜTÜN referansları ANA iş parçacığında bırakır.
+
+        Neden: görünümler ↔ denetleyici ↔ widget'lar referans döngüsüdür; döngüler çöp
+        toplayıcıya kalırsa toplama herhangi bir iş parçacığında (ör. koşan tarama işi)
+        tetiklenebilir. Tcl yorumlayıcısı (ve Tcl'e dokunan `__del__`'ler) yaratıldığı
+        iş parçacığının dışında serbest bırakılırsa Tcl süreci düşürür
+        ("Windows fatal exception: code 0x80000003"). Bu yüzden: destroy → öznitelikleri
+        boşalt → `gc.collect()` burada, ana iş parçacığında. Ardından arka planda kalan
+        iş parçacıkları (app'i tutan kapanışlar) yalnız Tk'siz bir kabuk tutar.
+        """
         logging.getLogger().removeHandler(self.log_handler)
         try:
             self.root.destroy()
         except Exception:  # noqa: BLE001
             pass
+        self.release_tk()
+
+    def release_tk(self) -> None:
+        for name in self.TK_ATTRS:
+            setattr(self, name, None)
+        _collect_on_main_thread()
 
     def run(self) -> None:
         self.root.after(0, self.bootstrap)
         self.root.after(PUMP_INTERVAL_MS, self.pump)
         self.root.mainloop()
+
+
+def _collect_on_main_thread() -> None:
+    """Atılan Tk nesnelerinin döngülerini ŞİMDİ (arayüz/ana iş parçacığında) topla.
+
+    Bu bir "susturma" değildir: çöp toplama kapatılmaz; yalnız Tk'ye dokunan döngülerin
+    toplanma ANININ ve İŞ PARÇACIĞININ belirleyici olmasını sağlar."""
+    import gc
+
+    if threading.current_thread() is threading.main_thread():
+        gc.collect()
 
 
 def run_gui() -> int:

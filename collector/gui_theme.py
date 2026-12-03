@@ -93,7 +93,11 @@ class Fonts:
         self.mono_family = pick_family(families, MONO_FAMILIES, "Courier")
 
         def make(family: str, size: int, weight: str = "normal") -> Any:
-            return tkfont.Font(root=root, family=family, size=size, weight=weight)
+            font = tkfont.Font(root=root, family=family, size=size, weight=weight)
+            # `Font.__del__` Tcl'e `font delete` gönderir; nesne iş parçacığında çöp toplanırsa
+            # Tcl'e yanlış iş parçacığından dokunulur. Yazı tipi yorumlayıcıyla birlikte ölür.
+            font.delete_font = False
+            return font
 
         # Punto değerleri (96 dpi'da px ≈ pt × 1.33): maket px'leri yaklaşık karşılanır.
         self.live = make(self.head_family, 15, "bold")

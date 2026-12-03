@@ -67,6 +67,52 @@ def test_gui_module_does_not_import_tkinter_at_module_level():
         assert not [n for n in top_level_names if n.split(".")[0] == "tkinter"], path.name
 
 
+#: `__del__`'i Tcl'e dokunan tkinter sınıfları. Bunlar bir iş parçacığında çöp toplanırsa
+#: Tcl süreci düşürür (Windows fatal exception 0x80000003) — pencere kodunda YASAK.
+TCL_DESTRUCTOR_CLASSES = {"Variable", "StringVar", "IntVar", "BooleanVar", "DoubleVar",
+                          "PhotoImage", "BitmapImage", "Image"}
+
+
+def test_gui_modules_use_no_tcl_destructor_objects():
+    offenders = []
+    for path in _gui_paths():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = None
+            if isinstance(node, ast.Attribute):
+                name = node.attr
+            elif isinstance(node, ast.Name):
+                name = node.id
+            if name in TCL_DESTRUCTOR_CLASSES:
+                offenders.append(f"{path.name}:{node.lineno} {name}")
+    assert offenders == []
+
+
+@pytest.mark.skipif(not tkinter_available(), reason="tkinter kurulu değil")
+def test_shutdown_releases_every_tk_reference_on_the_main_thread(monkeypatch):
+    """Kapanışta denetleyici Tk'ye HİÇBİR referans tutmaz (arka plan iş parçacıklarının
+    tuttuğu app kabuğu çöp toplanınca Tcl'e dokunulmaz) ve yazı tipleri `__del__`'de
+    Tcl'e gitmez."""
+    import gc
+    import weakref
+
+    root = _withdrawn_root()
+    if root is None:
+        pytest.skip("ekran yok (headless)")
+    app = gui.CollectorApp(root=root, update_checker=lambda *a, **k: None)
+    fonts = app.fonts
+    assert all(getattr(fonts, n).delete_font is False
+               for n in vars(fonts) if hasattr(getattr(fonts, n), "delete_font"))
+    top_ref = weakref.ref(app.views["top"])
+    del fonts
+    app.on_toggle_language()  # yeniden kurulum: eski görünümler ana iş parçacığında bırakılır
+    assert top_ref() is None
+    app.shutdown()
+    assert all(getattr(app, name) is None for name in gui.CollectorApp.TK_ATTRS)
+    gc.collect()
+    assert not [o for o in gc.get_referrers(root) if o is app.__dict__]  # app kabuğu Tk'siz
+    i18n.set_language("tr")
+
+
 def test_gui_modules_import_headless():
     """`gui_model` tkinter'a HİÇ dokunmaz; diğerleri tkinter'sız import edilebilir."""
     import importlib
