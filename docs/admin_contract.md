@@ -189,6 +189,9 @@ yapılır. Önizleme gönderim anında BİR KEZ üretilir, rol düzeltmesinde (�
   `"pending"`/`"rejected"`, `submission_id` dolu, rating değişimi taşıyan alanlar `null`.
 - Katılımcı grubun mevcut oyuncusuysa (`puuid` eşleşmesi) `player_id`/`display_name` onunkidir;
   değilse `player_id: null`, `is_new_player: true`, `display_name` `riot_id`'den türetilir.
+- Önizlemedeki HER katılımcı `puuid` alanını taşır (gövdede yoksa `null`): onay öncesi rol
+  düzeltmesinde yeni açılacak oyuncunun anahtarı budur (§4.4). (`GET /players` zaten `puuid`
+  döndürür; gizli veri değildir.)
 - `GET /matches` liste öğesinin şekli de aynı önizlemeden türetilir.
 Öneri (bağlayıcı değil): grup DB'sinin bellek içi kopyasında normal işleme yolunu koşup mevcut
 yanıt kurucularını çağırmak — ikinci bir "maç çizme" kodu yazılmaz, kopya atılır.

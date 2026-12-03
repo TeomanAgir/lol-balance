@@ -1620,10 +1620,13 @@
     m.participants.forEach((pp, i) => {
       pp.rating_change = null;
       pp.is_new_player = false;
+      // §4.3 (W3): HER katılımcı puuid taşır (gövdede yoksa null). Mock'ta
+      // puuid'siz oyuncu (NO_PUUID: elle eklenmiş) null kalır → rolü kilitli.
+      pp.puuid = NO_PUUID.has(pp.player_id) ? null : "mock-puuid-" + pp.player_id;
       if (newSlots.includes(i)) {
         const n = 15 + newSlots.indexOf(i);
         Object.assign(pp, { player_id: null, is_new_player: true, display_name: `Player${n}`,
-                            riot_id: `Player${n}#FAKE`, _puuid: `mock-puuid-new-${n}` });
+                            riot_id: `Player${n}#FAKE`, puuid: `mock-puuid-new-${n}` });
       }
     });
     return m;
@@ -1643,7 +1646,7 @@
              winner_team: m.winner_team, status: x.state, roulette: null, submission_id: x.id,
              participants: m.participants.map(pp => {
                const o = Object.assign({}, pp);
-               delete o._puuid; delete o.riot_id;
+               delete o.riot_id;
                return o;
              }) };
   };
@@ -2406,7 +2409,7 @@
         const todo = [];
         for (const [key, pos] of Object.entries(positions)) {
           const part = sub.match.participants.find(pp =>
-            (/^\d+$/.test(key) && String(pp.player_id) === key) || pp._puuid === key);
+            (/^\d+$/.test(key) && String(pp.player_id) === key) || (pp.puuid != null && pp.puuid === key));
           if (!part) return err(422, `Oyuncu ${key} bu maçta yer almıyor.`);
           if (pos !== null && !POS.includes(pos)) return err(422, `Geçersiz rol: ${pos}`);
           todo.push([part, pos]);
@@ -2421,13 +2424,13 @@
         m.participants.forEach(pp => {
           if (pp.is_new_player) {
             const np = { id: Math.max(...players.map(x => x.id)) + 1, display_name: pp.display_name,
-              riot_id: pp.riot_id, puuid: pp._puuid, matches_played: 1,
+              riot_id: pp.riot_id, puuid: pp.puuid, matches_played: 1,
               rating: { mu: 25.0, sigma: 8.333, ordinal: 0.0, perf_avg: 1.0, score: 0.0 },
               role_ratings: POS.reduce((acc, r) => { acc[r] = defaultRole(); return acc; }, {}) };
             players.push(np);
             pp.player_id = np.id;
           }
-          delete pp.is_new_player; delete pp._puuid; delete pp.riot_id;
+          delete pp.is_new_player; delete pp.puuid; delete pp.riot_id;
         });
         const match = Object.assign(m, { id: nextMatchId++, status: "valid", roulette: null });
         matches.push(match);

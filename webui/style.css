@@ -4604,3 +4604,9 @@ main.pa-wide { max-width: 1080px; }
 .dl-btn { display: inline-block; text-decoration: none; }
 .dl-ver { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dl-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Yönetim sekmesinin sayfa içi onay kutusu (W3; .modal yüzeyi, yerel onay kutusu yok) */
+.cp-ask { max-width: 420px; }
+.cp-ask p { overflow-wrap: anywhere; color: var(--text); }
+.cp-ask-act { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.cp-btn.cp-ask-danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }

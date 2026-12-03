@@ -4946,24 +4946,78 @@
         .some(pid => cp.roleDraft[mid][pid] !== cpRoleOriginal(mid, pid)));
   }
 
+  // ── Sayfa içi onay kutusu (GÖREV 41 W3) ───────────────────────
+  // Yönetim sekmesinin BÜTÜN onayları buradan geçer; tarayıcının yerel onay
+  // kutusu kullanılmaz (otomasyonla doğrulamayı kilitler). cpAsk → Promise<bool>.
+  // Esc / Vazgeç / karartma tıkı = false. Odak kapanınca açan öğeye döner —
+  // cpAction odak kimliğini (data-fk) ondan okur.
+  let cpAskClose = null;
+  function cpAsk({ text, okKey = "control.ask_ok", danger = false }) {
+    if (cpAskClose) cpAskClose(false);
+    let back = $("#cp-ask");
+    if (!back) {
+      back = document.createElement("div");
+      back.id = "cp-ask";
+      back.className = "modal-backdrop";
+      back.hidden = true;
+      document.body.appendChild(back);
+    }
+    const opener = document.activeElement;
+    back.innerHTML =
+      `<div class="modal cp-ask" role="alertdialog" aria-modal="true"
+            aria-labelledby="cp-ask-title" aria-describedby="cp-ask-text">
+         <h2 id="cp-ask-title">${esc(t("control.ask_title"))}</h2>
+         <p id="cp-ask-text">${esc(text)}</p>
+         <div class="cp-ask-act">
+           <button type="button" class="cp-btn" data-ask="no">${esc(t("control.ask_cancel"))}</button>
+           <button type="button" class="cp-btn ${danger ? "cp-danger cp-ask-danger" : "cm-primary"}" data-ask="yes">${esc(t(okKey))}</button>
+         </div>
+       </div>`;
+    back.hidden = false;
+    // Yıkıcı onayda varsayılan odak Vazgeç'tedir (yanlışlıkla Enter'a karşı).
+    back.querySelector(`[data-ask="${danger ? "no" : "yes"}"]`).focus();
+    return new Promise((resolve) => {
+      const close = (val) => {
+        back.hidden = true;
+        back.innerHTML = "";
+        document.removeEventListener("keydown", onKey, true);
+        back.removeEventListener("click", onClick);
+        cpAskClose = null;
+        if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+      };
+      const onClick = (e) => {
+        if (e.target === back) { close(false); return; }
+        const b = e.target.closest("[data-ask]");
+        if (b) close(b.dataset.ask === "yes");
+      };
+      cpAskClose = close;
+      document.addEventListener("keydown", onKey, true);
+      back.addEventListener("click", onClick);
+    });
+  }
+
   // Yalnız rol seçimleri için onay (düzenleyiciyi kapatma / başka maçın
   // düzenleyicisini açma). Onaylanırsa taslak atılır, iptalde yerinde kalır.
-  function cpConfirmDropRoles() {
+  async function cpConfirmDropRoles() {
     if (!cpHasUnsavedRoles()) return true;
-    if (!confirm(t("control.unsaved_roles_confirm"))) return false;
+    if (!(await cpAsk({ text: t("control.unsaved_roles_confirm"), okKey: "control.ask_discard", danger: true }))) return false;
     cp.roleDraft = {};
     return true;
   }
 
   // Bölümü terk etme (sekme değişimi, paneli kilitleme): ad kutuları ve rol
   // seçimleri aynı onay kapısından geçer; hangisi kaydedilmemişse o söylenir.
-  function cpConfirmLeave(box) {
+  async function cpConfirmLeave(box) {
     const names = cpHasUnsavedNames(box);
     const roles = cpHasUnsavedRoles();
     if (!names && !roles) return true;
     const key = names && roles ? "control.unsaved_both_confirm"
       : roles ? "control.unsaved_roles_confirm" : "control.unsaved_confirm";
-    if (!confirm(t(key))) return false;
+    if (!(await cpAsk({ text: t(key), okKey: "control.ask_discard", danger: true }))) return false;
     cp.roleDraft = {};
     return true;
   }
@@ -5018,16 +5072,16 @@
     }
   }
 
-  function cpVoid(btn, matchId, box) {
-    if (!confirm(t("control.void_confirm", { id: matchId }))) return;
+  async function cpVoid(btn, matchId, box) {
+    if (!(await cpAsk({ text: t("control.void_confirm", { id: matchId }), okKey: "control.void_btn", danger: true }))) return;
     cpAction(btn, box, "control.working", async () => {
       const res = await api(`/matches/${matchId}/void`, { method: "POST" });
       toast(t("control.void_done", { id: matchId, replayed: res.matches_replayed }), "ok");
     });
   }
 
-  function cpUnvoid(btn, matchId, box) {
-    if (!confirm(t("control.unvoid_confirm", { id: matchId }))) return;
+  async function cpUnvoid(btn, matchId, box) {
+    if (!(await cpAsk({ text: t("control.unvoid_confirm", { id: matchId }), okKey: "control.unvoid_btn" }))) return;
     cpAction(btn, box, "control.working", async () => {
       const res = await api(`/matches/${matchId}/unvoid`, { method: "POST" });
       toast(t("control.unvoid_done", { id: matchId, replayed: res.matches_replayed }), "ok");
@@ -5036,8 +5090,8 @@
 
   // Rulet bağını çözme (api_contract §4.5): maç valid olur ve HER İKİ evren
   // backend'de auto-replay koşar. Uç idaridir (GÖREV 41'den beri grup admini rolü).
-  function cpUnlink(btn, matchId, box) {
-    if (!confirm(t("roulette.unlink_confirm"))) return;
+  async function cpUnlink(btn, matchId, box) {
+    if (!(await cpAsk({ text: t("roulette.unlink_confirm"), okKey: "roulette.unlink_btn", danger: true }))) return;
     cpAction(btn, box, "control.working", async () => {
       const res = await api(`/matches/${matchId}/roulette/unlink`,
         { method: "POST" });
@@ -5045,8 +5099,8 @@
     });
   }
 
-  function cpReplay(btn, box) {
-    if (!confirm(t("control.replay_confirm"))) return;
+  async function cpReplay(btn, box) {
+    if (!(await cpAsk({ text: t("control.replay_confirm"), okKey: "control.replay_btn" }))) return;
     cpAction(btn, box, "control.replay_running", async () => {
       const res = await api("/admin/replay", { method: "POST" });
       toast(t("control.replay_done",
@@ -5347,12 +5401,14 @@
   // reddinden sonra sunulur ve İKİ onay ister. already_current / guard_rejected
   // açık mesajla gösterilir; guard yanıtı check olarak saklanır (gerekçeler
   // fark tablosunun altında, force düğmesi şeritte belirir).
-  function cpMetaApply(btn, box, force) {
+  async function cpMetaApply(btn, box, force) {
     const chk = cp.meta.check;
     if (!chk) return;
     const patch = chk.after ? chk.after.patch : "—";
-    if (!confirm(t(force ? "control.meta_force_confirm" : "control.meta_apply_confirm", { patch }))) return;
-    if (force && !confirm(t("control.meta_force_confirm2"))) return;
+    if (!(await cpAsk({ text: t(force ? "control.meta_force_confirm" : "control.meta_apply_confirm", { patch }),
+      danger: !!force }))) return;
+    // Zorla yazma İKİ onay ister (ikincisi ayrı metinle).
+    if (force && !(await cpAsk({ text: t("control.meta_force_confirm2"), danger: true }))) return;
     cpAction(btn, box, "control.meta_writing", async () => {
       const res = await api("/admin/meta/refresh",
         { method: "POST", body: { dry_run: false, force: !!force } });
@@ -5372,8 +5428,8 @@
   }
 
   // "Geri al": eski anlık görüntüyü etkinleştirir (tek UPDATE, rating'e dokunmaz).
-  function cpMetaActivate(btn, box, id) {
-    if (!confirm(t("control.meta_revert_confirm", { id }))) return;
+  async function cpMetaActivate(btn, box, id) {
+    if (!(await cpAsk({ text: t("control.meta_revert_confirm", { id }) }))) return;
     cpAction(btn, box, "control.working", async () => {
       const res = await api(`/admin/meta/activate/${id}`, { method: "POST" });
       cp.meta.check = null;   // fark artık başka bir etkin veriye göre
@@ -5412,10 +5468,10 @@
     return esc(t("control.sub_senders", { n: list.length })) + " " + names;
   }
 
-  // Rol düzeltme (PUT /admin/submissions/{id}/positions): anahtar katılımcının
-  // MEVCUT oyuncu id'sidir. Yeni açılacak oyuncunun anahtarı contract'a göre
-  // puuid'dir, ama önizleme yanıtı katılımcı puuid'i TAŞIMAZ → o satır
-  // düzenlenemez (salt-okur; rapor edildi).
+  // Rol düzeltme (PUT /admin/submissions/{id}/positions, §4.4): anahtar
+  // katılımcının MEVCUT oyuncu id'si; yeni açılacak oyuncuda (player_id null)
+  // önizlemedeki `puuid`'i (§4.3, W3). puuid'i de null olan katılımcı (gövdede
+  // yoksa) anahtarsızdır → satır kilitli kalır, not yalnız o durumda görünür.
   function cpSubRoleEditorHtml(s) {
     const id = s.submission_id;
     const draft = cp.subDraft[id] || {};
@@ -5423,7 +5479,7 @@
       .sort((a, b) => (a.team - b.team) || (roleOrder(a.position) - roleOrder(b.position)))
       .map(p => {
         const cur = p.position == null ? "" : p.position;
-        const key = p.player_id != null ? String(p.player_id) : null;
+        const key = p.player_id != null ? String(p.player_id) : (p.puuid ? String(p.puuid) : null);
         const sel = key != null && Object.prototype.hasOwnProperty.call(draft, key) ? draft[key] : cur;
         const opts = `<option value=""${sel === "" ? " selected" : ""}>—</option>` +
           ROLES.map(r => `<option value="${r}"${sel === r ? " selected" : ""}>${esc(roleName(r))}</option>`).join("");
@@ -5435,10 +5491,10 @@
                     aria-label="${esc(t("matches.role_select_aria", { name: p.display_name }))}">${opts}</select>
           </li>`;
       }).join("");
-    const hasNew = s.preview.participants.some(p => p.player_id == null);
+    const locked = s.preview.participants.some(p => p.player_id == null && !p.puuid);
     return `<div class="role-editor">
         <ul class="re-list">${rows}</ul>
-        ${hasNew ? `<p class="cp-sec-note">${esc(t("control.sub_new_role_locked"))}</p>` : ""}
+        ${locked ? `<p class="cp-sec-note">${esc(t("control.sub_new_role_locked"))}</p>` : ""}
         <button class="cp-btn cp-subrsave" type="button" data-sub="${id}"
                 data-fk="subrsave-${id}">${esc(t("matches.save_roles"))}</button>
       </div>`;
@@ -5688,6 +5744,30 @@
     return true;
   }
 
+  // Sekme değişimi: kaydedilmemiş ad/rol varsa sayfa içi onaydan geçer.
+  async function cpSwitchTab(box, to) {
+    if (!(await cpConfirmLeave(box))) return;
+    cp.tab = to;
+    // Meta sekmesi her açılışta durumu yeniden çeker (başka sekmedeyken
+    // güncelleme koşmuş olabilir); son kontrol sonucu (check) korunur.
+    if (to === "meta") { cp.meta.status = null; cp.meta.history = null; cp.meta.err = null; }
+    // GÖREV 41: Reddedilenler ve başvurular her açılışta taze çekilir.
+    if (to === "rejected") { cp.subs.rejected = null; cp.subs.err = ""; }
+    if (to === "banreq") { cp.banreq.list = null; cp.banreq.err = ""; }
+    cpRenderPane(box);
+    const active = box.querySelector(".cp-tab.active");
+    if (active) active.focus({ preventScroll: true });
+  }
+
+  // Rol düzenleyicisini aç/kapat: kapatmak da BAŞKA maçınkini açmak da açık
+  // seçimleri atar → önce sayfa içi onay (iptalde seçimler yerinde kalır).
+  async function cpToggleRoles(box, id) {
+    if (!(await cpConfirmDropRoles())) return;
+    cp.roleOpen = cp.roleOpen === id ? null : id;
+    cpRenderList(box);
+    cpRestoreFocus(box, "roles-" + id);
+  }
+
   // ── Olay delegasyonu ──────────────────────────────────────────
   // Dinleyiciler #control-body'ye TEK KEZ bağlanır: kutu kalıcı bir düğümdür,
   // her çizimde bağlansaydı dinleyiciler birikir ve tek tıklama birden çok
@@ -5698,17 +5778,8 @@
     if (!btn || !box.contains(btn) || btn.disabled) return;
     if (btn.classList.contains("cp-tab")) {
       const to = btn.dataset.tab;
-      if (to === cp.tab || !cpConfirmLeave(box)) return;
-      cp.tab = to;
-      // Meta sekmesi her açılışta durumu yeniden çeker (başka sekmedeyken
-      // güncelleme koşmuş olabilir); son kontrol sonucu (check) korunur.
-      if (to === "meta") { cp.meta.status = null; cp.meta.history = null; cp.meta.err = null; }
-      // GÖREV 41: Reddedilenler ve başvurular her açılışta taze çekilir.
-      if (to === "rejected") { cp.subs.rejected = null; cp.subs.err = ""; }
-      if (to === "banreq") { cp.banreq.list = null; cp.banreq.err = ""; }
-      cpRenderPane(box);
-      const active = box.querySelector(".cp-tab.active");
-      if (active) active.focus({ preventScroll: true });
+      if (to === cp.tab) return;
+      cpSwitchTab(box, to);
       return;
     }
     if (cp.busy) return;
@@ -5735,10 +5806,7 @@
       const id = Number(btn.dataset.match);
       // Düzenleyiciyi kapatmak da BAŞKA maçınkini açmak da açık seçimleri
       // atar → ad düzenlemesindeki desenle önce onay sorulur.
-      if (!cpConfirmDropRoles()) return;
-      cp.roleOpen = cp.roleOpen === id ? null : id;
-      cpRenderList(box);
-      cpRestoreFocus(box, "roles-" + id);
+      cpToggleRoles(box, id);
     } else if (btn.classList.contains("cp-rsave")) {
       cpSaveRoles(btn, box, Number(btn.dataset.match));
     } else if (btn.classList.contains("cp-replay")) {

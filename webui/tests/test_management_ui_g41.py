@@ -126,12 +126,41 @@ def test_submission_endpoints_and_review_card():
     assert "stats" not in card
 
 
-def test_submission_role_fix_keys_and_new_player_limit():
+def test_submission_role_fix_keys_new_player_by_puuid():
+    # W3 (admin_contract §4.3/§4.4): mevcut oyuncu → oyuncu id'si; yeni oyuncu
+    # (player_id null) → onizlemedeki puuid; puuid de null ise satir kilitli.
     ed = fn_body("function cpSubRoleEditorHtml(s)")
-    assert 'const key = p.player_id != null ? String(p.player_id) : null;' in ed
-    assert 't("control.sub_new_role_locked")' in ed
+    assert ('const key = p.player_id != null ? String(p.player_id) : '
+            '(p.puuid ? String(p.puuid) : null);') in ed
+    assert '` data-subkey="${esc(key)}"`' in ed
+    lock = 'const locked = s.preview.participants.some(p => p.player_id == null && !p.puuid);'
+    assert lock in ed
+    assert '${locked ? `<p class="cp-sec-note">${esc(t("control.sub_new_role_locked"))}</p>` : ""}' in ed
     save = fn_body("function cpSubSaveRoles(btn, box, id)")
+    assert 'card.querySelectorAll(".role-editor select[data-subkey]")' in save
     assert 'positions[sel.dataset.subkey] = sel.value === "" ? null : sel.value;' in save
+    # mock: her katilimci puuid tasir, yeni oyuncu puuid anahtariyla duzeltilir
+    assert 'puuid: `mock-puuid-new-${n}`' in MOCK
+    assert '(pp.puuid != null && pp.puuid === key)' in MOCK
+    assert "_puuid" not in MOCK
+
+
+def test_management_tab_has_no_native_dialogs():
+    # W3: Yonetim sekmesinin TAMAMI (bolum basindan Hesaplar bolumune kadar)
+    # yerel onay/uyari kutusu kullanmaz; hepsi sayfa ici cpAsk'tan gecer.
+    start = APP_CODE.index("const CP_STATUS_KEY = {")
+    end = APP_CODE.index("let acAppStarted = false;")
+    block = APP_CODE[start:end]
+    for bad in ("confirm(", "alert(", "prompt("):
+        assert not re.search(r"(?<![\w.])" + re.escape(bad), block), bad
+    ask = fn_body("function cpAsk({")
+    assert 'role="alertdialog" aria-modal="true"' in ask and 'e.key === "Escape"' in ask
+    for call in ('t("control.void_confirm", { id: matchId })', 't("control.unvoid_confirm", { id: matchId })',
+                 't("roulette.unlink_confirm")', 't("control.replay_confirm")',
+                 't("control.meta_force_confirm2")', 't("control.meta_revert_confirm", { id })'):
+        assert f"await cpAsk({{ text: {call}" in APP, call
+    for k in ("control.ask_title", "control.ask_ok", "control.ask_cancel", "control.ask_discard"):
+        assert k in TR and k in EN
 
 
 def test_conflict_is_explained_and_list_refreshed():
