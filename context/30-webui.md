@@ -95,17 +95,15 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 - **Sistem profili süzgeç çubuğu:** süzme/sıralama SUNUCUDADIR (`auth_contract §7` parametreleri);
   çubuk yeniden kurulmaz (`spSyncBar`), yalnız liste çizilir; imleç üretildiği sorguyla (`sp.q`)
   gider, yarışta yalnız son istek çizilir (`sp.seq`).
-- **Grup profili banner'ı:** sol = maç + G/M · galibiyet oranı · ortalama KDA; sağ = favori eşya ·
-  favori koridor · favori karakter. "Diğer" bölümü yok. Sistem profili düğmesi simgedir
-  (`aria-label` = `account.sysprofile_btn`).
+- **Grup profili başlığı:** aşağıdaki "Profil kalıbı" bölümüne bak (eski aynalı iki sütunlu banner
+  KALKTI). Sistem profili düğmesi simgedir (`aria-label` = `account.sysprofile_btn`).
 
 ## Arayüz v2 (2026-12-04 — `UI CHANGES v2` + Geçmiş revizyonu; CHANGE_REQUESTS aynı tarih Ek 3-5)
 - **Sayfa genişliği:** `main` 720px (Yönetim `pa-wide` 1080px). 1080 standardı denendi ve Teoman
   tarafından GERİ ALINDI (CHANGE_REQUESTS 2026-12-04 Ek 6): yeni görünüm 720 sütuna göre
   tasarlanır, sayfayı genişletme önerme. Grup içi profil de 720 sütundadır: `pa-full` sınıfı ve
-  1240px'lik `k2-` genişlikleri KALKTI (yukarıdaki `main.pa-full` ifadeleri geçersiz); banner sütunun
-  içindedir, sahne = üstte üç madalyon + altta karşılıklı iki istatistik yanı, rating grafiği tam
-  genişlik + altında rol ratingleri. `html` üzerinde `scrollbar-gutter: stable` sayfalar arası
+  1240px'lik `k2-` genişlikleri KALKTI (yukarıdaki `main.pa-full` ifadeleri geçersiz); rating grafiği
+  tam genişlik + altında rol ratingleri. `html` üzerinde `scrollbar-gutter: stable` sayfalar arası
   kaymayı önler — kaldırma.
 - **Geçmiş kartı ESKİ tasarımdır** (`.match-card`, `mhCardHtml`, iki takım sütunu; kişisel sonuç
   rengi YOK). `mr-` satırı yalnız profillerde. Kart başlığı `<button aria-expanded>`; detay kart
@@ -117,3 +115,27 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 - **Build sekmesi satırı ("B" tasarımı):** `mbPlayerHtml` — büyük portre + üstte ad/K-D-A/delta,
   altta eşyalar; `.mb-graph` sorgu kapsayıcısıdır (≥760 / 520–759 / <520 / <300px kademeleri).
   Diğer sekmeler `mdRowHtml` ile aynen.
+
+## Profil kalıbı (2026-12-04 — grup profili, sistem profili, Enler, Sıralama; CHANGE_REQUESTS aynı tarih)
+- **Dört ekran aynı parçalardan kurulur; yeni ekran/bölüm eklerken bunları kullan, yeni kart dili icat etme:**
+  `p2-head` (başlık kartı; `p2-top` + isteğe bağlı `p2-stats`), `p2-tile` (etiket · değer `p2-tv` ·
+  alt satır `p2-ts`; şerit 3 sütun, tek kalan hücre dolgu kutusuyla kapanır), `p2-fig` (büyük rakam +
+  etiket; `p2-fig-score` pirinç, `p2-fig-rank` sıra), `p2-flat` (başlıksız kutu şeridi), bölüm başlığı
+  `k2-sec-hd` (h3 + sağında kısa not/denetim; uzun açıklama altta `p2-hint`).
+- **Yazı:** bu dört görünümde `--display` Barlow Condensed, `--body` IBM Plex Sans; `--mono` gövdeye
+  eşlenmiştir (eş aralıklı yazı YOK, sayılar `tabular-nums`). Öteki görünümler eski yığındadır.
+- **Grup profili:** başlık = ad + sistem profili simgesi, puan + sıra (`state.roster` puana göre),
+  sağda vitrin (3 eş boy madalyon); altında 6 kutu. Bölümler: rating tarihçesi (`histChart` ekseni
+  yuvarlak adımda) · rol ratingleri (5 rol her genişlikte tek sıra) · sinerji · rozetler (ilk 12 +
+  `p2BadgesOpen` ile tümü; profil değişince kapanır) · maç geçmişi.
+- **Sıralama:** `#board-summary` (index.html'de sabit) içeriğini `lbSummary(rows)` doldurur: lider,
+  senin sıran, en çok yükselen (`rank_delta`). Satır yoksa tablo gizlenir, tek satır boş durum.
+- **Enler:** başlık kartı iki yarı (`hl2-main` haftanın oyuncusu, `hl2-side` yıldız rukisi), rol enleri
+  `hl2-roles` şeridi, Nemesis `nem2` kartı (alt satırda haftalık not + düğme). Rol simgeleri için
+  `loadAssets()` beklenir.
+- **Sistem profili:** `spHeroHtml` vitrin bandını da çizer (`sp2-band`, en çok 6 rozet; düzenle düğmesi
+  orada, düzenleyici ayrı bölüm); sabit maç `#sp-pinned` bölümü (yoksa `hidden`); "Sabitle" ≥880px'te
+  simge (metin `font-size: 0` ile durur — erişilebilir ad kaybolmasın, `display:none` YAPMA).
+- **Maç satırı (`mr-`) profillerde:** eşya sırası portre + K/D/A sütunlarına tam sığar (100px K/D/A
+  sütunu); istatistikler iki sütunlu ızgara. Sütun genişliklerini değiştirirsen 7 yuvayı (166px) yeniden hesapla.
+- `:has()` kullanılan yerler (boş vitrin sütunu, 4 kartlı sinerji) desteklemeyen tarayıcıda zararsızca düşer.

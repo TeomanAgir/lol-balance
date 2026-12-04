@@ -1252,6 +1252,35 @@
     return rdSpan("rd-flat", "&mdash;", t("leaderboard.rank_same"));
   }
 
+  // Profil kalıbı: tablonun üstünde üç eş kutu (lider · senin sıran · en çok
+  // yükselen). Kabuk (#board-summary + "Tüm oyuncular" başlığı + harita
+  // bağlantısı) index.html'de sabittir; burada yalnız kutuların içi çizilir.
+  // Veri yeni uç istemez: hepsi GET /leaderboard satırlarından türetilir.
+  function lbSummary(rows) {
+    const box = $("#board-summary");
+    // Oyuncusu olmayan grup: kutular ve boş tablo yerine tek satır boş durum.
+    $("#board-head").hidden = !rows.length;
+    $("#view-leaderboard .board").hidden = !rows.length;
+    if (!rows.length) { box.innerHTML = `<p class="ps-empty lb-empty">${t("leaderboard.empty")}</p>`; return; }
+    const tile = (label, value, sub) =>
+      `<div class="p2-tile"><span class="k2-lbl">${label}</span>` +
+      `<span class="p2-tv">${value}</span><span class="p2-ts">${sub || ""}</span></div>`;
+    const top = rows[0];
+    const mi = rows.findIndex(x => isMe(x.id));
+    const me = mi === -1 ? null : rows[mi];
+    let riser = null;
+    rows.forEach(x => { if (typeof x.rank_delta === "number" && x.rank_delta > 0 && (!riser || x.rank_delta > riser.rank_delta)) riser = x; });
+    box.innerHTML = `<div class="p2-head p2-flat"><div class="p2-stats">` +
+      tile(t("leaderboard.p2_leader"), `<span class="p2-txt p2-brass">${esc(top.display_name)}</span>`,
+        `${fmtRating(top.rating.score)} ${t("common.points_word")} · ${t("common.n_matches", { n: top.matches_played })}`) +
+      tile(t("leaderboard.p2_you"), me ? `#${mi + 1}<small> / ${rows.length}</small>` : "—",
+        me ? (mi === 0 ? t("leaderboard.p2_top")
+          : t("leaderboard.p2_gap", { v: fmtRating(top.rating.score - me.rating.score) })) : t("leaderboard.p2_not_in")) +
+      tile(t("leaderboard.p2_riser"), riser ? `<span class="p2-txt">${esc(riser.display_name)}</span>` : "—",
+        riser ? `<span class="k2-g">${t("leaderboard.rank_up", { n: riser.rank_delta })}</span>` : t("leaderboard.p2_no_riser")) +
+      `</div></div>`;
+  }
+
   async function loadLeaderboard() {
     const rows = await api("/leaderboard"); // backend score'a göre sıralı döner
     const body = $("#board-body");
@@ -1274,6 +1303,7 @@
 
     body.querySelectorAll(".name-link").forEach(btn =>
       btn.addEventListener("click", () => openProfile(Number(btn.dataset.player))));
+    lbSummary(rows);
     // GÖREV 39: kendi satırım. Satır şablonu (4 hücre, ad + sıra göstergesi
     // aynı kabukta) değişmesin diye işaret çizimden SONRA eklenir.
     body.querySelectorAll(".name-link[data-player]").forEach(btn => {
@@ -1365,6 +1395,7 @@
       state.historyRange = "all";
       state.ratingHistory = null;
       state.badges = null;
+      p2BadgesOpen = false;
     }
     state.profileId = id;
     const src = from || currentView;
@@ -1401,17 +1432,6 @@
     const rows = list.filter(x => x && Number.isFinite(Number(x.item_id)));
     const usable = DD.items ? rows.filter(x => !itemSkipped(x.item_id)) : rows;
     return usable.length ? usable[0] : null;
-  }
-
-  // Kaidenin sağ yanındaki rakam bloğu (madde 5.a): simge + ad + "×n maç"
-  // (eski kartın gösterdiği sayı). Ad uzun olabilir → .k2-fi-nm kırpılır.
-  function favItemNb(x) {
-    const id = Number(x.item_id);
-    const n = Number.isFinite(Number(x.matches)) ? Number(x.matches) : 0;
-    return `<div class="k2-nb k2-nb-fi"><span class="k2-lbl">${t("profile.card_fav_item")}</span>` +
-      `<span class="k2-nb-v">${ddIconHtml(itemIconSrc(id), itemPh(id), "item k2-fi-ico")}` +
-      `<span class="k2-txt k2-fi-nm">${esc(itemName(id))}</span>` +
-      `<small>${t("profile.fav_item_matches", { n })}</small></span></div>`;
   }
 
   // ── Rol yayları (konsept: .gauges / .gg) ──────────────────────
@@ -1574,12 +1594,13 @@
   // s = GET /players/{id}/stats yanıtı. kda / favoriler null, synergy boş,
   // winrate null olabilir — hepsi "—" ya da kısa notla gösterilir.
   //
-  // YERLEŞİM: Teoman'ın seçtiği K2-2 "Kaidenin İki Yanı" konsepti BİREBİR
-  // taşındı (iskelet, sınıf yapısı ve ölçüler konsept dosyasından):
-  //   .k2-hero > .k2-hero-in > .k2-cap + .k2-stage(.k2-nbs-l | .pb-plinth | .k2-nbs-r)
-  //   .k2-body > .k2-sec(rating + roller ikilisi) → sinerji → rozet kuyruğu → maç geçmişi
-  //   ("Diğer" bölümü 2026-12-04'te kalktı; favori eşya kaidenin sağ yanına taşındı)
-  // Konseptte OLUP bilinçli olarak ALINMAYANLAR (Teoman'ın düzeltmeleri):
+  // YERLEŞİM (profil kalıbı, Teoman 2026-12-04; eski K2-2 "Kaidenin İki Yanı"
+  // sahnesinin yerini aldı):
+  //   .p2-head > .p2-top(.p2-id: ad + sistem profili düğmesi, puan + sıra | .p2-show: vitrin)
+  //            + .p2-stats (3'lü eş kutular)
+  //   .k2-body > rating tarihçesi → rol ratingleri → sinerji → rozet kuyruğu → maç geçmişi
+  //   (her bölüm aynı .k2-sec-hd başlık kalıbıyla; "Rating ve roller" çatı başlığı yok)
+  // K2-2 konseptinde OLUP bilinçli olarak ALINMAYANLAR (Teoman'ın düzeltmeleri):
   //   · puanın altındaki `openskill-pl-blend25-v1 · mu_eff − 3σ` satırı (.cap-eng)
   //   · vitrindeki "EN NADİR 1/2/3" sıra etiketleri (.pl-rank)
   //   · vitrindeki nadirlik yüzdesi ve çubuğu (.pl-meta / .rar-cells) — nadirlik
@@ -1593,92 +1614,79 @@
     const k = s.kda, fc = s.favorite_champion, fr = s.favorite_role;
     const syn = s.synergy || [];
     const fi = favItem(s.top_items);
-    const show = badgeShowcase();
 
-    // Rakam bloğu (konsept: .nb): küçük etiket + büyük tabular sayı.
-    const nb = (label, value) =>
-      `<div class="k2-nb"><span class="k2-lbl">${label}</span>` +
-      `<span class="k2-nb-v">${value}</span></div>`;
+    // ── Profil kalıbı (Teoman 2026-12-04): kompakt başlık + eş kutulu gösterge şeridi ──
+    // Kutular 3'lü satırlara dizilir; favori eşya yoksa (5 kutu) son hücre dolgu kutusudur.
+    // Sıra yeni uç istemez: state.roster puana göre dizilir (Sıralama ile aynı ölçüt).
+    const rank = (() => {
+      const rows = state.roster
+        .filter(x => x.rating && typeof x.rating.score === "number")
+        .slice().sort((a, b) => b.rating.score - a.rating.score);
+      const i = rows.findIndex(x => x.id === p.id);
+      return i === -1 ? null : { n: i + 1, of: rows.length };
+    })();
+    const tile = (label, value, sub) =>
+      `<div class="p2-tile"><span class="k2-lbl">${label}</span>` +
+      `<span class="p2-tv">${value}</span>` +
+      `<span class="p2-ts">${sub || ""}</span></div>`;
+    const wr = played && tot.winrate != null ? Math.round(tot.winrate * 100) : null;
+    const tiles = [
+      tile(t("profile.nb_matches"), played ? String(played) : "—",
+        played ? `<span class="k2-g">${t("profile.p2_wins", { n: tot.wins })}</span> · ` +
+                 `<span class="k2-m">${t("profile.p2_losses", { n: tot.losses })}</span>` : ""),
+      tile(t("profile.nb_winrate"), wr != null ? pctText(tot.winrate) : "—",
+        wr != null ? `<span class="p2-bar" aria-hidden="true"><i style="width:${wr}%"></i></span>` : ""),
+      tile(t("profile.card_kda"), k ? num2(k.ratio) : "—",
+        k ? `${num1(k.kills_avg)} / ${num1(k.deaths_avg)} / ${num1(k.assists_avg)}` : ""),
+      tile(t("profile.card_role"), fr
+        ? posIconHtml(fr.role, "", "p2-ico") + `<span class="p2-txt">${esc(roleLabel(fr.role))}</span>` : "—",
+        fr ? t("common.n_matches", { n: fr.matches }) : ""),
+      tile(t("profile.card_champion"), fc
+        ? ddIconHtml(champIconSrc(fc.champion), champPh(fc.champion), "champ p2-dd") +
+          `<span class="p2-txt">${esc(fc.champion)}</span>` : "—",
+        fc ? t("profile.champ_line", { w: fc.wins, n: fc.matches }) : ""),
+    ];
+    if (fi) {
+      const iid = Number(fi.item_id);
+      const n = Number.isFinite(Number(fi.matches)) ? Number(fi.matches) : 0;
+      tiles.push(tile(t("profile.card_fav_item"),
+        ddIconHtml(itemIconSrc(iid), itemPh(iid), "item p2-dd") + `<span class="p2-txt">${esc(itemName(iid))}</span>`,
+        t("profile.fav_item_matches", { n })));
+    }
+    while (tiles.length % 3) tiles.push(`<div class="p2-tile p2-tile-void" aria-hidden="true"></div>`);
 
-    // Sol yan (arayüz turu 2026-12-04, madde 5.a — Teoman): üç satır.
-    //   1) oynanan maç + galibiyet/mağlubiyet AYNI satırda (tek blok: "11 · 6/5")
-    //   2) galibiyet oranı
-    //   3) ortalama KDA (eskiden sağ yanın ilk satırıydı)
-    // Sağ yan: favori eşya (KDA'nın boşalttığı yer), favori koridor, favori karakter.
-    const left =
-      nb(t("profile.nb_matches_wl"), played
-        ? `${played}<span class="k2-sep k2-dot">·</span>` +
-          `<span class="k2-g">${tot.wins}</span><span class="k2-sep">/</span>` +
-          `<span class="k2-m">${tot.losses}</span>`
-        : "—") +
-      nb(t("profile.nb_winrate"), played && tot.winrate != null ? pctText(tot.winrate) : "—") +
-      nb(t("profile.card_kda"), k
-        ? `${num2(k.ratio)}<small>${num1(k.kills_avg)}/${num1(k.deaths_avg)}/${num1(k.assists_avg)}</small>`
-        : "—");
-    const right =
-      // Favori eşya (GÖREV 14 kartının yerini aldı): uygun kayıt yoksa blok
-      // HİÇ çizilmez — eski kartın boş durum kuralı aynen.
-      (fi ? favItemNb(fi) : "") +
-      // Simgenin yedek ETİKETİ bilinçli olarak BOŞTUR: rolün adı hemen yanında
-      // ZATEN yazıyor (konseptte de simge + "Orta" birlikte duruyor). Simge
-      // çizilemezse kutu boş kalır ve yalnız ad okunur — aksi hâlde "ORT Orta"
-      // gibi tekrar görünürdü.
-      nb(t("profile.card_role"), fr
-        ? posIconHtml(fr.role, "", "k2-nb-ico") +
-          `<span class="k2-txt">${esc(roleLabel(fr.role))}</span>` +
-          `<small>${t("common.n_matches", { n: fr.matches })}</small>`
-        : "—") +
-      // Favori karakter [REVİZE 2026-08-15]: seçim ölçütü galibiyet SAYISI →
-      // alt yazı da galibiyeti önde gösterir ("3 galibiyet · 4 mac").
-      // Şampiyon adı BÜYÜK HARFE ÇEVRİLMEZ (.k2-name): Türkçe eşlemede
-      // "Diana" → "DİANA" olurdu.
-      nb(t("profile.card_champion"), fc
-        ? `<span class="k2-txt k2-name">${esc(fc.champion)}</span>` +
-          `<small>${t("profile.champ_line", { w: fc.wins, n: fc.matches })}</small>`
-        : "—");
-
-    // Vitrin (3 büyük madalyon) yalnız YER AÇAR; içeriğini renderBadges()
-    // doldurur — rozet uçları düşerse kaide rozetsiz ama bozulmadan durur.
+    // Vitrin (3 madalyon) yalnız YER AÇAR; içeriğini renderBadges() doldurur.
     const head =
-      `<header class="k2-hero"><div class="k2-hero-in">
-         <div class="k2-cap">
-           ${show.length ? `<span class="k2-lbl">${t("profile.showcase_label")}</span>` : ""}
-           <h2 class="k2-cap-nm">${esc(p.display_name)}</h2>
-           ${p.riot_id ? `<span class="k2-riot">${esc(p.riot_id)}</span>` : ""}
-           ${rp ? `<div class="k2-cap-sc"><b>${fmtRating(rp.rating.score)}</b>` +
-             `<span class="k2-sc-u">${t("common.points_word")}</span></div>` : ""}
-           ${acSysProfileBtnHtml(s.profile_id)}
+      `<header class="p2-head">
+         <div class="p2-top">
+           <div class="p2-id">
+             <div class="p2-name-row">
+               <h2 class="p2-name">${esc(p.display_name)}</h2>
+               ${acSysProfileBtnHtml(s.profile_id)}
+             </div>
+             ${p.riot_id ? `<span class="p2-riot">${esc(p.riot_id)}</span>` : ""}
+             <div class="p2-figs">
+               ${rp ? `<div class="p2-fig p2-fig-score"><b>${fmtRating(rp.rating.score)}</b>` +
+                 `<span class="k2-lbl">${t("common.points_word")}</span></div>` : ""}
+               ${rank ? `<div class="p2-fig p2-fig-rank"><b>#${rank.n}<small> / ${rank.of}</small></b>` +
+                 `<span class="k2-lbl">${t("profile.p2_rank")}</span></div>` : ""}
+             </div>
+           </div>
+           <div class="p2-show"><span class="k2-lbl">${t("profile.showcase_label")}</span>` +
+             `<div class="pb-plinth" id="prof-showcase"></div></div>
          </div>
-         <div class="k2-stage">
-           <div class="k2-nbs k2-nbs-l">${left}</div>
-           <div class="pb-plinth" id="prof-showcase"></div>
-           <div class="k2-nbs k2-nbs-r">${right}</div>
-         </div>
-       </div><div class="k2-floor"></div></header>`;
+         <div class="p2-stats">${tiles.join("")}</div>
+       </header>`;
 
-    // Rating tarihçesi + rol yayları TEK bölüm başlığı altında iki karttır
-    // (konsept: .sec > .sec-hd + .duo). Tarihçe kartı yalnız YER AÇAR:
-    // içeriğini renderHistory() doldurur (aralık düğmeleri profil yeniden
-    // çekilmeden yeniden çizebilsin diye). Grafiğin ETKİLEŞİMİ değişmedi:
-    // nokta → maç künyesi → maç detayı, zaman aralığı düğmeleri.
-    const roleCard = rp && k2Gauges(rp.role_ratings)
-      ? `<div class="k2-card">
-           <div class="k2-card-hd"><span class="k2-lbl">${t("profile.role_ratings_title")}</span>
-           <span class="k2-lbl">${t("profile.role_ratings_unit")}</span></div>
-           ${k2Gauges(rp.role_ratings)}
-         </div>`
+    // Her bölüm AYNI kalıp: başlık satırı (sağında kısa not ya da denetim) + içerik.
+    const histSec = `<section class="k2-sec" id="prof-history" hidden></section>`;
+    const roleG = rp ? k2Gauges(rp.role_ratings) : "";
+    const roleSec = roleG
+      ? `<section class="k2-sec"><div class="k2-sec-hd"><h3>${t("profile.role_ratings_title")}</h3>
+           <span class="k2-note">${t("profile.rating_roles_note")}</span></div>
+           <div class="k2-card">${roleG}</div></section>`
       : "";
-    const duo = `<div class="k2-duo${roleCard ? "" : " k2-duo-solo"}">` +
-      `<div class="k2-card k2-card-accent" id="prof-history" hidden></div>${roleCard}</div>`;
-    const ratingSec =
-      `<section class="k2-sec"><div class="k2-sec-hd">
-         <h3>${t("profile.rating_roles_title")}</h3>
-         <span class="k2-note">${t("profile.rating_roles_note")}</span>
-       </div>${duo}</section>`;
 
-    // Sinerji (konsept: .syn / .syn-c) — büyük delta solda, ad ve künye sağda.
-    // GÖREV 22: skor winrate-lift + perf-lift harmanıdır; perf_delta ikincil
-    // bilgi olarak title tooltip'inde durur (satırı kalabalıklaştırmadan).
     const synCard = (x) => {
       const losses = x.matches_together - x.wins_together;
       const perfTxt = typeof x.perf_delta === "number" ? fmtDelta2(x.perf_delta) : "—";
@@ -1689,23 +1697,16 @@
         </div>`;
     };
     const synSec =
-      `<section class="k2-sec"><div class="k2-sec-hd">
-         <h3>${t("profile.synergy_title")}</h3>
-         <span class="k2-note">${t("profile.synergy_hint")}</span>
-       </div>` +
+      `<section class="k2-sec"><div class="k2-sec-hd"><h3>${t("profile.synergy_title")}</h3></div>` +
       (syn.length
-        ? `<div class="k2-syn">${syn.map(synCard).join("")}</div>`
+        ? `<p class="p2-hint">${t("profile.synergy_hint")}</p><div class="k2-syn">${syn.map(synCard).join("")}</div>`
         : `<p class="ps-empty">${t("profile.synergy_empty", { n: played })}</p>`) +
       `</section>`;
 
-    // Rozet KUYRUĞU (konsept: .tail): vitrine giren 3 rozet burada YİNE
-    // listelenmez. Yalnız yer açar, içeriğini renderBadges() doldurur.
     const badgeSec = `<section class="k2-sec" id="prof-badges" hidden></section>`;
-    // Maç geçmişi (madde 5): rozet kuyruğunun HEMEN ALTINDA. Yalnız yer açar,
-    // içeriğini pmLoad()/pmRender() doldurur (profilin kalanı beklemez).
     const matchSec = `<section class="k2-sec" id="prof-matches"></section>`;
 
-    return head + `<div class="k2-body">${ratingSec}${synSec}${badgeSec}${matchSec}</div>`;
+    return head + `<div class="k2-body">${histSec}${roleSec}${synSec}${badgeSec}${matchSec}</div>`;
   }
 
   async function loadProfile() {
@@ -1933,8 +1934,17 @@
     const vals = pts.map(p => Number(p.score_after));
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (!(hi > lo)) { lo -= 1; hi += 1; }          // tek nokta ya da düz seri
-    const pad = (hi - lo) * 0.12;
+    const pad = (hi - lo) * 0.08;
     lo -= pad; hi += pad;
+    // Profil kalıbı: eksen yuvarlak sayılarda durur (16.7 / 7.9 / −0.8 yerine 0 · 5 · 10 · 15 · 20).
+    const stepOf = (range) => {
+      const raw = range / 4, pow = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / pow;
+      return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
+    };
+    const step = stepOf(hi - lo);
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    const ticks = [];
+    for (let v = lo; v <= hi + step / 1000; v += step) ticks.push(v);
     const ts = pts.map(p => Date.parse(p.played_at));
     // Bozuk/eksik zaman damgası gelirse eşit aralıklı yerleşime düşülür.
     const okTs = ts.every(v => !isNaN(v));
@@ -1950,7 +1960,7 @@
       p,
     }));
 
-    const gridY = [0, 0.5, 1].map(f => y0 + f * (y1 - y0));
+    const gridY = ticks.map(v => y1 - ((v - lo) / (hi - lo)) * (y1 - y0));
     const grid = gridY.map(y =>
       `<line class="ph-grid" x1="${x0}" y1="${y.toFixed(1)}" x2="${x1}" y2="${y.toFixed(1)}"/>`
     ).join("");
@@ -1978,9 +1988,10 @@
            score: fmtRating(Number(q.p.score_after)),
          }))}"/>`).join("");
 
-    const yaxis = gridY.map(y => {
-      const v = lo + ((y1 - y) / (y1 - y0)) * (hi - lo);
-      return `<span class="ph-ytick" style="top:${(y / PH.H * 100).toFixed(2)}%">${fmtRating(v)}</span>`;
+    const yaxis = gridY.map((y, i) => {
+      const v = ticks[i];
+      const txt = Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : fmtRating(v);
+      return `<span class="ph-ytick" style="top:${(y / PH.H * 100).toFixed(2)}%">${txt}</span>`;
     }).join("");
     const xaxis = `<div class="ph-xaxis"><span>${esc(fmtDay(pts[0].played_at))}</span>` +
       (pts.length > 1 ? `<span>${esc(fmtDay(pts[pts.length - 1].played_at))}</span>` : "") +
@@ -2021,7 +2032,7 @@
     // Kart kabuğu konseptten (K2-2): üstte küçük etiket, sağında aralık
     // düğmeleri; altında "N maç · aralık" notu, sonra grafik.
     const head = (extra) =>
-      `<div class="k2-card-hd"><span class="k2-lbl">${t("profile.history_title")}</span>${extra}</div>`;
+      `<div class="k2-sec-hd"><h3>${t("profile.history_title")}</h3>${extra}</div>`;
     // Hiç maç yok → aralık düğmeleri de anlamsız, tek satır boş durum.
     if (!histAll().length) {
       sec.innerHTML = head("") + `<p class="ps-empty">${t("profile.history_empty")}</p>`;
@@ -2043,7 +2054,7 @@
     }
     const rangeLbl = (PH_RANGES.find(r => r.key === state.historyRange) || PH_RANGES[0]).label;
     const note = `<div class="k2-lbl ph-note">${t("common.n_matches", { n: pts.length })} · ${t(rangeLbl)}</div>`;
-    sec.innerHTML = head(pills) + note + body;
+    sec.innerHTML = head(pills) + `<div class="k2-card p2-chart">` + note + body + `</div>`;
 
     sec.querySelectorAll(".ph-pill").forEach(btn =>
       btn.addEventListener("click", () => {
@@ -2591,6 +2602,8 @@
   }
 
   let badgeOpen = null;   // tooltip'i açık olan kartçık düğümü
+  let p2BadgesOpen = false; // profil kalıbı: rozet kuyruğu açık mı (varsayılan: ilk 12)
+  const P2_BADGE_LIM = 12;
 
   function renderBadges() {
     const sec = $("#prof-badges");
@@ -2634,9 +2647,14 @@
     // Kuyruğun altındaki kural notu (konsept: .gate): kilitli rozetlerin neden
     // eksik göründüğünü açıklar — kazanılmamış ve ilerlemesi başlamamış rozet
     // hiç listelenmez (Teoman kararı, GÖREV 24-fix).
+    const fold = rest.length > P2_BADGE_LIM;
     sec.innerHTML = head(sum) +
-      (rest.length ? `<div class="pb-grid">${rest.map(badgeCard).join("")}</div>` : "") +
-      `<p class="k2-gate">${t("profile.badges_gate")}</p>`;
+      (rest.length ? `<div class="pb-grid${fold && !p2BadgesOpen ? " pb-collapsed" : ""}">${rest.map(badgeCard).join("")}</div>` : "") +
+      (fold ? `<button type="button" class="cp-btn p2-more" data-p2="badges" aria-expanded="${p2BadgesOpen}">` +
+        `${t(p2BadgesOpen ? "profile.p2_badges_less" : "profile.p2_badges_all", { n: rest.length })}</button>` : "") +
+      (!fold || p2BadgesOpen ? `<p class="k2-gate">${t("profile.badges_gate")}</p>` : "");
+    const p2tg = sec.querySelector('[data-p2="badges"]');
+    if (p2tg) p2tg.addEventListener("click", () => { p2BadgesOpen = !p2BadgesOpen; renderBadges(); });
     badgeBindImages(sec);
     badgeBindCards(sec, rest);
   }
@@ -2742,40 +2760,6 @@
       : t("highlights.window_cross", { d1: day(s), m1: mon(s), d2: day(e), m2: mon(e) });
   }
 
-  // Büyük kartlar (haftanın oyuncusu / yıldız rukisi). d null ise dokunma hedefi
-  // üretilmez: <button> yerine soluk <div> çizilir.
-  function hlCard(cls, label, d, valueHtml) {
-    if (!d) {
-      return `<div class="hl-card ${cls} hl-none">
-          <span class="hl-label">${label}</span>
-          <span class="hl-name">—</span>
-          <span class="hl-sub">${t("highlights.no_window_matches")}</span>
-        </div>`;
-    }
-    return `<button type="button" class="hl-card ${cls}" data-player="${d.player_id}">
-        <span class="hl-label">${label}</span>
-        <span class="hl-name">${esc(d.display_name)}</span>
-        ${valueHtml}
-        <span class="hl-sub">${t("highlights.in_window", { n: d.matches_in_window })}</span>
-      </button>`;
-  }
-
-  // Rol kartı: etiket sözlükteki rol adıdır; d null ise o rolde pencerede kimse oynamamıştır.
-  function hlRoleCard(role, d) {
-    const label = `<span class="hl-label">${roleName(role)}</span>`;
-    if (!d) {
-      return `<div class="hl-role hl-none">${label}
-          <span class="hl-name">—</span>
-          <span class="hl-sub">${t("highlights.role_not_played")}</span>
-        </div>`;
-    }
-    return `<button type="button" class="hl-role" data-player="${d.player_id}">${label}
-        <span class="hl-name">${esc(d.display_name)}</span>
-        <span class="hl-value">${num1(d.score)}</span>
-        <span class="hl-sub">${t("common.n_matches", { n: d.matches_in_window })}</span>
-      </button>`;
-  }
-
   // ── 2d) Nemesis (GÖREV 3) ─────────────────────────────────────
   // GET /nemesis: (çift, rol) adaylarından en başa baş geçen rekabet. Ekranda
   // TÜM ZAMANLARIN çifti büyük gösterilir; weekly farklıysa tek satır not düşülür.
@@ -2787,33 +2771,30 @@
     `<button type="button" class="${cls}" data-player="${x.player_id}">${esc(x.display_name)}</button>`;
   const nemActiveBadge = () => `<span class="nem-active">${t("highlights.active_badge")}</span>`;
 
-  function nemesisCard(pair, isActive) {
-    const [a, b] = pair.players;
-    return `<div class="nem-card">
-        ${nemLink(a, "nem-who")}
-        <div class="nem-mid">
-          <span class="nem-role">${esc(roleLabel(pair.role))}</span>
-          <span class="nem-score">${a.wins}–${b.wins}</span>
-          <span class="nem-sub">${t("highlights.encounters", { n: pair.encounters })}</span>
-        </div>
-        ${nemLink(b, "nem-who")}
-      </div>
-      <p class="nem-close">${t("highlights.close", { pct: nemPct(pair.closeness) })}${
-        isActive ? nemActiveBadge() : ""}</p>`;
-  }
-
-  // n null ise (backend /nemesis bilmiyor / istek düştü) bölüm hiç çizilmez.
+  // Profil kalıbı: bölüm başlığı (sağında yakınlık + etiket) + tek kart
+  // (iki ad, ortada skor) + kartın alt satırında haftalık not ve maç düğmesi.
   function nemesisSection(n) {
     if (!n) return "";
     const at = n.all_time, wk = n.weekly;
-    let body;
+    let card = "", aside = "", foot = "";
     if (!at) {
-      body = `<p class="ps-empty">${t("highlights.nemesis_empty")}</p>`;
+      card = `<p class="ps-empty">${t("highlights.nemesis_empty")}</p>`;
     } else {
-      body = nemesisCard(at, n.active === "all_time");
+      const [a, b] = at.players;
+      aside = `<span class="k2-note">${t("highlights.close", { pct: nemPct(at.closeness) })}${
+        n.active === "all_time" ? nemActiveBadge() : ""}</span>`;
+      card = `<div class="nem-card">
+          ${nemLink(a, "nem-who")}
+          <div class="nem-mid">
+            <span class="nem-role">${posIconHtml(at.role, "", "nem-ico")}${esc(roleLabel(at.role))}</span>
+            <span class="nem-score">${a.wins}–${b.wins}</span>
+            <span class="nem-sub">${t("highlights.encounters", { n: at.encounters })}</span>
+          </div>
+          ${nemLink(b, "nem-who")}
+        </div>`;
       if (wk && nemKey(wk) !== nemKey(at)) {
         const [wa, wb] = wk.players;
-        body += `<p class="nem-weekly">` + t("highlights.weekly_pair", {
+        foot = `<p class="nem-weekly">` + t("highlights.weekly_pair", {
             a: nemLink(wa, "nem-link"),
             b: nemLink(wb, "nem-link"),
             role: esc(roleLabel(wk.role)),
@@ -2826,9 +2807,9 @@
     const btn = n.active
       ? `<button type="button" id="btn-nemesis-setup" class="btn-primary btn-nemesis">${t("highlights.nemesis_setup_btn")}</button>`
       : "";
-    return `<section class="prof-section nem-section">
-        <h3 class="ps-title">${t("highlights.nemesis_title")}</h3>${body}${btn}
-      </section>`;
+    return `<section class="k2-sec nem-section"><div class="k2-sec-hd"><h3>${t("highlights.nemesis_title")}</h3>${aside}</div>` +
+      `<div class="k2-card nem2">${card}` +
+      (foot || btn ? `<div class="nem2-foot">${foot || "<span></span>"}${btn}</div>` : "") + `</div></section>`;
   }
 
   async function loadHighlights() {
@@ -2839,6 +2820,7 @@
       const [h, n] = await Promise.all([
         api("/highlights/weekly"),
         api("/nemesis").catch(() => null),
+        loadAssets(),   // rol simgeleri (kutu etiketleri) için; reject etmez
       ]);
       state.nemesis = n;
       const roles = h.best_by_role || {};
@@ -2854,19 +2836,45 @@
         : "";
       const rs = h.rising_star;
       const up = rs && rs.delta >= 0;
-      const bestValue = h.best_player
-        ? `<span class="hl-value">${num1(h.best_player.score)}<span class="hl-unit">${t("common.points_word")}</span></span>`
-        : "";
+      const bp = h.best_player;
+      // Başlık kartı: solda haftanın oyuncusu (ad + puan), sağda yıldız rukisi.
+      // d null ise dokunma hedefi üretilmez: <button> yerine soluk <div> çizilir.
+      const half = (cls, label, d, nameCls, figHtml) => d
+        ? `<button type="button" class="hl2-half ${cls}" data-player="${d.player_id}">
+             <span class="k2-lbl">${label}</span>
+             <span class="${nameCls}">${esc(d.display_name)}</span>
+             <span class="p2-riot">${t("highlights.in_window", { n: d.matches_in_window })}</span>
+             ${figHtml}
+           </button>`
+        : `<div class="hl2-half ${cls} hl-none"><span class="k2-lbl">${label}</span>
+             <span class="${nameCls}">—</span>
+             <span class="p2-riot">${t("highlights.no_window_matches")}</span></div>`;
+      // Rol kutusu: etiket sözlükteki rol adıdır; d null ise o rolde pencerede kimse oynamamıştır.
+      const roleTile = (role, d) => {
+        const lbl = `<span class="k2-lbl hl2-rl">${posIconHtml(role, "", "hl2-ico")}${roleName(role)}</span>`;
+        return d
+          ? `<button type="button" class="p2-tile hl2-role" data-player="${d.player_id}">${lbl}
+               <span class="p2-tv"><span class="p2-txt">${esc(d.display_name)}</span></span>
+               <span class="p2-ts"><b class="hl2-sc">${num1(d.score)}</b> · ${t("common.n_matches", { n: d.matches_in_window })}</span>
+             </button>`
+          : `<div class="p2-tile hl2-role hl-none">${lbl}<span class="p2-tv">—</span>
+               <span class="p2-ts">${t("highlights.role_not_played")}</span></div>`;
+      };
       box.innerHTML = head +
-        hlCard("hero", t("highlights.best_player"), h.best_player, bestValue) +
-        hlCard("rising", t("highlights.rising_star"), rs,
-          rs ? `<span class="hl-value delta ${up ? "up" : "down"}">${fmtDelta2(rs.delta)}</span>` : "") +
-        `<section class="prof-section">
-           <div class="ps-head">
-             <h3 class="ps-title">${t("highlights.role_bests")}</h3>
+        `<header class="p2-head hl2-head"><div class="p2-top">` +
+          half("hl2-main", t("highlights.best_player"), bp, "p2-name",
+            bp ? `<span class="p2-figs"><span class="p2-fig p2-fig-score"><b>${num1(bp.score)}</b>` +
+                 `<span class="k2-lbl">${t("common.points_word")}</span></span></span>` : "") +
+          half("hl2-side", t("highlights.rising_star"), rs, "hl2-nm",
+            rs ? `<span class="p2-figs"><span class="p2-fig hl2-delta"><b class="delta ${up ? "up" : "down"}">${fmtDelta2(rs.delta)}</b>` +
+                 `<span class="k2-lbl">${t("common.points_word")}</span></span></span>` : "") +
+        `</div></header>` +
+        `<section class="k2-sec">
+           <div class="k2-sec-hd">
+             <h3>${t("highlights.role_bests")}</h3>
              <button type="button" id="btn-map-from-hl" class="map-link">${t("highlights.map_link")}</button>
            </div>
-           <div class="hl-roles">${ROLES.map(r => hlRoleCard(r, roles[r])).join("")}</div>
+           <div class="p2-head p2-flat"><div class="p2-stats hl2-roles">${ROLES.map(r => roleTile(r, roles[r])).join("")}</div></div>
          </section>` +
         nemesisSection(n);
 
@@ -6422,7 +6430,8 @@
   // Rating'ler gruplar arasında ASLA toplanmaz/ortalanmaz: her grubun puanı
   // yalnız kendi kartında durur; kaidedeki toplamlar rating DIŞIdır (totals).
   // Görsel dil TÜRETİLMİŞTİR, kopya render yoktur:
-  //   kaide → grup profilinin k2-hero/k2-cap/k2-nb blokları,
+  //   başlık kartı → grup profilinin p2- kalıbı (p2-head / p2-tile / p2-fig),
+  //     vitrin rozetleri başlık kartının içindeki bantta,
   //   rozetler → badgeCard (pb- madalyon kartı) + openBadgeTip,
   //   ince maç kartı → Geçmiş'in portre/rol/KDA/delta parçaları + mbItemsHtml (build),
   //   açılan detay → matchDetailHtml + bindBuildTips (maç detay ekranının kendisi).
@@ -6518,31 +6527,48 @@
   function spHeroHtml(p) {
     const tot = p.totals || {};
     const played = tot.matches_played || 0;
+    const wins = Number(tot.wins) || 0, losses = Number(tot.losses) || 0;
     const k = tot.kda;
-    const nb = (label, value) =>
-      `<div class="k2-nb"><span class="k2-lbl">${label}</span><span class="k2-nb-v">${value}</span></div>`;
+    const own = spIsOwn();
+    const tile = (label, value, sub, cls) =>
+      `<div class="p2-tile${cls ? " " + cls : ""}"><span class="k2-lbl">${label}</span>` +
+      `<span class="p2-tv">${value}</span><span class="p2-ts">${sub || ""}</span></div>`;
+    const wr = played ? Math.round((wins / played) * 100) : null;
     const champs = (tot.top_champions || []).map(c =>
       `<li class="sp-champ">${ddIconHtml(champIconSrc(c.champion), champPh(c.champion), "champ")}` +
       `<span class="sp-champ-nm">${esc(c.champion)}</span>` +
       `<span class="sp-champ-n">${esc(t("sysprofile.champ_line", { n: c.games, w: c.wins }))}</span></li>`).join("");
-    return `<header class="k2-hero sp-hero"><div class="k2-hero-in">
-        <div class="k2-cap">
-          <span class="k2-lbl">${esc(t("sysprofile.kicker"))}</span>
-          <h2 class="k2-cap-nm${spIsOwn() ? " ac-me" : ""}">${esc(p.display_name || t("sysprofile.no_name"))}${spIsOwn() ? acMeSr() : ""}</h2>
-          ${(p.riot_ids || []).length ? `<span class="k2-riot">${(p.riot_ids || []).map(esc).join(" · ")}</span>` : ""}
+    // Vitrin: en çok 6 rozet, başlık kartının içinde tam genişlik bir bant.
+    const sc = p.showcase || {};
+    const badges = (sc.badges || []).filter(b => b && BADGE_KEYS.indexOf(b.key) !== -1);
+    const editBtn = own && !sp.editing
+      ? `<button type="button" class="cp-btn sp-edit" data-sp="edit">${esc(t("sysprofile.edit_btn"))}</button>` : "";
+    const band = badges.length || own
+      ? `<div class="sp2-band"><div class="sp2-band-hd"><span class="k2-lbl">${esc(t("sysprofile.showcase_title"))}</span>${editBtn}</div>` +
+        (badges.length
+          ? `<div class="pb-plinth sp-badges sp2-plinth" data-badges="shown">${badges.map((b, i) => spBadgeCellHtml(b, i)).join("")}</div>`
+          : `<p class="ps-empty">${esc(t("sysprofile.showcase_empty_own"))}</p>`) + `</div>`
+      : "";
+    return `<header class="p2-head sp2-head">
+        <div class="p2-top">
+          <div class="p2-id">
+            <span class="k2-lbl">${esc(t("sysprofile.kicker"))}</span>
+            <h2 class="p2-name${own ? " ac-me" : ""}">${esc(p.display_name || t("sysprofile.no_name"))}${own ? acMeSr() : ""}</h2>
+            ${(p.riot_ids || []).length ? `<span class="p2-riot">${(p.riot_ids || []).map(esc).join(" · ")}</span>` : ""}
+          </div>
+          <p class="sp2-note">${esc(t("sysprofile.totals_note"))}</p>
         </div>
-        <div class="sp-nbs">
-          ${nb(t("profile.nb_matches"), played ? String(played) : "—")}
-          ${nb(t("profile.nb_wl"), played
-            ? `<span class="k2-g">${Number(tot.wins) || 0}</span><span class="k2-sep">/</span>` +
-              `<span class="k2-m">${Number(tot.losses) || 0}</span>` : "—")}
-          ${nb(t("profile.card_kda"), k
-            ? `${num2(k.ratio)}<small>${num1(k.k)}/${num1(k.d)}/${num1(k.a)}</small>` : "—")}
+        ${band}
+        <div class="p2-stats">
+          ${tile(t("profile.nb_matches"), played ? String(played) : "—",
+            played ? `<span class="k2-g">${t("profile.p2_wins", { n: wins })}</span> · <span class="k2-m">${t("profile.p2_losses", { n: losses })}</span>` : "")}
+          ${tile(t("profile.nb_winrate"), wr != null ? t("common.percent", { n: wr }) : "—",
+            wr != null ? `<span class="p2-bar" aria-hidden="true"><i style="width:${wr}%"></i></span>` : "")}
+          ${tile(t("profile.card_kda"), k ? num2(k.ratio) : "—", k ? `${num1(k.k)} / ${num1(k.d)} / ${num1(k.a)}` : "")}
+          ${champs ? `<div class="p2-tile sp2-wide"><span class="k2-lbl">${esc(t("sysprofile.top_champions"))}</span>` +
+            `<ul class="sp-champ-list">${champs}</ul></div>` : ""}
         </div>
-        ${champs ? `<div class="sp-champs"><span class="k2-lbl">${esc(t("sysprofile.top_champions"))}</span>` +
-          `<ul class="sp-champ-list">${champs}</ul></div>` : ""}
-        <p class="sp-note-total">${esc(t("sysprofile.totals_note"))}</p>
-      </div><div class="k2-floor"></div></header>`;
+      </header>`;
   }
 
   // ── Grup kartları: sıra, puan, maç, G/M, KDA — rating yalnız kendi kartında ──
@@ -6552,10 +6578,11 @@
     const r = g.rating || {};
     const inner =
       `<span class="sp-g-top"><span class="sp-g-lbl">${esc(g.label || g.name)}</span>` +
-      `<span class="sp-g-rank">${esc(t("sysprofile.rank", { rank: g.rank == null ? "—" : g.rank, of: g.of == null ? "—" : g.of }))}</span></span>` +
-      `<span class="sp-g-nm">${esc(g.display_name || "")}</span>` +
-      `<span class="sp-g-score"><b>${typeof r.score === "number" ? fmtRating(r.score) : "—"}</b>` +
-      `<span class="k2-sc-u">${esc(t("common.points_word"))}</span></span>` +
+      `<span class="sp-g-nm">${esc(g.display_name || "")}</span></span>` +
+      `<span class="p2-figs"><span class="p2-fig p2-fig-score"><b>${typeof r.score === "number" ? fmtRating(r.score) : "—"}</b>` +
+      `<span class="k2-lbl">${esc(t("common.points_word"))}</span></span>` +
+      `<span class="p2-fig p2-fig-rank"><b>#${g.rank == null ? "—" : g.rank}<small> / ${g.of == null ? "—" : g.of}</small></b>` +
+      `<span class="k2-lbl">${esc(t("profile.p2_rank"))}</span></span></span>` +
       `<span class="sp-g-meta">${esc(t("common.n_matches", { n: g.matches_played || 0 }))} · ` +
       `<span class="k2-g">${Number(g.wins) || 0}</span>/<span class="k2-m">${Number(g.losses) || 0}</span> · ` +
       `${esc(t("profile.card_kda"))} ${k ? `${num2(k.ratio)} <small>${num1(k.k)}/${num1(k.d)}/${num1(k.a)}</small>` : "—"}</span>`;
@@ -6588,26 +6615,21 @@
     return `<div class="sp-badge"${attrs || ""} data-i="${i}">${badgeCard(spBadgeView(b))}` +
       `<span class="sp-badge-grp">${esc(b.group_label || b.group || "")}</span></div>`;
   }
+  // Profil kalıbı: vitrin rozetleri başlık kartındadır (spHeroHtml). Burada yalnız
+  // düzenleyici (açıksa) ve sabitlenen maç bölümünün yeri kalır.
   function spShowcaseHtml(p) {
-    const sc = p.showcase || {};
-    const badges = (sc.badges || []).filter(b => b && BADGE_KEYS.indexOf(b.key) !== -1);
-    const own = spIsOwn();
-    const editBtn = own && !sp.editing
-      ? `<button type="button" class="cp-btn" data-sp="edit">${esc(t("sysprofile.edit_btn"))}</button>` : "";
-    const list = badges.length
-      ? `<div class="pb-grid sp-badges" data-badges="shown">${badges.map((b, i) => spBadgeCellHtml(b, i)).join("")}</div>`
-      : `<p class="ps-empty">${esc(t(own ? "sysprofile.showcase_empty_own" : "sysprofile.showcase_empty"))}</p>`;
-    return `<section class="k2-sec"><div class="k2-sec-hd"><h3>${esc(t("sysprofile.showcase_title"))}</h3>${editBtn}</div>` +
-      (sp.editing ? spEditorHtml() : list) +
-      `<div id="sp-pinned"></div></section>`;
+    const ed = sp.editing
+      ? `<section class="k2-sec"><div class="k2-sec-hd"><h3>${esc(t("sysprofile.edit_btn"))}</h3></div>${spEditorHtml()}</section>` : "";
+    return ed + `<section class="k2-sec" id="sp-pinned" hidden></section>`;
   }
 
   function spRenderPinned() {
     const box = $("#sp-pinned");
     if (!box) return;
     const pm = sp.prof && sp.prof.showcase && sp.prof.showcase.pinned_match;
-    if (!pm || !sp.pinItem) { box.innerHTML = ""; return; }
-    box.innerHTML = `<h4 class="sp-sub">${esc(t("sysprofile.pinned_title"))}</h4>` +
+    if (!pm || !sp.pinItem) { box.innerHTML = ""; box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `<div class="k2-sec-hd"><h3>${esc(t("sysprofile.pinned_title"))}</h3></div>` +
       `<ul class="mr-list">${spCardHtml(sp.pinItem, "pin")}</ul>`;
     spAfterRender(box);
   }
@@ -6747,7 +6769,7 @@
     const pinned = !!(pm && pm.group === it.group && pm.match_id === it.match_id);
     const pinBtn = spIsOwn() && where !== "pin"
       ? `<button type="button" class="sp-pin${pinned ? " on" : ""}" data-sp="pin" data-key="${esc(key)}"` +
-        ` aria-pressed="${pinned}">${esc(t(pinned ? "sysprofile.unpin_btn" : "sysprofile.pin_btn"))}</button>` : "";
+        ` title="${esc(t(pinned ? "sysprofile.unpin_btn" : "sysprofile.pin_btn"))}" aria-pressed="${pinned}">${esc(t(pinned ? "sysprofile.unpin_btn" : "sysprofile.pin_btn"))}</button>` : "";
     return matchRowHtml(mrFromProfileItem(it, sp.prof ? sp.prof.profile_id : null), {
       open: !!open, panelId: `sp-d-${where}-${it.group}-${Number(it.match_id)}`,
       detailHtml: open ? spDetailHtml(it, open) : "", extraHtml: pinBtn,

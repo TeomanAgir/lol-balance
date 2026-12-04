@@ -87,30 +87,32 @@ def test_group_profile_names_go_to_group_profile_keeping_back_chain():
 # ── A2) Kaide (5.a) + simge dugme (5.b) ─────────────────────────
 
 
-def test_banner_left_three_rows_and_fav_item_on_the_right():
+def test_banner_tiles_order_and_fav_item_last():
+    # [Profil kalibi 2026-12-04] 5.a'nin icerigi eş kutulara tasindi: mac (G/M alt
+    # satirda) → oran → KDA → koridor → karakter → (varsa) favori esya.
     prof = fn_body("function profileHtml(s)")
-    left = prof[prof.index("const left ="):prof.index("const right =")]
-    # 1) mac + G/M ayni blok, 2) oran, 3) KDA — bu sirayla
-    i1 = left.index('t("profile.nb_matches_wl")')
-    i2 = left.index('t("profile.nb_winrate")')
-    i3 = left.index('t("profile.card_kda")')
-    assert i1 < i2 < i3
-    assert "k2-g" in left and "k2-m" in left
-    right = prof[prof.index("const right ="):prof.index("const head =")]
-    assert right.index("favItemNb(fi)") < right.index('t("profile.card_role")') < right.index('t("profile.card_champion")')
-    assert '(fi ? favItemNb(fi) : "")' in right   # veri yoksa blok cizilmez (eski kural)
-    fi = fn_body("function favItemNb(x)")
-    for k in ("itemIconSrc(id)", "esc(itemName(id))", 'profile.fav_item_matches'):
-        assert k in fi, k
+    tiles = prof[prof.index("const tiles = ["):prof.index("const head =")]
+    order = ['t("profile.nb_matches")', 't("profile.nb_winrate")', 't("profile.card_kda")',
+             't("profile.card_role")', 't("profile.card_champion")', 't("profile.card_fav_item")']
+    idx = [tiles.index(k) for k in order]
+    assert idx == sorted(idx)
+    assert "k2-g" in tiles and "k2-m" in tiles
+    assert "if (fi) {" in tiles   # veri yoksa kutu cizilmez (eski kural)
+    for k in ("itemIconSrc(iid)", "esc(itemName(iid))", "profile.fav_item_matches"):
+        assert k in tiles, k
+    assert "function favItemNb(" not in APP   # eski rakam blogu kalkti
 
 
-def test_banner_narrow_screen_stacks_and_long_item_names_truncate():
-    m = re.search(r"@media \(max-width: 480px\) \{\s*\.k2-stage \{ grid-template-columns: minmax\(0, 1fr\); \}", CSS)
-    assert m
-    nm = css_block(".k2-nb-v .k2-txt.k2-fi-nm")
-    assert "min-width: 0;" in nm and "text-overflow: ellipsis;" in nm
-    # .dd-ico (width:100%) sonra tanimli → secici daha ozgul olmali
-    assert ".k2-nb-v .dd-ico.k2-fi-ico" in CSS
+def test_banner_narrow_screen_stacks_and_long_names_truncate():
+    # Dar sutunda (<600px) baslik tek sutuna iner, vitrin ada'nin altina gecer.
+    narrow = CSS[CSS.index("@container main (max-width: 599px) {\n  .p2-top"):]
+    narrow = narrow[:narrow.index("\n}\n")]
+    assert ".p2-top { grid-template-columns: minmax(0, 1fr);" in narrow
+    assert "border-top: 1px solid var(--line)" in narrow   # .p2-show ustte cizgiyle ayrilir
+    # Uzun esya / karakter adi kutuyu tasirmaz: kirpilir.
+    txt = css_block(".p2-txt")
+    assert "min-width: 0;" in txt and "text-overflow: ellipsis;" in txt and "white-space: nowrap;" in txt
+    assert "min-width: 0;" in css_block(".p2-tile")
 
 
 def test_sysprofile_button_is_an_icon_with_accessible_name():
@@ -244,7 +246,7 @@ def test_match_detail_shows_every_players_delta_once():
 # ── E) i18n + mock ──────────────────────────────────────────────
 
 NEW_KEYS = {
-    "profile.matches_title", "profile.matches_empty", "profile.matches_more", "profile.nb_matches_wl",
+    "profile.matches_title", "profile.matches_empty", "profile.matches_more",
     "sysprofile.f_aria", "sysprofile.f_champion", "sysprofile.f_champion_ph", "sysprofile.f_result",
     "sysprofile.f_position", "sysprofile.f_all", "sysprofile.f_kda", "sysprofile.f_kda_ph",
     "sysprofile.f_kda_invalid", "sysprofile.f_sort", "sysprofile.sort_newest", "sysprofile.sort_oldest",
