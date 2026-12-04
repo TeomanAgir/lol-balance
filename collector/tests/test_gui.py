@@ -682,12 +682,12 @@ def test_window_smoke(monkeypatch):
         app.state.finish()
         app.refresh_buttons()
 
-        # sarı bant YOK: yeni sürüm BAĞLANTI bölümündeki sürüm satırında (İndir bağlantısı)
-        version = app.connection_rows()[-1]
-        assert version.link is False
+        # sarı bant YOK: yeni sürüm BAĞLANTI bölümünde (sürüm satırı + Güncelle düğmesi)
+        assert not app.update_panel().visible
         app.show_update(gui.UpdateInfo(version="9.9.9"))
         version = app.connection_rows()[-1]
-        assert "9.9.9" in version.value and version.link is True
+        assert "9.9.9" in version.value
+        assert "9.9.9" in app.update_panel().primary
         assert not hasattr(app, "update_bar")
     finally:
         app.shutdown()

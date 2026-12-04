@@ -270,8 +270,6 @@ class ConnectionRow:
     label: str
     value: str
     tone: str
-    #: Tıklanınca indirme sayfası açılır (yalnız yeni sürüm satırı).
-    link: bool = False
 
 
 def connection_rows(
@@ -303,9 +301,10 @@ def connection_rows(
         TONE_BRASS if pending else TONE_MUTED,
     )
     if update_version:
+        # yeni sürüm: satır yalnız bilgi verir; eylem altındaki güncelleme panelindedir
         version_row = ConnectionRow(
             msg("gui.conn.version"), msg("gui.conn.new_version", version=update_version),
-            TONE_BRASS, link=True,
+            TONE_BRASS,
         )
     elif update_checked:
         version_row = ConnectionRow(
@@ -314,6 +313,98 @@ def connection_rows(
     else:
         version_row = ConnectionRow(msg("gui.conn.version"), version, TONE_MUTED)
     return [client, server_row, pending_row, version_row]
+
+
+# --- kendi kendini güncelleme paneli (CHANGE_REQUESTS 2026-12-04) ------------------------ #
+
+UPDATE_NONE = "none"  # yeni sürüm yok: panel gizli
+UPDATE_OFFER = "offer"  # "Yeni sürüm X — Güncelle" düğmesi
+UPDATE_CONFIRM = "confirm"  # sayfa içi kısa onay (yerel popup YOK)
+UPDATE_DOWNLOADING = "downloading"  # ilerleme + İptal
+UPDATE_RESTARTING = "restarting"  # kuruldu, pencere kapanıyor
+UPDATE_ERROR = "error"  # kısa mesaj + "Elle indir"
+
+#: `selfupdate` hata kodu → metin anahtarı (anahtarlar düz metin: ölü anahtar testi görür).
+UPDATE_ERROR_KEYS = {
+    "bad_version": "gui.update.error.bad_version",
+    "not_newer": "gui.update.error.not_newer",
+    "not_frozen": "gui.update.error.not_frozen",
+    "no_permission": "gui.update.error.no_permission",
+    "network": "gui.update.error.network",
+    "bad_source": "gui.update.error.bad_source",
+    "too_large": "gui.update.error.too_large",
+    "bad_checksum": "gui.update.error.bad_checksum",
+    "mismatch": "gui.update.error.mismatch",
+    "cancelled": "gui.update.cancelled",
+    "replace": "gui.update.error.replace",
+    "launch": "gui.update.error.launch",
+}
+#: Panelde düğmenin üstünde gösterilen notlar (iş çalışırken / iptal sonrası).
+UPDATE_NOTE_KEYS = {
+    "busy_live": "gui.update.busy_live",
+    "busy_job": "gui.update.busy_job",
+    "cancelled": "gui.update.cancelled",
+}
+
+_MB = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class UpdatePanel:
+    visible: bool
+    text: str = ""  # açıklama/ilerleme/hata (boş = gizli)
+    tone: str = TONE_MUTED
+    primary: str = ""  # ana düğme metni (boş = yok)
+    secondary: str = ""  # ikincil düğme (Vazgeç / İptal / Kapat)
+    manual_link: bool = False  # "Elle indir" bağlantısı
+    progress: Optional[float] = None  # 0..1 ilerleme çubuğu (None = yok)
+
+
+def update_error_text(code: Optional[str]) -> str:
+    return msg(UPDATE_ERROR_KEYS.get(code or "", "gui.update.error.network"))
+
+
+def update_progress_text(done: int, total: Optional[int]) -> tuple[str, Optional[float]]:
+    """`İndiriliyor… %42 (6.3 / 15.0 MB)`; toplam bilinmiyorsa yalnız MB."""
+    done_mb = f"{max(0, done) / _MB:.1f}"
+    if total and total > 0:
+        fraction = min(1.0, max(0.0, done / total))
+        return msg("gui.update.progress", percent=int(fraction * 100), done=done_mb,
+                   total=f"{total / _MB:.1f}"), fraction
+    return msg("gui.update.progress_unknown", done=done_mb), None
+
+
+def update_panel(
+    phase: str,
+    *,
+    version: Optional[str],
+    frozen: bool,
+    note: Optional[str] = None,
+    error: Optional[str] = None,
+    done: int = 0,
+    total: Optional[int] = None,
+) -> UpdatePanel:
+    """BAĞLANTI bölümündeki güncelleme panelinin ne göstereceği (saf)."""
+    if not version or phase == UPDATE_NONE:
+        return UpdatePanel(visible=False)
+    if phase == UPDATE_CONFIRM:
+        return UpdatePanel(True, msg("gui.update.confirm", version=version), TONE_TEXT,
+                           primary=msg("gui.update.confirm_yes"),
+                           secondary=msg("gui.update.confirm_no"))
+    if phase == UPDATE_DOWNLOADING:
+        text, fraction = update_progress_text(done, total)
+        return UpdatePanel(True, text, TONE_TEXT, secondary=msg("gui.update.cancel"),
+                           progress=fraction if fraction is not None else 0.0)
+    if phase == UPDATE_RESTARTING:
+        return UpdatePanel(True, msg("gui.update.restarting"), TONE_GREEN, progress=1.0)
+    if phase == UPDATE_ERROR:
+        return UpdatePanel(True, update_error_text(error), TONE_RED,
+                           secondary=msg("gui.update.dismiss"), manual_link=True)
+    # UPDATE_OFFER: kaynaktan çalışırken düğme yalnız sürüm sayfasını açar
+    label = msg("gui.update.offer" if frozen else "gui.update.offer_page", version=version)
+    note_text = msg(UPDATE_NOTE_KEYS[note]) if note in UPDATE_NOTE_KEYS else ""
+    tone = TONE_BRASS if note in ("busy_live", "busy_job") else TONE_MUTED
+    return UpdatePanel(True, note_text, tone, primary=label)
 
 
 def client_running(lol_dir: Optional[Path]) -> Optional[bool]:

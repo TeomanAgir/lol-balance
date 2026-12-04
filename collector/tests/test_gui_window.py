@@ -175,7 +175,8 @@ def test_connection_rows():
                                  update_checked=True)
     assert rows[0].value == "kapalı" and rows[1].value == "giriş gerekli"
     assert rows[2].tone == model.TONE_BRASS
-    assert rows[3].link and "0.6.0" in rows[3].value and "indir" in rows[3].value
+    # yeni sürüm satırı yalnız bilgi verir; eylem güncelleme panelinde (test_selfupdate*)
+    assert rows[3].value == "yeni sürüm 0.6.0" and rows[3].tone == model.TONE_BRASS
     unknown = model.connection_rows(client_open=None, server=model.SERVER_UNKNOWN,
                                     expired=False, pending=0, version="0.5.0",
                                     update_version=None, update_checked=False)
