@@ -187,7 +187,9 @@ def test_system_profile_has_a_single_entry_point():
     assert 'aria-disabled="true"' in btn
     bind = fn_body("function acBindSysProfileBtn(box)")
     assert 'openSystemProfile(Number(btn.dataset.profile))' in bind
-    assert 't("account.not_registered")' in bind
+    # kayitsiz oyuncu: uyari sayfanin bildirim kutusuyla (baslik duzenine yazi eklenmez)
+    assert 'toast(t("account.not_registered"), "warn")' in bind
+    assert "ac-sysprof-note" not in btn and "ac-sysprof-note" not in CSS
     assert "${acSysProfileBtnHtml(s.profile_id)}" in APP
 
 

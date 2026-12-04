@@ -176,8 +176,8 @@ def test_wide_sizes_follow_the_mockup():
 def test_container_tiers():
     assert "--mb-champ: 48px;" in MID and "--mb-big: 16px;" in MID
     assert "--mb-champ: 40px;" in NARROW and "--mb-big: 15px;" in NARROW
-    assert "flex-wrap: wrap;" in NARROW   # ad ve K/D/A sarar
-    assert ".mb-pl-top > .md-name { max-width: 100%; }" in NARROW
+    # dar kademede ad tam satir (kirpilir), K/D/A + delta alt satirda ic kenara yasli
+    assert "flex-wrap: wrap;" in NARROW and "flex: 1 0 100%;" in NARROW
     assert "flex-direction: column;" in TINY   # 320px: portre ustte
 
 

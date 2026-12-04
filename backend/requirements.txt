@@ -1,4 +1,7 @@
 fastapi>=0.115,<1
+# opentelemetry-api 1.46.0 (2026-12-04) fastapi 0.165.1 ile uyumsuz: her istekte
+# "get_logger() takes 1 positional argument" hatasi. FastAPI uyumlu surum cikarinca kaldir.
+opentelemetry-api<1.46
 uvicorn[standard]>=0.30,<1
 python-dotenv>=1.0,<2
 # Rating paketi (Agent 3) — yereldeki backend/rating dizininden kurulur:

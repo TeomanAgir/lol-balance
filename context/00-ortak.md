@@ -95,7 +95,7 @@ biner) · karar günlüğü `docs/CHANGE_REQUESTS.md`
 - Deterministiklik esastır: eşitlik kırılımları contract'ta tanımlanır; testler
   bit-bit eşitlik kanıtlayabilmelidir (replay == incremental gibi).
 - Test tabanları (2026-12-04, arayüz v2 sonrası): rating 179 · backend 1034 · collector 830
-  · webui 355 (`pytest webui/tests`, backend venv'iyle; 5 davranış testi node ister, yoksa atlanır). (Arayüz turu 2. dilim sonrası 1000 / 257,
+  · webui 360 (`pytest webui/tests`, backend venv'iyle; 5 davranış testi node ister, yoksa atlanır). (Arayüz turu 2. dilim sonrası 1000 / 257,
   1. dilim sonrası 901 / 223; collector 0.5.0 arayüzü öncesi 648 idi.)
   GÖREV 39 sonrası backend 759 idi.
   Önceki taban 2026-08-20:

@@ -2572,20 +2572,23 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
 .mb-pl-top {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  width: 100%;  /* gövde sütununu doldurur → ad kalan yeri alabilir (sabit K/D/A konumu) */
   max-width: 100%;
 }
 .mb-pl.red .mb-pl-top { flex-direction: row-reverse; }
 /* Ad: kırpılır (ellipsis, .md-name-btn > .md-name-txt); K/D/A ve delta KIRPILMAZ. */
 .mb-pl-top > .md-name {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   font-size: var(--mb-big);
   font-weight: 700;
 }
 .mb-kda {
   flex: none;
+  display: inline-flex;
+  align-items: baseline;
   font-family: var(--display);
   font-size: var(--mb-big);
   font-weight: 700;
@@ -2593,9 +2596,18 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   white-space: nowrap;
   color: var(--text);
 }
-.mb-sl { color: var(--muted); font-weight: 400; margin: 0 0.25em; }
+.mb-sl { color: var(--muted); font-weight: 400; margin: 0 0.15em; }
 .mb-d { color: var(--mb-red-txt); }
-.mb-pl-top > .md-delta { flex: none; font-size: 12px; }
+/* SABİT KONUM: ad kalan yeri alır (flex 1 1 0), K/D/A + delta iç kenara (koridor
+   sütununa) yaslanır. K, D, A ve delta sabit genişlikli hücrelerdir: eğik çizgiler
+   satırlar arasında alt alta durur, adın uzunluğu hiçbir şeyi kaydırmaz. Hücre
+   genişliği --mb-big'e bağlı (ch = tabular rakam): 2 hane sığar, 3 hane taşmadan
+   ortalanır. */
+.mb-k, .mb-d, .mb-a { display: inline-block; width: 2ch; text-align: center; }
+/* eğik çizgilere göre hizalı tablo: K sağa, A sola yaslı, D ortalı (" 7 / 4 / 5", "12 / 3 / 14") */
+.mb-k { text-align: right; }
+.mb-a { text-align: left; }
+.mb-pl-top > .md-delta { flex: none; box-sizing: border-box; width: 2.9em; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mb-graph .delta.down { color: var(--mb-red-txt); }
 .mb-items { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 3px; }
 .mb-pl .mb-items { flex: 0 1 auto; max-width: 100%; }
@@ -2696,24 +2708,37 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
    yukarıdaki viewport kurallarıyla bugünküyle aynı kalır):
    ≥760px  geniş: portre 60px, ad/K/D/A 18px, rol sütunu 64px (maket ölçüleri)
    520–759 orta : portre 48px, ad/K/D/A 16px, rol sütunu 40px
-   <520px  dar  : portre 40px, ad/K/D/A 15px, ad ile K/D/A SARAR (alt alta),
-                  eşyalar sarar, rol sütunu 28px
-   <300px  (320px viewport): portre hücrenin ÜSTÜNE çıkar → K/D/A gövdeye sığar.
+   <520px  dar  : portre 40px, ad/K/D/A 15px, ad TAM satır (kırpılır), K/D/A +
+                  delta ALT satırda iç kenara yaslı (sabit hücreler), eşyalar
+                  sarar, rol sütunu 28px
+   <300px  (320px viewport): portre hücrenin ÜSTÜNE çıkar; hücreler daralır.
    Her kademede iki yan sütun minmax(0, 1fr): yatay taşma yok. */
 @container mbgraph (max-width: 759px) {
   .mb-row { --mb-champ: 48px; --mb-big: 16px; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); }
   .mb-pl { gap: 10px; }
-  .mb-pl-top { gap: 8px; }
+  .mb-pl-top { gap: 6px; }
   .mb-pl-body { gap: 6px; }
 }
 @container mbgraph (max-width: 519px) {
   .mb-row { --mb-champ: 40px; --mb-big: 15px; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); column-gap: 4px; }
   .mb-pl { gap: 6px; }
-  .mb-pl-top { flex-wrap: wrap; row-gap: 2px; column-gap: 6px; }
-  .mb-pl-top > .md-name { max-width: 100%; }
   .mb-pl-body { gap: 5px; }
+  .mb-pl-top > .md-delta { width: 2.9em; font-size: 11px; }
+  /* ad kendi satırına çıkar (tam genişlik, kırpılır); K/D/A + delta ALT satırda
+     iç kenara yaslanır — sabit hücreler olduğu için konum yine satırdan satıra aynı.
+     (K/D/A yoksa delta kendisi iç kenara yaslanır.) */
+  .mb-pl-top { gap: 4px; flex-wrap: wrap; row-gap: 2px; }
+  .mb-pl-top > .md-name { flex: 1 0 100%; max-width: 100%; }
+  .mb-pl-top > .mb-kda,
+  .mb-pl-top > .md-name + .md-delta { margin-left: auto; }
+  .mb-pl.red .mb-pl-top > .mb-kda,
+  .mb-pl.red .mb-pl-top > .md-name + .md-delta { margin-left: 0; margin-right: auto; }
 }
 @container mbgraph (max-width: 299px) {
+  /* gövde ~100px: K/D/A + delta tek alt satıra sığsın diye hücreler daralır */
+  .mb-pl-top { gap: 2px; }
+  .mb-k, .mb-d, .mb-a { width: 1.8ch; }
+  .mb-pl-top > .md-delta { width: 2.9em; }
   .mb-pl, .mb-pl.red { flex-direction: column; align-items: flex-start; }
   .mb-pl.red { align-items: flex-end; }
   .mb-pl > .mb-champ { align-self: auto; }
@@ -4064,8 +4089,6 @@ main.pa-wide { max-width: 1080px; }
 .ac-sysprof-btn.ac-off { opacity: 0.5; cursor: not-allowed; border-color: var(--brass-dim); box-shadow: none; }
 .ac-sysprof-btn.ac-off:hover { color: var(--brass-hi); border-color: var(--brass-dim); box-shadow: none; transform: none; }
 .ac-sysprof { display: grid; justify-items: center; gap: 4px; margin-top: 12px; }
-.ac-sysprof-note { font-size: 12px; color: var(--muted); }
-.ac-sysprof-note:empty { display: none; }
 
 /* Hesabım */
 .ac-sec {
@@ -4466,8 +4489,10 @@ select.spf-input { cursor: pointer; }
   border-radius: 12px 12px 0 0;
 }
 .p2-id { min-width: 0; }
-.p2-name-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.p2-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
 .p2-name {
+  /* satır flex-wrap: ad içeriği kadar yer tutar, düğme sığmazsa ALT SATIRA iner;
+     ad harf harf ancak tek başına satırdan uzunsa kırılır (anywhere son çare) */
   min-width: 0;
   font-family: var(--display);
   font-size: clamp(30px, 6.4cqw, 44px);

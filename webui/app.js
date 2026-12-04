@@ -4273,6 +4273,9 @@
   // BUILD K/D/A (UI CHANGES v2 madde 2, "B — İki satır, büyük portre"): başlık
   // yazı tipinde büyük sayı; eğik çizgiler soluk/ince, ÖLÜM sayısı AYRI öğedir
   // (kırmızı metin tonu). k/d/a'dan biri null → hiç basılmaz (kdaText kuralı).
+  // Puan değişimi HÜCRESİ sabit genişliklidir (CSS .md-delta); değişim yoksa
+  // (bekleyen maç vb.) boş yer tutucu basılır → K/D/A yerinden oynamaz.
+  const MB_DELTA_PH = `<span class="md-delta mb-delta-ph" aria-hidden="true"></span>`;
   function mbKdaHtml(stats) {
     if (!kdaText(stats)) return "";
     const sl = `<span class="mb-sl">/</span>`;
@@ -4295,7 +4298,7 @@
       mbChampHtml(p.champion) +
       `<div class="mb-pl-body">` +
         `<div class="mb-pl-top">${mdNameHtml(side, p.player_id, name)}` +
-          `${mbKdaHtml(p.stats)}${mdDeltaHtml(mdDeltaOf(p, pend))}</div>` +
+          `${mbKdaHtml(p.stats)}${mdDeltaHtml(mdDeltaOf(p, pend)) || MB_DELTA_PH}</div>` +
         mbItemsHtml(p.items) +
       `</div></div>`;
   }
@@ -7329,14 +7332,14 @@
     return `<div class="ac-sysprof"><button type="button" class="ac-sysprof-btn${has ? "" : " ac-off"}"` +
       (has ? ` data-profile="${Number(pid)}"` : ` aria-disabled="true"`) +
       ` aria-label="${label}" title="${label}">${AC_SYSPROF_ICON}</button>` +
-      `<p class="ac-sysprof-note" role="status"></p></div>`;
+      `</div>`;
   }
   function acBindSysProfileBtn(box) {
     const btn = box.querySelector(".ac-sysprof-btn");
     if (!btn) return;
     btn.addEventListener("click", () => {
       if (btn.dataset.profile) { openSystemProfile(Number(btn.dataset.profile)); return; }
-      box.querySelector(".ac-sysprof-note").textContent = t("account.not_registered");
+      toast(t("account.not_registered"), "warn");  // başlık düzenini bozmaz (sayfanın bildirim kutusu)
     });
   }
 

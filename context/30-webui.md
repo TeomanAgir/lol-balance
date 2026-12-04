@@ -96,7 +96,8 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
   çubuk yeniden kurulmaz (`spSyncBar`), yalnız liste çizilir; imleç üretildiği sorguyla (`sp.q`)
   gider, yarışta yalnız son istek çizilir (`sp.seq`).
 - **Grup profili başlığı:** aşağıdaki "Profil kalıbı" bölümüne bak (eski aynalı iki sütunlu banner
-  KALKTI). Sistem profili düğmesi simgedir (`aria-label` = `account.sysprofile_btn`).
+  KALKTI). Sistem profili düğmesi simgedir (`aria-label` = `account.sysprofile_btn`); kayıtsız oyuncuda
+  uyarı `toast(..., "warn")` ile verilir (başlığa yazı basılmaz — ad sıkışıyordu).
 
 ## Arayüz v2 (2026-12-04 — `UI CHANGES v2` + Geçmiş revizyonu; CHANGE_REQUESTS aynı tarih Ek 3-5)
 - **Sayfa genişliği:** `main` 720px (Yönetim `pa-wide` 1080px). 1080 standardı denendi ve Teoman
@@ -114,7 +115,12 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
   `include_pending` gönderilmez. Yönetim çıplak `limit=200` biçimini kullanmaya devam eder.
 - **Build sekmesi satırı ("B" tasarımı):** `mbPlayerHtml` — büyük portre + üstte ad/K-D-A/delta,
   altta eşyalar; `.mb-graph` sorgu kapsayıcısıdır (≥760 / 520–759 / <520 / <300px kademeleri).
-  Diğer sekmeler `mdRowHtml` ile aynen.
+  Diğer sekmeler `mdRowHtml` ile aynen. Gerçek kullanımda kap 650px'tir (main 720) → ORTA kademe.
+  **K/D/A SABİT konumdadır** (Teoman 2026-12-04): ad kalan yeri alır ve kırpılır; K, D, A (2ch;
+  K sağa, D ortalı, A sola) ve puan değişimi (2.9em) sabit hücrelerdir, iç kenara (koridor
+  sütununa) yaslanır; değişim yoksa boş yer tutucu (`MB_DELTA_PH`) basılır. <520'de ad kendi
+  satırında, K/D/A + değişim alt satırda. Hücreleri genişletmeden önce ölç: 650px kapta 10 harfli
+  ad kırpılmadan sığmalı.
 
 ## Profil kalıbı (2026-12-04 — grup profili, sistem profili, Enler, Sıralama; CHANGE_REQUESTS aynı tarih)
 - **Dört ekran aynı parçalardan kurulur; yeni ekran/bölüm eklerken bunları kullan, yeni kart dili icat etme:**
