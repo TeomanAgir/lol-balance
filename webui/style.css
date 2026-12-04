@@ -36,7 +36,13 @@
 /* display:flex vb. kurallar UA'nın [hidden] stilini ezmesin */
 [hidden] { display: none !important; }
 
-html { -webkit-text-size-adjust: 100%; }
+/* Kaydırma çubuğu yeri HER görünümde ayrılır: kısa görünümlerde (çubuk yok) ile
+   uzun görünümlerde (çubuk var) ortalanmış sayfa sütunu yatay oynamasın.
+   Desteklemeyen tarayıcıda kural yok sayılır (zararsız; yalnız kayma kalır).
+   body.sb-lock (overflow:hidden) çubuğu gizlese de gutter yerinde kalır → çekmece
+   açılıp kapanırken de kayma/çift boşluk yok. Süper yönetici paneli bu dosyayı
+   yükler, aynı kuralı alır. */
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 body {
   background: var(--bg);
   color: var(--text);
