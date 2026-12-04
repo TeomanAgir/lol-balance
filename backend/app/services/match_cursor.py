@@ -1,7 +1,8 @@
 """Maç listesi imleci (api_contract §2/§3 sayfalı uçlar): base64url(JSON [played_at, match_id]).
 
 `GET /players/{id}/matches` ve `GET /matches?paged=1` TEK bu kodlamayı paylaşır.
-Sistem profili geçmişiyle (`profiles._encode_cursor`) aynı kodlama ailesidir.
+Süzgeçli geçmiş imleciyle (`match_history.encode_cursor`) aynı kodlama ailesidir:
+parametresiz istekte o da yalın `[played_at, match_id]` listesini üretir.
 """
 from __future__ import annotations
 

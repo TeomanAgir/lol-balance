@@ -4303,26 +4303,97 @@ main.pa-wide { max-width: 1080px; }
 .sp-note:empty { display: none; }
 .sp-more { display: block; margin: 12px auto 0; }
 
-/* ── Süzgeç çubuğu (madde 6, "spf-") ──
+/* ── Maç geçmişi süzgeç penceresi ("mf-", Teoman 2026-12-05) ──
+   Sistem profili + grup içi profil, TEK bileşen. Kapalıyken bölüm başlığında
+   toplam + "Filtreler" düğmesi; etkin seçimler başlığın altında etiketler
+   (seçim yoksa satır HİÇ yer kaplamaz). Pencere ≥640px'te düğmeye bağlı açılır
+   kutu (listenin üstüne biner, sayfayı itmez), <640px'te alttan açılan sayfa.
    Girişler Eşleşme arama kutusunun dilini (.mo-input / .mo-search-list /
-   .mo-opt), koridor düğmeleri Meta süzgeç çubuğunun dilini (posIconHtml +
-   aria-pressed + pirinç "on") ödünç alır. 320px'te sarar, taşmaz. */
-.spf {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding: 12px;
-  background: var(--surface);
+   .mo-opt), sonuç/koridor düğmeleri Meta süzgeç çubuğunun dilini (posIconHtml
+   + aria-pressed + pirinç "on"), birincil düğme .cm-primary'yi ödünç alır. */
+.k2-sec-hd.mf-hd { align-items: center; }
+.mf-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; }
+.mf-title .k2-note { text-align: left; }
+.mf { position: relative; display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.mf-total { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mf-total:empty { display: none; }
+.mf-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  min-width: 0;
+  border-radius: 8px;
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 0.12s, border-color 0.12s, background-color 0.12s;
 }
-.spf-row { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
-.spf-field { display: grid; gap: 4px; min-width: 0; }
-.spf-champ { flex: 2 1 200px; }
-.spf-kda { flex: 0 1 110px; }
-.spf-sort { flex: 1 1 160px; }
-.spf-lbl {
+.mf-toggle:hover, .mf-toggle[aria-expanded="true"] { color: var(--text); border-color: var(--brass-dim); }
+/* Etkin süzgeç: düğme renkle yetinmez — sayı metinde de var (" · 2"). */
+.mf-toggle.on { color: var(--brass); border-color: var(--brass); background: color-mix(in srgb, var(--brass) 14%, var(--surface)); }
+.mf-ico { width: 15px; height: 15px; flex: 0 0 auto; }
+.mf-n { font-variant-numeric: tabular-nums; }
+.mf-n:empty { display: none; }
+
+/* Etkin seçim etiketleri: düğme (× ile kaldırır), sarar, taşmaz. */
+.mf-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 14px; min-width: 0; }
+.mf-chips:empty { display: none; }
+.mf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 0 6px 0 11px;
+  background: color-mix(in srgb, var(--brass) 10%, var(--surface));
+  border: 1px solid var(--brass-dim);
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--text);
+  transition: border-color 0.12s;
+}
+.mf-chip:hover { border-color: var(--brass); }
+.mf-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-x { flex: 0 0 18px; font-size: 16px; line-height: 1; text-align: center; color: var(--brass); }
+.mf-err { font-size: 12.5px; color: color-mix(in srgb, var(--red) 70%, white); overflow-wrap: anywhere; min-width: 0; }
+.mf-err:empty { display: none; }
+
+/* Pencere (geniş ekran: açılır kutu) */
+.mf-dlg {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 12; /* satır katmanlarının (≤7) üstü, mobil üst barın (15) altı */
+  display: flex;
+  flex-direction: column;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  background: var(--surface);
+  border: 1px solid var(--brass-dim);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  text-align: left;
+}
+.mf-dlg-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px 0; }
+.mf-ttl {
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+.mf-close { display: none; }
+.mf-body { display: grid; gap: 14px; padding: 12px 14px 14px; min-width: 0; }
+.mf-field { display: grid; gap: 5px; min-width: 0; }
+.mf-lbl {
   font-family: var(--display);
   font-size: 10.5px;
   font-weight: 600;
@@ -4330,14 +4401,14 @@ main.pa-wide { max-width: 1080px; }
   text-transform: uppercase;
   color: var(--muted);
 }
-.spf-search { position: relative; display: block; min-width: 0; }
-.spf-input { min-width: 0; }
-select.spf-input { cursor: pointer; }
-.spf-input:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
-.spf-seg { display: flex; gap: 4px; min-width: 0; }
-.spf-res { flex: 1 1 220px; }
-.spf-pos { flex: 2 1 260px; }
-.spf-btn {
+.mf-dlg .mo-input { min-width: 0; }
+.mf-dlg .mo-input:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.mf-dlg select.mo-input { cursor: pointer; }
+/* Öneri listesi pencerenin içinde AKIŞTADIR: kayan sayfada kırpılmaz. */
+.mf-sug { position: static; margin-top: 2px; max-height: 216px; box-shadow: none; }
+.mf-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 10px; }
+.mf-seg { display: flex; gap: 4px; min-width: 0; }
+.mf-opt {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4359,30 +4430,85 @@ select.spf-input { cursor: pointer; }
   white-space: nowrap;
   transition: color 0.12s, border-color 0.12s, background-color 0.12s;
 }
-.spf-btn:hover { color: var(--text); border-color: var(--brass-dim); }
+.mf-opt:hover { color: var(--text); border-color: var(--brass-dim); }
 /* Seçili düğme RENKLE YETİNMEZ: aria-pressed + dolgu + kenar (Meta çubuğu kuralı). */
-.spf-btn.on {
+.mf-opt.on {
   color: var(--brass);
   border-color: var(--brass);
   background: color-mix(in srgb, var(--brass) 14%, var(--surface));
 }
-.spf-all { flex: 0 0 auto; padding: 0 9px; }
-.spf-ico { --pos-ico: 20px; }
-.spf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 28px; }
-.spf-total { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.spf-err { font-size: 12.5px; color: color-mix(in srgb, var(--red) 70%, white); overflow-wrap: anywhere; min-width: 0; }
-.spf-err:empty { display: none; }
-.spf-clear { margin-left: auto; min-height: 32px; padding: 4px 12px; }
-.spf-empty { display: grid; justify-items: start; gap: 8px; }
-#sp-hlist { transition: opacity 0.15s; min-width: 0; }
-#sp-hlist.spf-busy { opacity: 0.55; pointer-events: none; }
-@media (max-width: 479px) {
-  .spf { padding: 10px; }
-  .spf-kda, .spf-sort { flex: 1 1 120px; }
-  .spf-btn { font-size: 10px; padding: 0 3px; }
-  .spf-all { padding: 0 6px; }
-  .spf-ico { --pos-ico: 18px; }
+.mf-all { flex: 0 0 auto; padding: 0 10px; }
+.mf-role-ico { --pos-ico: 20px; }
+.mf-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
 }
+.mf-foot .mf-err { flex: 1 0 100%; }
+.mf-show { margin-left: auto; }
+.mf-scrim { display: none; }
+
+/* Liste gövdesi: süzgeç değişince yalnız bu kısım yeniden çizilir. */
+.mf-list { transition: opacity 0.15s; min-width: 0; }
+.mf-list.mf-busy { opacity: 0.55; pointer-events: none; }
+.mf-empty { display: grid; justify-items: start; gap: 8px; }
+
+@media (max-width: 620px) {
+  /* .k2-sec-hd dar ekranda sütuna iner; süzgeçli başlık TEK SATIR kalır. */
+  /* Profil kalıbının dar ekran kuralı (#view-… .k2-sec-hd → flex-start) ID'li; aynı kapsam gerekir. */
+  :is(#view-profile, #view-sysprofile) .k2-sec-hd.mf-hd { flex-direction: row; align-items: center; gap: 8px; }
+}
+/* Telefon: alttan açılan sayfa (kırılım app.js MF_SHEET_MQ ile aynı) */
+@media (max-width: 639px) {
+  .mf-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 28;
+    background: rgba(4, 8, 12, 0.72);
+  }
+  .mf-dlg {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 29; /* karartmanın üstü, modalın (30) altı */
+    width: auto;
+    max-width: none;
+    max-height: 85vh;
+    max-height: 85dvh;
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+  }
+  .mf-dlg-hd { padding: 8px 8px 0 16px; }
+  .mf-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    font-size: 24px;
+    line-height: 1;
+    color: var(--muted);
+  }
+  .mf-close:hover { color: var(--text); }
+  .mf-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 16px 16px; }
+  .mf-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .mf-toggle { min-height: 40px; }
+  .mf-chip { min-height: 34px; }
+}
+@media (max-width: 379px) {
+  .mf-opt { font-size: 10px; padding: 0 3px; }
+  .mf-all { padding: 0 7px; }
+  .mf-role-ico { --pos-ico: 18px; }
+}
+/* Alttan sayfa açıkken arka sayfa kaymaz (app.js sınıfı basar/kaldırır). */
+body.mf-lock { overflow: hidden; }
 
 /* ── GÖREV 41: onay katmanı (Geçmiş + Yönetim › Onay), başvuru, collector indir ── */
 /* "Onay bekliyor" etiketi: void-badge dili, pirinç çerçeve (bekleyen = dikkat). */
@@ -4896,19 +5022,6 @@ button.hl2-role:hover { background: var(--surface-2); }
 #view-sysprofile .sp-gcard .p2-fig-rank b { font-size: 28px; }
 #view-sysprofile .sp-gcard .p2-fig-rank small { font-size: 15px; }
 #view-sysprofile .sp-g-meta { margin-top: 13px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; }
-/* Süzgeç: düğme gruplarının görünür adı (iki "Tümü" karışmasın) */
-#view-sysprofile .spf-seg { flex-wrap: wrap; align-items: center; }
-#view-sysprofile .spf-seg::before {
-  content: attr(aria-label);
-  flex: 0 0 100%;
-  font-family: var(--display);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-#view-sysprofile .spf-row { gap: 10px 18px; }
 /* "Sabitle": geniş ekranda satırın sağ üstünde simge düğme (satır yüksekliği artmaz) */
 @media (min-width: 880px) {
   #view-sysprofile .mr-main { position: relative; }

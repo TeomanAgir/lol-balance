@@ -60,6 +60,11 @@ rating (OpenSkill blend25, ana + rol evreni) → web UI (framework'süz).
 - Not: `pytest backend` (tests yerine kök) rating alt dizini yüzünden collection
   error verir — `backend/tests` kullan.
 - `gh`: `C:\Program Files\GitHub CLI\gh.exe` (worker kullanmaz). LoL: `K:\Riot Games\League of Legends`.
+- **2026-12-05 notu:** backend testleri bu makinede venv'de YENİDEN çalışıyor
+  (`backend\.venv\Scripts\python.exe -m pytest backend/tests -q -p no:cacheprovider` → ~4 dk; bir
+  test yalnız Linux'ta koşar, atlanır). Rating venv'i hâlâ engelli. Önce venv'i dene; "Uygulama
+  Denetimi" hatası görürsen aşağıdaki Docker yoluna dön. Docker Desktop yanıt vermiyorsa (`docker`
+  komutu sessizce asılır — hep `timeout` ile çalıştır) yeniden başlatmaya çalışma, rapora yaz.
 - **2026-12-01'den beri bu makinede (repo `D:\TRANSIT\lol-balance`) backend + rating testleri
   venv'de ÇALIŞMAZ:** Windows Akıllı Uygulama Denetimi `openskill`'in derlenmiş dosyasını
   engeller ("Uygulama Denetimi ilkesi bu dosyayı engelledi"). Bu iki paket DOCKER'da koşulur
@@ -94,8 +99,9 @@ biner) · karar günlüğü `docs/CHANGE_REQUESTS.md`
 - Kod yorumları/log'lar mevcut dosyanın diline uyar (çoğunlukla TR yorum, EN log).
 - Deterministiklik esastır: eşitlik kırılımları contract'ta tanımlanır; testler
   bit-bit eşitlik kanıtlayabilmelidir (replay == incremental gibi).
-- Test tabanları (2026-12-04, arayüz v2 sonrası): rating 179 · backend 1034 · collector 830
-  · webui 360 (`pytest webui/tests`, backend venv'iyle; 5 davranış testi node ister, yoksa atlanır). (Arayüz turu 2. dilim sonrası 1000 / 257,
+- Test tabanları (2026-12-05, Filtreler paneli sonrası): rating 179 · backend 1118 (Windows
+  venv'inde 1117 + 1 atlanan) · collector 830
+  · webui 370 (`pytest webui/tests`, backend venv'iyle; 5 davranış testi node ister, yoksa atlanır). (Arayüz turu 2. dilim sonrası 1000 / 257,
   1. dilim sonrası 901 / 223; collector 0.5.0 arayüzü öncesi 648 idi.)
   GÖREV 39 sonrası backend 759 idi.
   Önceki taban 2026-08-20:

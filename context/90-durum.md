@@ -1,6 +1,6 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-04 gece (orkestratör, Build K/D/A + kayıtsız uyarısı PR'ı bekliyor)
+Son güncelleme: 2026-12-05 (orkestratör, Filtreler paneli PR'ı bekliyor)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-04) — ARAYÜZ TURU
 Backend sağlamlaştırması bitti; Teoman kökteki `UI CHANGES` listesiyle (7 madde) arayüz turunu
@@ -15,7 +15,21 @@ açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum
    tabanlı). i18n_contract §1/§3 o dalda revize edildi (dil sorulmaz).
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
 
-## 2026-12-04 (gece): Build K/D/A sabit konum + kayıtsız oyuncu uyarısı — PR bekliyor (branch `fix/build-kda-sabit-kayitsiz-uyari`)
+## 2026-12-05: maç geçmişi "Filtreler" paneli (sistem profili + grup içi profil) — PR bekliyor (branch `feat/gecmis-filtre-paneli`)
+- #106 MERGE EDİLDİ ve canlıda (main 7464fb1; CI + deploy geçti).
+- Teoman: sistem profilindeki süzgeç kutusu "kocaman, özellikle mobilde" → "Filtreler" düğmesi +
+  açılan pencere; aynı panel grup içi profilin maç geçmişine de (CHANGE_REQUESTS 2026-12-05).
+- Backend: `GET /players/{id}/matches` süzme + sıralama + `total` (kurallar sistem profiliyle ortak:
+  `services/match_history.py`). Webui: ortak `mf-` bileşeni. Haritalar: `10-backend.md`, `30-webui.md`.
+- Doğrulama: backend 1117 geçti + 1 atlandı (Windows venv'i; taban 1034), webui 370 (taban 360);
+  mock ile başsız Chrome'da iki ekran × 1440/390/320: kapalı, açık, etiketli, boş durum; yatay taşma
+  yok; aç-seç-kapat, Esc, dışarı tıklama, etiket × betikle sınandı. YAPILMAYAN: gerçek backend'e
+  karşı tarayıcı denemesi, gerçek telefon/dokunmatik, Chrome dışı tarayıcı, İngilizce görünüm
+  görüntüsü. Docker bu makinede yanıt vermiyordu; backend testleri venv'de koştu.
+- Bekleyen küçük iş: `opentelemetry-api<1.46` sabitlemesi (`backend/requirements.txt`, #106) FastAPI
+  uyumlu sürüm çıkarınca kaldırılacak.
+
+## 2026-12-04 (gece): Build K/D/A sabit konum + kayıtsız oyuncu uyarısı — MERGE EDİLDİ (#106; branch `fix/build-kda-sabit-kayitsiz-uyari`)
 - "Profil kalıbı" PR #105 MERGE EDİLDİ ve canlıda (main 8e7aef6); canlıdaki arayüz dosyaları main ile
   bayt bayt aynı, giriş ekranı hatasız açılıyor. Girişten sonraki ekranlar gerçek veriyle tarayıcıda
   DENENMEDİ (pencere açma izni yoktu); yeni kodun okuduğu alanlar backend koduyla karşılaştırıldı.

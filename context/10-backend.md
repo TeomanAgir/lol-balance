@@ -118,11 +118,17 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
 
 ## Arayüz turu uçları (2026-12-04)
 - `GET /health/collectors` → `require_group_admin` (heartbeat herkese açık kalır).
+- **Maç geçmişi süzme + sıralama kurallarının TEK tanımı `services/match_history.py`** (2026-12-05):
+  KDA oranı (`KDA_RATIO_SQL`), süzgeç SQL'i (`HistoryFilters`), altı sıralama
+  (`build_sort_keys(tiebreak)` — eşitlik kırılımını uç verir), imleç bağlama/doğrulama, hata
+  metinleri. İki uç kullanır; yeni süzgeç/sıralama BURAYA eklenir, uçlara kopyalanmaz.
 - `GET /players/{id}/matches` (`routers/players.py`): öğeler `matches._serialize_match` ile (şekil
-  kopyalanmaz); imleç base64url `[played_at, match_id]`.
+  kopyalanmaz); süzme + sıralama + `total` (api_contract "Oyuncunun maç geçmişi"); süzgeç yoldaki
+  oyuncunun o maçtaki satırına bakar; kırılım `played_at` ↓ + maç id ↓. Parametresiz çağrının imleci
+  eski biçimdedir: base64url `[played_at, match_id]`.
 - `GET /profiles/{id}/matches` (`routers/profiles.py`): süzme + sıralama + `total` + `participants`
   + `winner_team`. Süzme/sıralama/`LIMIT` grup başına SQL'de, gruplar Python'da aynı
-  karşılaştırıcıyla birleştirilir; KDA oranı TEK yerde (`KDA_RATIO_SQL`). Parametresiz çağrının
+  karşılaştırıcıyla birleştirilir. Parametresiz çağrının
   imleci eski biçimdedir (geriye uyum); süzgeçli imleç sıralama + süzgeç parmak izi taşır.
 - `GET /matches?paged=1` (2026-12-04): `{items, next}`; bekleyenlerin hepsi yalnız ilk sayfada;
   imleç yardımcıları `services/match_cursor.py` (players ucu da onu kullanır). Çıplak biçim değişmedi.

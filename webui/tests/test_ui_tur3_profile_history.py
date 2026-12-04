@@ -40,10 +40,10 @@ def css_block(sel, text=CSS):
 
 def test_group_profile_history_uses_new_endpoint_and_paging():
     load = fn_body("async function pmLoad(pid)")
-    assert "api(`/players/${Number(pid)}/matches?limit=${PM_PAGE}`)" in load
+    assert "api(`/players/${Number(pid)}/matches?limit=${PM_PAGE}${pm.q}`)" in load
     assert "const PM_PAGE = 20;" in APP
     more = fn_body("async function pmMore()")
-    assert "&before=${encodeURIComponent(pm.next)}" in more
+    assert "&before=${encodeURIComponent(pm.next)}${pm.q}" in more
     assert "pm.items = pm.items.concat(" in more
     # "Daha fazla" yalniz next varken
     assert "const pmMoreHtml = () => pm.next" in APP
@@ -69,7 +69,7 @@ def test_group_profile_rows_use_shared_row_with_profile_owner_pov():
     assert "mrFromGroupMatch(m, pm.pid)" in row
     assert "matchRowHtml(r, {" in row and 'names: "player"' in row and "isMe" in row
     assert "matchDetailHtml(m, o.stat)" in row   # oge tam mac → istek atilmaz
-    rnd = fn_body("function pmRender()")
+    rnd = fn_body("function pmListHtml()")
     for k in ("common.loading", "profile.matches_empty", "pm.err", '<ul class="mr-list">'):
         assert k in rnd, k
 
@@ -135,7 +135,7 @@ def test_sysprofile_button_is_an_icon_with_accessible_name():
 
 
 def test_filter_query_uses_contract_params():
-    q = fn_body("function spQuery(f)")
+    q = fn_body("function mfQuery(f)")
     for p in ("champion=", "result=", "position=", "min_kda=", "sort="):
         assert p in q, p
     assert 'f.sort !== "newest"' in q   # varsayilan → parametresiz istek
@@ -163,49 +163,61 @@ def test_more_sends_cursor_with_the_query_it_came_from():
 
 
 def test_text_inputs_are_debounced_and_partial_champion_does_not_fetch():
-    assert "const SP_DEBOUNCE_MS = 300;" in APP
-    assert "sp.timer = setTimeout(spRefetch, SP_DEBOUNCE_MS);" in fn_body("function spApplySoon()")
-    i = APP.index('$("#sysprofile-body").addEventListener("input"')
-    h = APP[i:APP.index("\n  });\n", i)]
-    assert "if (!known) return;" in h and "spApplySoon();" in h
-    kda = fn_body("function spKdaValue(raw)")
+    assert "const MF_DEBOUNCE_MS = 300;" in APP
+    assert "st.timer = setTimeout(mf.refetch, MF_DEBOUNCE_MS);" in fn_body("function mfApplySoon(mf)")
+    i = APP.index('root.addEventListener("input"')
+    h = APP[i:APP.index("\n    });\n", i)]
+    assert "if (!known) return;" in h and "mfApplySoon(mf);" in h
+    kda = fn_body("function mfKdaValue(raw)")
     assert 'replace(",", ".")' in kda and "n >= 0 && n <= 99" in kda
     # gecersiz KDA'da istek atilmaz
-    assert 'if (kda.err) { sp.fErr = t("sysprofile.f_kda_invalid"); spSyncBar(); return; }' in fn_body("async function spRefetch()")
+    assert 'if (kda.err) { sp.fErr = t("sysprofile.f_kda_invalid"); mfSync(spMf); return; }' in fn_body("async function spRefetch()")
 
 
 def test_bar_is_synced_not_rebuilt_and_uses_meta_pattern():
-    sync = fn_body("function spSyncBar()")
+    # [Filtreler paneli 2026-12-05] Cubuk yerine ortak pencere (mf-); senkron ayni kural.
+    sync = fn_body("function mfSync(mf)")
     assert 'b.setAttribute("aria-pressed", String(on));' in sync
-    assert ".spf-clear\").hidden = !spFiltersActive();" in sync
-    assert "innerHTML" not in sync
-    bar = fn_body("function spFilterBarHtml()")
-    assert 'posIconHtml(r, roleAbbr(r), "spf-ico")' in bar
-    assert 'role="combobox"' in bar and 'aria-controls="spf-sug"' in bar
-    assert "<select" in bar and 'common.n_matches' in bar
+    assert 'dlg.querySelector(".mf-clear").hidden = !mfFiltersActive(st.f);' in sync
+    assert "dlg.innerHTML" not in sync and "btn.innerHTML" not in sync   # pencere/dugme yeniden kurulmaz
+    dlg = fn_body("function mfDialogHtml(mf)")
+    assert 'posIconHtml(r, roleAbbr(r), "mf-role-ico")' in dlg
+    assert 'role="combobox"' in dlg and 'aria-controls="${p}-sug"' in dlg
+    assert "<select" in dlg
+    assert 'common.n_matches' in fn_body("function mfHeadHtml(mf)")
     # Temizle yalniz etkin suzgecte gorunur
-    assert '${spFiltersActive() ? "" : " hidden"}' in bar
+    assert '${mfFiltersActive(f) ? "" : " hidden"}' in dlg
     # champion onerileri Data Dragon sozlugunden (yeni uc yok)
-    assert "Object.keys(DD.champs)" in APP[APP.index("const spChampNames"):APP.index("function spCanonChamp")]
+    assert "Object.keys(DD.champs)" in APP[APP.index("const mfChampNames"):APP.index("function mfCanonChamp")]
 
 
 def test_filtered_empty_state_and_reset_on_profile_change():
     lst = fn_body("function spListHtml()")
-    assert 'sysprofile.f_empty' in lst and 'data-spf="clear"' in lst
+    assert "mfEmptyHtml()" in lst
+    empty = APP[APP.index("const mfEmptyHtml"):APP.index("function mfSync(mf)")]
+    assert 'sysprofile.f_empty' in empty and 'data-mf="clear"' in empty
     reset = fn_body("function spResetFor(id)")
-    assert "f: spDefaultFilters()" in reset and 'q: ""' in reset and "seq: sp.seq + 1" in reset
+    assert "f: mfDefaultFilters()" in reset and 'q: ""' in reset and "seq: sp.seq + 1" in reset
+    assert "mfClose(spMf, false);" in reset   # yeni profil: pencere kapali baslar
     # sabitlenen kart suzgecten bagimsiz (pinItem sp.items'tan ya da detaydan gelir)
     assert "spRefetch" not in fn_body("async function spLoadPinned()")
-    # suzgec durumu kalici depoya yazilmaz
-    sec = APP[APP.index("const spDefaultFilters"):APP.index("function spAfterRender(root)")]
-    assert "localStorage" not in strip_js_comments(sec) and "sessionStorage" not in sec
+    # suzgec durumu kalici depoya yazilmaz (bilesen + iki host)
+    for a, b in (("const MF_SORT_KEYS", "async function pmMore()"),
+                 ("const sp = {", "function spAfterRender(root)")):
+        sec = APP[APP.index(a):APP.index(b)]
+        assert "localStorage" not in strip_js_comments(sec) and "sessionStorage" not in sec
 
 
 def test_filter_bar_css_wraps_on_narrow_screens():
-    assert "flex-wrap: wrap;" in css_block(".spf-row")
-    assert "min-width: 0;" in css_block(".spf-btn") and "text-overflow: ellipsis;" in css_block(".spf-btn")
-    assert "min-height: 40px;" in css_block(".spf-btn")
-    assert "pointer-events: none;" in css_block("#sp-hlist.spf-busy")
+    assert "flex-wrap: wrap;" in css_block(".mf-chips")
+    assert "min-width: 0;" in css_block(".mf-opt") and "text-overflow: ellipsis;" in css_block(".mf-opt")
+    assert "min-height: 40px;" in css_block(".mf-opt")
+    assert "pointer-events: none;" in css_block(".mf-list.mf-busy")
+    # eski her zaman acik kutu ve kurallari kalkti (olu kod yok)
+    assert ".spf" not in CSS and "spf-" not in CSS
+    for gone in ("spFilterBarHtml", "spSyncBar", "spFilterClick", "spDefaultFilters", "spFiltersActive",
+                 "SP_SORT_KEYS", "spKdaValue", "spQuery", "spChampNames", "spCloseSug", "#sp-filters"):
+        assert gone not in APP_CODE, gone
 
 
 # ── C) On oyuncu ────────────────────────────────────────────────
@@ -221,7 +233,7 @@ def test_profile_rows_draw_participants_linking_to_system_profiles():
     assert 'names: "profile", isMe: spIsMeProfile' in card
     i = APP.index('$("#sysprofile-body").addEventListener("click"')
     h = APP[i:i + 900]
-    assert "if (spFilterClick(e)) return;" in h
+    assert 'if (e.target.closest(".mf, [data-mf]")) return;' in h
     assert "if (pid !== sp.id) openSystemProfile(pid);" in h
     # sabitlenen kartin ogesi de ayni alanlari detaydan turetir
     pin = fn_body("function spItemFromMatch(group, m)")
@@ -252,6 +264,8 @@ NEW_KEYS = {
     "sysprofile.f_kda_invalid", "sysprofile.f_sort", "sysprofile.sort_newest", "sysprofile.sort_oldest",
     "sysprofile.sort_kda_desc", "sysprofile.sort_kda_asc", "sysprofile.sort_duration_desc",
     "sysprofile.sort_duration_asc", "sysprofile.f_clear", "sysprofile.f_empty", "sysprofile.f_invalid",
+    # Filtreler paneli (2026-12-05)
+    "sysprofile.f_btn", "sysprofile.f_show", "sysprofile.f_done", "sysprofile.f_remove",
 }
 
 

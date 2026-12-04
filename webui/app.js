@@ -527,6 +527,7 @@
     // Açık kutular görünüm değişimini/yeniden çizimi atlatmamalı: profil yeniden
     // kurulduğunda pencerenin düğümü zaten silinir, durumu da burada sıfırlanır.
     closeRoleRank(false);
+    mfCloseAll();   // maç geçmişi süzgeç penceresi yeni görünümde kapalı başlar
     // Görünüm-bazlı genişlik istisnası (fix-3): Kontrol Paneli 1080px kullanır —
     // maç satırı (#id + tarih + durum + iki takım + eylemler) 720px'te sarılıp
     // okunmaz hale geliyordu; diğer görünümler 720px'te kalır. (Sınıf adı
@@ -1754,49 +1755,527 @@
     pmLoad(state.profileId);   // maç geçmişi ayrı uçtur; profil onu BEKLEMEZ
   }
 
+  // ── 2b0) Maç geçmişi süzgeç penceresi (mf-; Teoman 2026-12-05, CHANGE_REQUESTS) ──
+  // TEK bileşen, iki yerde: sistem profili (sp, auth_contract §6) ve grup içi
+  // profil (pm, api_contract "Oyuncunun maç geçmişi"). Bölüm başlığında toplam +
+  // "Filtreler" düğmesi; altında etkin seçim etiketleri (her biri tek tıkla
+  // kalkar); düğme pencereyi açar: ≥640px düğmeye bağlı açılır kutu (listenin
+  // üstüne biner), <640px alttan açılan sayfa (karartma + arka sayfa kilidi).
+  // Süzme/sıralama SUNUCUDADIR: seçimler ANINDA uygulanır (yazı bekletilir),
+  // "N maçı göster" yalnız pencereyi kapatır. Başlık/pencere her değişimde
+  // YENİDEN KURULMAZ (Meta süzgeç çubuğundaki ders): mfSync yalnız durum ve
+  // metinleri günceller, liste ayrı çizilir → odak ve yazılan metin kaybolmaz.
+  // Durumun sahibi (host) sp ya da pm'dir: f, total, listBusy, fErr, timer.
+  // Kimlikler örnek önekiyle basılır (iki profil gövdesi aynı anda DOM'da olabilir).
+  // Sıralama değeri → sözlük anahtarı (anahtarlar düz yazılır: i18n testleri onları arar).
+  const MF_SORT_KEYS = {
+    newest: "sysprofile.sort_newest", oldest: "sysprofile.sort_oldest",
+    kda_desc: "sysprofile.sort_kda_desc", kda_asc: "sysprofile.sort_kda_asc",
+    duration_desc: "sysprofile.sort_duration_desc", duration_asc: "sysprofile.sort_duration_asc",
+  };
+  const MF_SORTS = Object.keys(MF_SORT_KEYS);
+  const MF_DEBOUNCE_MS = 300;
+  const MF_SHEET_MQ = "(max-width: 639px)";   // CSS'teki alttan sayfa kırılımıyla AYNI
+  const mfDefaultFilters = () => ({ champion: "", result: "", position: "", min_kda: "", sort: "newest" });
+  // "Temizle" kapsamı: süzgeçler (sıralama hariç — bugünkü kural).
+  const mfFiltersActive = (f) => !!(f.champion || f.result || f.position || f.min_kda);
+  const MF_ICON =
+    `<svg class="mf-ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false">` +
+    `<path d="M2 3.2h12L9.3 8.7v3.9l-2.6 1.4V8.7Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+
+  // KDA eşiği: boş = süzgeç yok; 0–99, ondalıklı (virgül de kabul). Geçersizse
+  // hata — istek ATILMAZ.
+  function mfKdaValue(raw) {
+    const s = String(raw || "").trim().replace(",", ".");
+    if (!s) return { v: "" };
+    if (!/^\d{1,2}(\.\d+)?$/.test(s)) return { err: true };
+    const n = Number(s);
+    return n >= 0 && n <= 99 ? { v: String(n) } : { err: true };
+  }
+
+  // Sorgu eki: yalnız etkin süzgeçler (+ varsayılan dışı sıralama). Boş ek =
+  // parametresiz istek (contract: davranış BİREBİR eskisi).
+  function mfQuery(f) {
+    const q = [];
+    if (f.champion) q.push("champion=" + encodeURIComponent(f.champion));
+    if (f.result) q.push("result=" + encodeURIComponent(f.result));
+    if (f.position) q.push("position=" + encodeURIComponent(f.position));
+    if (f.min_kda) q.push("min_kda=" + encodeURIComponent(f.min_kda));
+    if (f.sort && f.sort !== "newest") q.push("sort=" + encodeURIComponent(f.sort));
+    return q.length ? "&" + q.join("&") : "";
+  }
+
+  // Etkin seçimler → etiketler [tür, görünen metin]; düğmedeki sayı da budur.
+  function mfChips(f) {
+    const out = [];
+    if (f.champion) out.push(["champion", f.champion]);
+    if (f.result) out.push(["result", t(f.result === "win" ? "mr.win" : "mr.loss")]);
+    if (f.position) out.push(["position", roleName(f.position)]);
+    if (f.min_kda) out.push(["min_kda", t("sysprofile.f_kda") + " " + f.min_kda]);
+    if (f.sort && f.sort !== "newest" && MF_SORT_KEYS[f.sort]) out.push(["sort", t(MF_SORT_KEYS[f.sort])]);
+    return out;
+  }
+
+  const mfAll = [];
+  // cfg: px (kimlik öneki), root (kalıcı gövde seçicisi), st () → host, refetch.
+  function mfCreate(cfg) {
+    const mf = Object.assign({ open: false, sug: -1 }, cfg);
+    mfAll.push(mf);
+    mfBind(mf);
+    return mf;
+  }
+  const mfEl = (mf, part) => document.getElementById(mf.px + "-" + part);
+  const mfBusy = (st) => !!(st.listBusy || st.loading);
+  const mfShowText = (st) => mfBusy(st) ? t("common.loading")
+    : st.total == null ? t("sysprofile.f_done") : t("sysprofile.f_show", { n: st.total });
+
+  // Başlığın sağ yanı: toplam + düğme + pencere. Pencere düğmeyle AYNI kapta
+  // durur (geniş ekranda düğmenin altına, sağa hizalı açılır).
+  function mfHeadHtml(mf) {
+    const st = mf.st();
+    const n = mfChips(st.f).length;
+    return `<div class="mf" id="${mf.px}">` +
+      `<span class="mf-total" id="${mf.px}-total" role="status">${st.total == null ? "" : esc(t("common.n_matches", { n: st.total }))}</span>` +
+      `<button type="button" class="mf-toggle${n ? " on" : ""}" id="${mf.px}-btn" data-mf="toggle" aria-haspopup="dialog"` +
+      ` aria-expanded="${mf.open}" aria-controls="${mf.px}-dlg">${MF_ICON}<span>${esc(t("sysprofile.f_btn"))}</span>` +
+      `<span class="mf-n" id="${mf.px}-n">${n ? " · " + n : ""}</span></button>` +
+      `<div class="mf-scrim" id="${mf.px}-scrim" data-mf="scrim"${mf.open ? "" : " hidden"}></div>` +
+      mfDialogHtml(mf) + `</div>`;
+  }
+
+  // Başlığın altındaki etiket satırı; seçim yoksa BOŞ kalır (:empty → yer kaplamaz).
+  const mfChipsHtml = (mf) => `<div class="mf-chips" id="${mf.px}-chips">${mfChipsInner(mf)}</div>`;
+  function mfChipsInner(mf) {
+    const st = mf.st();
+    // Hata metni pencere kapalıyken burada görünür (açıkken pencerenin altında).
+    return mfChips(st.f).map(([k, label]) =>
+      `<button type="button" class="mf-chip" data-mf="chip" data-k="${k}" aria-label="${esc(t("sysprofile.f_remove", { label }))}">` +
+      `<span class="mf-chip-t">${esc(label)}</span><span class="mf-x" aria-hidden="true">×</span></button>`).join("") +
+      (st.fErr && !mf.open ? `<span class="mf-err" role="alert">${esc(st.fErr)}</span>` : "");
+  }
+
+  function mfDialogHtml(mf) {
+    const st = mf.st(), f = st.f, p = mf.px;
+    const seg = (kind, val, inner, label, cls) =>
+      `<button type="button" class="mf-opt${cls ? " " + cls : ""}${f[kind] === val ? " on" : ""}" data-mf="${kind}"` +
+      ` data-v="${esc(val)}" aria-pressed="${f[kind] === val}"${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ""}>${inner}</button>`;
+    const results = [["", "sysprofile.f_all"], ["win", "mr.win"], ["loss", "mr.loss"]]
+      .map(([v, k]) => seg("result", v, esc(t(k)), "", "")).join("");
+    const roles = seg("position", "", esc(t("sysprofile.f_all")), "", "mf-all") +
+      ROLES.map(r => seg("position", r, posIconHtml(r, roleAbbr(r), "mf-role-ico"), roleName(r), "")).join("");
+    const sorts = MF_SORTS.map(s =>
+      `<option value="${s}"${f.sort === s ? " selected" : ""}>${esc(t(MF_SORT_KEYS[s]))}</option>`).join("");
+    const close = esc(t("common.close"));
+    return `<div class="mf-dlg" id="${p}-dlg" role="dialog" aria-label="${esc(t("sysprofile.f_aria"))}"${mf.open ? "" : " hidden"}>
+        <div class="mf-dlg-hd">
+          <span class="mf-ttl" aria-hidden="true">${esc(t("sysprofile.f_btn"))}</span>
+          <button type="button" class="mf-close" data-mf="close" aria-label="${close}" title="${close}">×</button>
+        </div>
+        <div class="mf-body">
+          <div class="mf-field">
+            <label class="mf-lbl" for="${p}-champ">${esc(t("sysprofile.f_champion"))}</label>
+            <input type="text" id="${p}-champ" class="mo-input" data-mf="champ" autocomplete="off" spellcheck="false"
+                   value="${esc(f.champion)}" placeholder="${esc(t("sysprofile.f_champion_ph"))}"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${p}-sug">
+            <ul id="${p}-sug" class="mo-search-list mf-sug" role="listbox" aria-label="${esc(t("sysprofile.f_champion"))}" hidden></ul>
+          </div>
+          <div class="mf-field">
+            <span class="mf-lbl" id="${p}-res-l">${esc(t("sysprofile.f_result"))}</span>
+            <div class="mf-seg" role="group" aria-labelledby="${p}-res-l">${results}</div>
+          </div>
+          <div class="mf-field">
+            <span class="mf-lbl" id="${p}-pos-l">${esc(t("sysprofile.f_position"))}</span>
+            <div class="mf-seg" role="group" aria-labelledby="${p}-pos-l">${roles}</div>
+          </div>
+          <div class="mf-pair">
+            <div class="mf-field">
+              <label class="mf-lbl" for="${p}-kda">${esc(t("sysprofile.f_kda"))}</label>
+              <input type="text" id="${p}-kda" class="mo-input" data-mf="kda" inputmode="decimal" autocomplete="off"
+                     value="${esc(f.min_kda)}" placeholder="${esc(t("sysprofile.f_kda_ph"))}">
+            </div>
+            <div class="mf-field">
+              <label class="mf-lbl" for="${p}-sort">${esc(t("sysprofile.f_sort"))}</label>
+              <select id="${p}-sort" class="mo-input" data-mf="sort">${sorts}</select>
+            </div>
+          </div>
+        </div>
+        <div class="mf-foot">
+          <span class="mf-err" id="${p}-err" role="alert">${esc(st.fErr)}</span>
+          <button type="button" class="cp-btn mf-clear" data-mf="clear"${mfFiltersActive(f) ? "" : " hidden"}>${esc(t("sysprofile.f_clear"))}</button>
+          <button type="button" class="cp-btn cm-primary mf-show" id="${p}-show" data-mf="show"${mfBusy(st) ? ' aria-busy="true"' : ""}>${esc(mfShowText(st))}</button>
+        </div>
+      </div>`;
+  }
+
+  // Süzgece uyan maç yokken (liste gövdesi): bugünkü boş durum + "Temizle".
+  const mfEmptyHtml = () =>
+    `<div class="mf-empty"><p class="ps-empty">${esc(t("sysprofile.f_empty"))}</p>` +
+    `<button type="button" class="cp-btn" data-mf="clear">${esc(t("sysprofile.f_clear"))}</button></div>`;
+
+  // Başlık + etiketler + pencere durumunu YENİDEN KURMADAN günceller (etiket
+  // satırı küçük olduğu için yeniden yazılır; odak oradaysa korunur).
+  function mfSync(mf) {
+    const st = mf.st();
+    const btn = mfEl(mf, "btn");
+    if (!btn) return;
+    const chips = mfChips(st.f);
+    btn.classList.toggle("on", chips.length > 0);
+    btn.setAttribute("aria-expanded", String(mf.open));
+    mfEl(mf, "n").textContent = chips.length ? " · " + chips.length : "";
+    mfEl(mf, "total").textContent = st.total == null ? "" : t("common.n_matches", { n: st.total });
+    mfEl(mf, "scrim").hidden = !mf.open;
+    const dlg = mfEl(mf, "dlg");
+    dlg.hidden = !mf.open;
+    dlg.querySelectorAll(".mf-opt").forEach(b => {
+      const on = st.f[b.dataset.mf] === b.dataset.v;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    dlg.querySelector(".mf-clear").hidden = !mfFiltersActive(st.f);
+    const show = mfEl(mf, "show");
+    show.textContent = mfShowText(st);
+    if (mfBusy(st)) show.setAttribute("aria-busy", "true"); else show.removeAttribute("aria-busy");
+    mfEl(mf, "err").textContent = st.fErr;
+    const sort = mfEl(mf, "sort");
+    if (sort.value !== st.f.sort) sort.value = st.f.sort;
+    const box = mfEl(mf, "chips");
+    const html = mfChipsInner(mf);
+    if (box.dataset.html !== html) {
+      const focusK = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+      box.innerHTML = html;
+      box.dataset.html = html;
+      if (focusK) (box.querySelector(`[data-k="${focusK}"]`) || box.querySelector(".mf-chip") || btn).focus({ preventScroll: true });
+    }
+  }
+
+  // Açılınca odak pencerenin İLK görünür denetimine gider (telefonda kapat
+  // düğmesi → klavye kendiliğinden açılmaz; geniş ekranda şampiyon araması).
+  function mfOpen(mf) {
+    if (mf.open) return;
+    mfAll.forEach(o => { if (o !== mf) mfClose(o, false); });
+    mf.open = true;
+    mfSync(mf);
+    if (window.matchMedia(MF_SHEET_MQ).matches) document.body.classList.add("mf-lock");
+    const first = [...mfEl(mf, "dlg").querySelectorAll("button, input, select")].find(x => x.offsetParent && !x.disabled);
+    if (first) first.focus({ preventScroll: true });
+  }
+  function mfClose(mf, focusBtn) {
+    if (!mf.open) return;
+    mf.open = false;
+    mfCloseSug(mf);
+    document.body.classList.remove("mf-lock");
+    mfSync(mf);
+    const btn = mfEl(mf, "btn");
+    if (focusBtn && btn) btn.focus({ preventScroll: true });
+  }
+  // Görünüm değişince pencere kapalı başlar (showView).
+  function mfCloseAll() { mfAll.forEach(o => mfClose(o, false)); }
+
+  function mfApplySoon(mf) {
+    const st = mf.st();
+    clearTimeout(st.timer);
+    st.timer = setTimeout(mf.refetch, MF_DEBOUNCE_MS);
+  }
+
+  function mfClear(mf) {
+    const st = mf.st();
+    st.f = Object.assign(mfDefaultFilters(), { sort: st.f.sort });
+    const champ = mfEl(mf, "champ"), kda = mfEl(mf, "kda");
+    if (champ) champ.value = "";
+    if (kda) kda.value = "";
+    mfCloseSug(mf);
+    mf.refetch();
+  }
+
+  // Etiketin ×'i: o seçim kalkar (sıralama "En yeni"ye döner), liste yeniden çekilir.
+  function mfDropChip(mf, k) {
+    const st = mf.st();
+    if (k === "sort") st.f.sort = "newest";
+    else if (Object.prototype.hasOwnProperty.call(st.f, k)) st.f[k] = "";
+    else return;
+    if (k === "champion") { const c = mfEl(mf, "champ"); if (c) c.value = ""; mfCloseSug(mf); }
+    if (k === "min_kda") { const c = mfEl(mf, "kda"); if (c) c.value = ""; }
+    mfSync(mf);
+    mf.refetch();
+  }
+
+  // ── Şampiyon girişi: Eşleşme ekranındaki arama kutusu kalıbı (moBindSearch) ──
+  // Ad kaynağı Data Dragon şampiyon sözlüğüdür (yeni veri ucu YOK). Sözlük
+  // yoksa giriş serbest metindir. Yarım yazılmış ad istek DOĞURMAZ (sunucu tam
+  // ad eşler → boş liste yanıltırdı): yalnız boş metin ya da bilinen bir ad
+  // bekletilerek uygulanır; Enter / seçim / odaktan çıkış metni uygular.
+  // Öneri listesi pencerenin içinde AKIŞTADIR (kayan sayfada kırpılmaz).
+  const mfChampNames = () => (DD.champs ? Object.keys(DD.champs).sort((a, b) => a.localeCompare(b, "en")) : []);
+  function mfCanonChamp(text) {
+    const q = String(text || "").trim();
+    if (!q) return "";
+    const ln = q.toLowerCase();
+    return mfChampNames().find(n => n.toLowerCase() === ln) || q;
+  }
+  function mfCloseSug(mf) {
+    const list = mfEl(mf, "sug");
+    const input = mfEl(mf, "champ");
+    if (list) { list.hidden = true; list.innerHTML = ""; }
+    if (input) { input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); }
+    mf.sug = -1;
+  }
+  function mfOpenSug(mf) {
+    const input = mfEl(mf, "champ");
+    const list = mfEl(mf, "sug");
+    if (!input || !list) return;
+    const q = input.value.trim().toLowerCase();
+    const names = mfChampNames();
+    if (!q || !names.length) { mfCloseSug(mf); return; }
+    const starts = [], contains = [];
+    for (const n of names) {
+      const ln = n.toLowerCase();
+      if (ln.startsWith(q)) starts.push(n);
+      else if (ln.indexOf(q) !== -1) contains.push(n);
+      if (starts.length >= 8) break;
+    }
+    const found = starts.concat(contains).slice(0, 8);
+    if (!found.length) { mfCloseSug(mf); return; }
+    list.innerHTML = found.map((n, i) =>
+      `<li role="presentation"><button type="button" class="mo-opt" role="option" id="${mf.px}-opt-${i}" tabindex="-1"` +
+      ` data-mf="pick" data-name="${esc(n)}">${moPortHtml(n)}<span>${esc(n)}</span></button></li>`).join("");
+    ddBindImages(list);
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    mf.sug = -1;
+  }
+  function mfCommitChamp(mf, text) {
+    const st = mf.st();
+    const canon = mfCanonChamp(text);
+    const input = mfEl(mf, "champ");
+    if (input) input.value = canon;
+    mfCloseSug(mf);
+    if (canon === st.f.champion && !st.timer) return;
+    st.f.champion = canon;
+    mfSync(mf);
+    mf.refetch();
+  }
+
+  // Düğmeler (aç/kapa, sonuç/koridor, temizle, etiket). true → olay işlendi.
+  function mfClick(mf, e) {
+    const b = e.target.closest("[data-mf]");
+    if (!b) return false;
+    const st = mf.st();
+    const kind = b.dataset.mf;
+    if (kind === "toggle") { if (mf.open) mfClose(mf, true); else mfOpen(mf); return true; }
+    if (kind === "close" || kind === "show" || kind === "scrim") { mfClose(mf, true); return true; }
+    if (kind === "clear") { mfClear(mf); return true; }
+    if (kind === "chip") { mfDropChip(mf, b.dataset.k); return true; }
+    if (kind === "result" || kind === "position") {
+      if (st.f[kind] !== b.dataset.v) {
+        st.f[kind] = b.dataset.v;
+        mfSync(mf);
+        mf.refetch();
+      }
+      return true;
+    }
+    return true;   // pick (mousedown işledi), champ/kda/sort girişleri
+  }
+
+  // Olaylar kalıcı gövdeye TEK KEZ bağlanır (başlık/pencere yeniden kurulabilir).
+  function mfBind(mf) {
+    const root = $(mf.root);
+    root.addEventListener("click", (e) => { mfClick(mf, e); });
+    root.addEventListener("input", (e) => {
+      const kind = e.target.dataset && e.target.dataset.mf;
+      const st = mf.st();
+      if (kind === "champ") {
+        const raw = e.target.value.trim();
+        mfOpenSug(mf);
+        const names = mfChampNames();
+        const known = !raw || !names.length || names.some(n => n.toLowerCase() === raw.toLowerCase());
+        if (!known) return;   // yarım ad: yalnız öneri listesi
+        st.f.champion = mfCanonChamp(raw);
+        mfSync(mf);
+        mfApplySoon(mf);
+      } else if (kind === "kda") {
+        st.f.min_kda = e.target.value.trim();
+        const kda = mfKdaValue(st.f.min_kda);
+        st.fErr = kda.err ? t("sysprofile.f_kda_invalid") : "";
+        mfSync(mf);
+        if (kda.err) { clearTimeout(st.timer); st.timer = null; return; }
+        mfApplySoon(mf);
+      }
+    });
+    root.addEventListener("change", (e) => {
+      if (!e.target.dataset || e.target.dataset.mf !== "sort") return;
+      if (MF_SORTS.indexOf(e.target.value) === -1) return;
+      mf.st().f.sort = e.target.value;
+      mfSync(mf);
+      mf.refetch();
+    });
+    root.addEventListener("keydown", (e) => {
+      if (!e.target.dataset || e.target.dataset.mf !== "champ") return;
+      const list = mfEl(mf, "sug");
+      const opts = list ? list.querySelectorAll(".mo-opt") : [];
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!list || list.hidden || !opts.length) return;
+        e.preventDefault();
+        mf.sug = e.key === "ArrowDown"
+          ? (mf.sug + 1) % opts.length : (mf.sug - 1 + opts.length) % opts.length;
+        opts.forEach((o, j) => o.classList.toggle("on", j === mf.sug));
+        e.target.setAttribute("aria-activedescendant", opts[mf.sug].id);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (list && !list.hidden && opts.length) mfCommitChamp(mf, opts[mf.sug === -1 ? 0 : mf.sug].dataset.name);
+        else mfCommitChamp(mf, e.target.value);
+      } else if (e.key === "Escape" && list && !list.hidden) {
+        // Önce öneri listesi kapanır; pencere ikinci Esc'te (belge dinleyicisi).
+        e.preventDefault();
+        mfCloseSug(mf);
+      }
+    });
+    // Öneriye fare basışı odağı girişten ALMAZ (blur'dan önce seçer).
+    root.addEventListener("mousedown", (e) => {
+      const opt = e.target.closest('[data-mf="pick"]');
+      if (!opt || !mfEl(mf, "sug") || !mfEl(mf, "sug").contains(opt)) return;
+      e.preventDefault();
+      mfCommitChamp(mf, opt.dataset.name);
+    });
+    root.addEventListener("focusout", (e) => {
+      if (!e.target.dataset || e.target.dataset.mf !== "champ") return;
+      const input = e.target;
+      setTimeout(() => {
+        if (!input.isConnected || document.activeElement === input) return;
+        mfCloseSug(mf);
+        if (mfCanonChamp(input.value) !== mf.st().f.champion) mfCommitChamp(mf, input.value);
+      }, 120);
+    });
+  }
+
+  // Belge düzeyi kapanma yolları (TEK KEZ): Esc, dışarı tıklama / karartma,
+  // odağın pencereden çıkması (geniş ekran); telefonda Tab pencerede döner.
+  const mfOpenOne = () => mfAll.find(o => o.open);
+  const mfInside = (mf, node) => {
+    const dlg = mfEl(mf, "dlg"), btn = mfEl(mf, "btn");
+    return !!((dlg && dlg.contains(node)) || (btn && btn.contains(node)));
+  };
+  document.addEventListener("keydown", (e) => {
+    const mf = mfOpenOne();
+    if (!mf) return;
+    if (e.key === "Escape") {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      mfClose(mf, true);
+    } else if (e.key === "Tab" && window.matchMedia(MF_SHEET_MQ).matches) {
+      const f = [...mfEl(mf, "dlg").querySelectorAll("button, input, select")].filter(x => x.offsetParent && !x.disabled && x.tabIndex !== -1);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    const mf = mfOpenOne();
+    if (!mf || mfInside(mf, e.target)) return;
+    // Tıklanan yer odak alabiliyorsa odak oraya gider; karartma vb. → düğmeye döner.
+    const focusable = e.target.closest && e.target.closest("button, a, input, select, textarea, [tabindex]");
+    mfClose(mf, !focusable);
+  }, true);
+  document.addEventListener("focusin", (e) => {
+    const mf = mfOpenOne();
+    if (mf && !mfInside(mf, e.target)) mfClose(mf, false);
+  });
+
   // ── 2b1) Grup profilinde maç geçmişi (arayüz turu 2026-12-04, madde 5) ──
-  // Veri: GET /players/{id}/matches?limit=20&before=<imleç> → {items, next}
+  // Veri: GET /players/{id}/matches?limit=20&before=<imleç> → {items, next, total}
   // (api_contract §3). Öğe GET /matches liste öğesiyle aynıdır → satırı ortak
   // matchRowHtml çizer, bakış açısı profil sahibidir (mrFromGroupMatch(m, id)).
   // Satır içi aç/kapa Geçmiş'teki gibidir; maç verisi öğede TAM durduğu için
   // açınca istek atılmaz. Uç düşerse yalnız bu bölüm hata metni gösterir.
+  // Süzgeç penceresi (mf-, Teoman 2026-12-05) sistem profilindekiyle aynıdır:
+  // süzgeç/sıralama değişince liste baştan çekilir (açık satırlar kapanır),
+  // "Daha fazla" imleci ÜRETİLDİĞİ sorguyla (pm.q) gider, yarışta yalnız son
+  // istek çizilir (pm.seq). Başka oyuncuya geçince süzgeçler sıfırlanır.
   const PM_PAGE = 20;
-  const pm = { pid: null, items: [], next: null, err: "", loading: false, more: false, seq: 0, open: new Map() };
+  const pm = {
+    pid: null, items: [], next: null, err: "", loading: false, more: false, seq: 0, open: new Map(),
+    f: mfDefaultFilters(), q: "", total: null, listBusy: false, fErr: "", timer: null,
+  };
+  const pmMf = mfCreate({ px: "pmf", root: "#profile-body", st: () => pm, refetch: () => pmRefetch() });
 
   async function pmLoad(pid) {
     const seq = ++pm.seq;
-    Object.assign(pm, { pid, items: [], next: null, err: "", loading: true, more: false, open: new Map() });
+    clearTimeout(pm.timer);
+    // Aynı oyuncu (dil değişimi, geri dönüş) süzgeçlerini korur; başkası sıfırlar.
+    const keep = pm.pid === pid;
+    Object.assign(pm, { pid, items: [], next: null, err: "", loading: true, more: false, open: new Map(),
+      total: null, listBusy: false, fErr: "", timer: null }, keep ? {} : { f: mfDefaultFilters(), q: "" });
+    mfClose(pmMf, false);
     pmRender();
     try {
-      const page = await api(`/players/${Number(pid)}/matches?limit=${PM_PAGE}`);
+      const page = await api(`/players/${Number(pid)}/matches?limit=${PM_PAGE}${pm.q}`);
       if (seq !== pm.seq) return;
       pm.items = (page && page.items) || [];
       pm.next = (page && page.next) || null;
+      pm.total = page && typeof page.total === "number" ? page.total : null;
     } catch (e) {
       if (seq !== pm.seq) return;
       pm.err = e.message;
     }
     pm.loading = false;
-    if (currentView === "profile" && state.profileId === pid) pmRender();
+    if (currentView === "profile" && state.profileId === pid) { mfSync(pmMf); pmRenderList(); }
+  }
+
+  // Süzgeç/sıralama değişti → liste BAŞTAN çekilir (sistem profilindeki desen).
+  async function pmRefetch() {
+    clearTimeout(pm.timer);
+    pm.timer = null;
+    const kda = mfKdaValue(pm.f.min_kda);
+    if (kda.err) { pm.fErr = t("sysprofile.f_kda_invalid"); mfSync(pmMf); return; }
+    const pid = pm.pid;
+    const seq = ++pm.seq;
+    const q = mfQuery(Object.assign({}, pm.f, { min_kda: kda.v }));
+    pm.fErr = "";
+    pm.more = false;
+    pm.listBusy = true;
+    pm.open = new Map();
+    mfSync(pmMf);
+    pmRenderList();
+    let page;
+    try {
+      page = await api(`/players/${Number(pid)}/matches?limit=${PM_PAGE}${q}`);
+    } catch (e) {
+      if (seq !== pm.seq || pm.pid !== pid) return;
+      // 422: kısa hata, liste BOZULMAZ (son başarılı sorgunun listesi ve imleci kalır).
+      pm.listBusy = false;
+      pm.fErr = e.status === 422 ? t("sysprofile.f_invalid") : e.message;
+      if (currentView === "profile") { mfSync(pmMf); pmRenderList(); }
+      return;
+    }
+    if (seq !== pm.seq || pm.pid !== pid) return;
+    pm.items = (page && page.items) || [];
+    pm.next = (page && page.next) || null;
+    pm.total = page && typeof page.total === "number" ? page.total : null;
+    pm.q = q;
+    pm.err = "";
+    pm.loading = false;
+    pm.listBusy = false;
+    if (currentView === "profile") { mfSync(pmMf); pmRenderList(); }
   }
 
   async function pmMore() {
-    if (!pm.next || pm.more) return;
+    if (!pm.next || pm.more || pm.listBusy) return;
     const seq = pm.seq;
     pm.more = true;
     pmRenderMore();
     try {
-      const page = await api(`/players/${Number(pm.pid)}/matches?limit=${PM_PAGE}&before=${encodeURIComponent(pm.next)}`);
+      const page = await api(`/players/${Number(pm.pid)}/matches?limit=${PM_PAGE}&before=${encodeURIComponent(pm.next)}${pm.q}`);
       if (seq !== pm.seq) return;
       pm.items = pm.items.concat((page && page.items) || []);
       pm.next = (page && page.next) || null;
+      if (page && typeof page.total === "number") pm.total = page.total;
     } catch (e) {
       if (seq !== pm.seq) return;
       toast(e.message);
     } finally {
       if (seq === pm.seq) pm.more = false;
     }
-    if (seq === pm.seq && currentView === "profile") pmRender();
+    if (seq === pm.seq && currentView === "profile") { mfSync(pmMf); pmRenderList(); }
   }
 
   function pmRowHtml(m) {
@@ -1809,22 +2288,40 @@
   }
 
   const pmMoreHtml = () => pm.next
-    ? `<button type="button" class="cp-btn pm-more" data-pm="more"${pm.more ? " disabled" : ""}>` +
+    ? `<button type="button" class="cp-btn pm-more" data-pm="more"${pm.more || pm.listBusy ? " disabled" : ""}>` +
       `${esc(t(pm.more ? "common.loading" : "profile.matches_more"))}</button>` : "";
 
+  // Liste gövdesi (#pm-hlist): süzgeç değişince YALNIZ bu kısım yeniden çizilir.
+  function pmListHtml() {
+    let body;
+    if (pm.loading) body = `<p class="ps-empty">${esc(t("common.loading"))}</p>`;
+    else if (pm.err) body = `<p class="ps-empty">${esc(pm.err)}</p>`;
+    else if (!pm.items.length) body = mfFiltersActive(pm.f) ? mfEmptyHtml() : `<p class="ps-empty">${esc(t("profile.matches_empty"))}</p>`;
+    else body = `<ul class="mr-list">${pm.items.map(pmRowHtml).join("")}</ul>`;
+    return body + `<div class="pm-more-wrap">${pm.loading || pm.err ? "" : pmMoreHtml()}</div>`;
+  }
+
+  // Bölümün tamamı (profil yüklenince): başlık + etiketler + liste.
   function pmRender() {
     const sec = $("#prof-matches");
     if (!sec) return;
     closeBuildTip();
-    let body;
-    if (pm.loading) body = `<p class="ps-empty">${esc(t("common.loading"))}</p>`;
-    else if (pm.err) body = `<p class="ps-empty">${esc(pm.err)}</p>`;
-    else if (!pm.items.length) body = `<p class="ps-empty">${esc(t("profile.matches_empty"))}</p>`;
-    else body = `<ul class="mr-list">${pm.items.map(pmRowHtml).join("")}</ul>`;
-    sec.innerHTML = `<div class="k2-sec-hd"><h3>${esc(t("profile.matches_title"))}</h3></div>` +
-      body + `<div class="pm-more-wrap">${pm.loading || pm.err ? "" : pmMoreHtml()}</div>`;
+    sec.innerHTML = `<div class="k2-sec-hd mf-hd"><div class="mf-title"><h3>${esc(t("profile.matches_title"))}</h3></div>` +
+      `${mfHeadHtml(pmMf)}</div>${mfChipsHtml(pmMf)}` +
+      `<div id="pm-hlist" class="mf-list${pm.listBusy ? " mf-busy" : ""}"${pm.listBusy ? ' aria-busy="true"' : ""}>${pmListHtml()}</div>`;
     ddBindImages(sec);
     bindBuildTips(sec);
+  }
+
+  function pmRenderList() {
+    const box = $("#pm-hlist");
+    if (!box) return;
+    closeBuildTip();
+    box.classList.toggle("mf-busy", pm.listBusy);
+    if (pm.listBusy) box.setAttribute("aria-busy", "true"); else box.removeAttribute("aria-busy");
+    box.innerHTML = pmListHtml();
+    ddBindImages(box);
+    bindBuildTips(box);
   }
 
   function pmRenderMore() {
@@ -1856,6 +2353,7 @@
   $("#profile-body").addEventListener("click", (e) => {
     const sec = e.target.closest("#prof-matches");
     if (!sec) return;
+    if (e.target.closest(".mf, [data-mf]")) return;   // süzgeç penceresi kendi dinleyicisinde (mfBind)
     if (e.target.closest('[data-pm="more"]')) { pmMore(); return; }
     const statBtn = e.target.closest(".mr-detail .md-statbtn");
     if (statBtn) {
@@ -6443,14 +6941,15 @@
   // Süzgeç + sıralama (madde 6): yalnız bellekte; profil değişince sıfırlanır,
   // sayfa yenilemesinde saklanmaz. q = mevcut liste/imlecin ÜRETİLDİĞİ sorgu
   // eki — "Daha fazla" imleci HER ZAMAN onunla gönderir (imleç süzgece bağlıdır).
-  const spDefaultFilters = () => ({ champion: "", result: "", position: "", min_kda: "", sort: "newest" });
+  // Süzgeç penceresi ortak bileşendir (mf-, bkz. 2b0); sp onun durum sahibidir.
   const sp = {
     id: null, prof: null, items: [], next: null, more: false, pinItem: null,
     open: new Map(),      // açık kartlar: "grup/maç" → { stat, err, note }
     details: new Map(),   // maç detayı önbelleği: "grup/maç" → GET /profiles/{id}/matches/{g}/{m}
     editing: false, draft: null, pool: null, poolErr: "", busy: false,
-    f: spDefaultFilters(), q: "", total: null, seq: 0, listBusy: false, fErr: "", timer: null,
+    f: mfDefaultFilters(), q: "", total: null, seq: 0, listBusy: false, fErr: "", timer: null,
   };
+  const spMf = mfCreate({ px: "spf", root: "#sysprofile-body", st: () => sp, refetch: () => spRefetch() });
   const spKey = (g, id) => g + "/" + id;
   const spIsOwn = () => !!(state.me && sp.prof && state.me.profile_id === sp.prof.profile_id);
 
@@ -6481,8 +6980,9 @@
     Object.assign(sp, {
       id, prof: null, items: [], next: null, more: false, pinItem: null,
       open: new Map(), details: new Map(), editing: false, draft: null, pool: null, poolErr: "",
-      f: spDefaultFilters(), q: "", total: null, seq: sp.seq + 1, listBusy: false, fErr: "", timer: null,
+      f: mfDefaultFilters(), q: "", total: null, seq: sp.seq + 1, listBusy: false, fErr: "", timer: null,
     });
+    mfClose(spMf, false);   // yeni profil: pencere kapalı başlar
   }
 
   async function loadSysProfile(force) {
@@ -6803,9 +7303,8 @@
   function spListHtml() {
     const list = sp.items.length
       ? `<ul class="mr-list">${sp.items.map(it => spCardHtml(it, "list")).join("")}</ul>`
-      : spFiltersActive()
-        ? `<div class="spf-empty"><p class="ps-empty">${esc(t("sysprofile.f_empty"))}</p>` +
-          `<button type="button" class="cp-btn" data-spf="clear">${esc(t("sysprofile.f_clear"))}</button></div>`
+      : mfFiltersActive(sp.f)
+        ? mfEmptyHtml()
         : `<p class="ps-empty">${esc(t("sysprofile.history_empty"))}</p>`;
     const more = sp.next
       ? `<button type="button" class="cp-btn sp-more" data-sp="more"${sp.more || sp.listBusy ? " disabled" : ""}>` +
@@ -6814,110 +7313,20 @@
   }
 
   function spHistoryHtml() {
-    return `<section class="k2-sec" id="sp-history"><div class="k2-sec-hd"><h3>${esc(t("sysprofile.history_title"))}</h3>` +
-      `<span class="k2-note">${esc(t("sysprofile.history_note"))}</span></div>${spFilterBarHtml()}` +
-      `<div id="sp-hlist"${sp.listBusy ? ' class="spf-busy" aria-busy="true"' : ""}>${spListHtml()}</div></section>`;
+    return `<section class="k2-sec" id="sp-history"><div class="k2-sec-hd mf-hd"><div class="mf-title"><h3>${esc(t("sysprofile.history_title"))}</h3>` +
+      `<span class="k2-note">${esc(t("sysprofile.history_note"))}</span></div>${mfHeadHtml(spMf)}</div>${mfChipsHtml(spMf)}` +
+      `<div id="sp-hlist" class="mf-list${sp.listBusy ? " mf-busy" : ""}"${sp.listBusy ? ' aria-busy="true"' : ""}>${spListHtml()}</div></section>`;
   }
 
-  // ── Süzgeç çubuğu (madde 6; auth_contract §6 "Süzme ve sıralama") ──
+  // ── Süzme ve sıralama (madde 6; auth_contract §6 "Süzme ve sıralama") ──
   // Süzme/sıralama SUNUCUDADIR: değişiklik → liste baştan çekilir (imleç
-  // sıfırlanır). Çubuk her değişimde YENİDEN KURULMAZ (Meta süzgeç çubuğundaki
-  // ders): yalnız aria-pressed / görünürlük / metinler güncellenir (spSyncBar).
-  // Sıralama değeri → sözlük anahtarı (anahtarlar düz yazılır: i18n testleri onları arar).
-  const SP_SORT_KEYS = {
-    newest: "sysprofile.sort_newest", oldest: "sysprofile.sort_oldest",
-    kda_desc: "sysprofile.sort_kda_desc", kda_asc: "sysprofile.sort_kda_asc",
-    duration_desc: "sysprofile.sort_duration_desc", duration_asc: "sysprofile.sort_duration_asc",
-  };
-  const SP_SORTS = Object.keys(SP_SORT_KEYS);
-  const SP_DEBOUNCE_MS = 300;
-  const spFiltersActive = () => !!(sp.f.champion || sp.f.result || sp.f.position || sp.f.min_kda);
-
-  // KDA eşiği: boş = süzgeç yok; 0–99, ondalıklı (virgül de kabul). Geçersizse
-  // null + hata — istek ATILMAZ.
-  function spKdaValue(raw) {
-    const s = String(raw || "").trim().replace(",", ".");
-    if (!s) return { v: "" };
-    if (!/^\d{1,2}(\.\d+)?$/.test(s)) return { err: true };
-    const n = Number(s);
-    return n >= 0 && n <= 99 ? { v: String(n) } : { err: true };
-  }
-
-  // Sorgu eki: yalnız etkin süzgeçler (+ varsayılan dışı sıralama). Boş ek =
-  // parametresiz istek (contract: davranış BİREBİR eskisi).
-  function spQuery(f) {
-    const q = [];
-    if (f.champion) q.push("champion=" + encodeURIComponent(f.champion));
-    if (f.result) q.push("result=" + encodeURIComponent(f.result));
-    if (f.position) q.push("position=" + encodeURIComponent(f.position));
-    if (f.min_kda) q.push("min_kda=" + encodeURIComponent(f.min_kda));
-    if (f.sort && f.sort !== "newest") q.push("sort=" + encodeURIComponent(f.sort));
-    return q.length ? "&" + q.join("&") : "";
-  }
-
-  function spFilterBarHtml() {
-    const f = sp.f;
-    const seg = (kind, val, inner, label, cls) =>
-      `<button type="button" class="spf-btn${cls ? " " + cls : ""}${f[kind] === val ? " on" : ""}" data-spf="${kind}"` +
-      ` data-v="${esc(val)}" aria-pressed="${f[kind] === val}"${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ""}>${inner}</button>`;
-    const results = [["", "sysprofile.f_all"], ["win", "mr.win"], ["loss", "mr.loss"]]
-      .map(([v, k]) => seg("result", v, esc(t(k)), "", "")).join("");
-    const roles = seg("position", "", esc(t("sysprofile.f_all")), "", "spf-all") +
-      ROLES.map(r => seg("position", r, posIconHtml(r, roleAbbr(r), "spf-ico"), roleName(r), "spf-role")).join("");
-    const sorts = SP_SORTS.map(s =>
-      `<option value="${s}"${f.sort === s ? " selected" : ""}>${esc(t(SP_SORT_KEYS[s]))}</option>`).join("");
-    return `<div class="spf" id="sp-filters" role="search" aria-label="${esc(t("sysprofile.f_aria"))}">
-        <div class="spf-row">
-          <div class="spf-field spf-champ">
-            <label class="spf-lbl" for="spf-champ">${esc(t("sysprofile.f_champion"))}</label>
-            <span class="spf-search">
-              <input type="text" id="spf-champ" class="mo-input spf-input" autocomplete="off" spellcheck="false"
-                     value="${esc(f.champion)}" placeholder="${esc(t("sysprofile.f_champion_ph"))}"
-                     role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="spf-sug">
-              <ul id="spf-sug" class="mo-search-list spf-sug" role="listbox" hidden></ul>
-            </span>
-          </div>
-          <div class="spf-field spf-kda">
-            <label class="spf-lbl" for="spf-kda">${esc(t("sysprofile.f_kda"))}</label>
-            <input type="text" id="spf-kda" class="mo-input spf-input" inputmode="decimal" autocomplete="off"
-                   value="${esc(f.min_kda)}" placeholder="${esc(t("sysprofile.f_kda_ph"))}">
-          </div>
-          <div class="spf-field spf-sort">
-            <label class="spf-lbl" for="spf-sort">${esc(t("sysprofile.f_sort"))}</label>
-            <select id="spf-sort" class="mo-input spf-input">${sorts}</select>
-          </div>
-        </div>
-        <div class="spf-row">
-          <div class="spf-seg spf-res" role="group" aria-label="${esc(t("sysprofile.f_result"))}">${results}</div>
-          <div class="spf-seg spf-pos" role="group" aria-label="${esc(t("sysprofile.f_position"))}">${roles}</div>
-        </div>
-        <div class="spf-foot">
-          <span class="spf-total" role="status">${sp.total == null ? "" : esc(t("common.n_matches", { n: sp.total }))}</span>
-          <span class="spf-err" role="alert">${esc(sp.fErr)}</span>
-          <button type="button" class="cp-btn spf-clear" data-spf="clear"${spFiltersActive() ? "" : " hidden"}>${esc(t("sysprofile.f_clear"))}</button>
-        </div>
-      </div>`;
-  }
-
-  // Çubuğun durumunu yeniden kurmadan günceller.
-  function spSyncBar() {
-    const bar = $("#sp-filters");
-    if (!bar) return;
-    bar.querySelectorAll(".spf-btn").forEach(b => {
-      const on = sp.f[b.dataset.spf] === b.dataset.v;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
-    });
-    bar.querySelector(".spf-clear").hidden = !spFiltersActive();
-    bar.querySelector(".spf-total").textContent = sp.total == null ? "" : t("common.n_matches", { n: sp.total });
-    bar.querySelector(".spf-err").textContent = sp.fErr;
-  }
-
+  // sıfırlanır). Denetimler ortak süzgeç penceresindedir (mf-, bkz. 2b0);
+  // başlık/pencere yeniden KURULMAZ (mfSync), yalnız liste çizilir.
   function spRenderList() {
     const box = $("#sp-hlist");
     if (!box) return;
     closeBuildTip();
-    box.classList.toggle("spf-busy", sp.listBusy);
+    box.classList.toggle("mf-busy", sp.listBusy);
     if (sp.listBusy) box.setAttribute("aria-busy", "true"); else box.removeAttribute("aria-busy");
     box.innerHTML = spListHtml();
     spAfterRender(box);
@@ -6928,26 +7337,26 @@
   async function spRefetch() {
     clearTimeout(sp.timer);
     sp.timer = null;
-    const kda = spKdaValue(sp.f.min_kda);
-    if (kda.err) { sp.fErr = t("sysprofile.f_kda_invalid"); spSyncBar(); return; }
+    const kda = mfKdaValue(sp.f.min_kda);
+    if (kda.err) { sp.fErr = t("sysprofile.f_kda_invalid"); mfSync(spMf); return; }
     const id = sp.id;
     const seq = ++sp.seq;
-    const q = spQuery(Object.assign({}, sp.f, { min_kda: kda.v }));
+    const q = mfQuery(Object.assign({}, sp.f, { min_kda: kda.v }));
     sp.fErr = "";
     sp.more = false;
     sp.listBusy = true;
-    spSyncBar();
+    mfSync(spMf);
     spRenderList();
     let page;
     try {
       page = await api(`/profiles/${id}/matches?limit=${SP_PAGE}${q}`);
     } catch (e) {
       if (seq !== sp.seq || sp.id !== id) return;
-      // 422 (geçersiz değer / imleç uyuşmazlığı): kısa hata çubukta, liste BOZULMAZ
+      // 422 (geçersiz değer / imleç uyuşmazlığı): kısa hata, liste BOZULMAZ
       // (son başarılı sorgunun listesi ve imleci aynen kalır).
       sp.listBusy = false;
       sp.fErr = e.status === 422 ? t("sysprofile.f_invalid") : e.message;
-      if (currentView === "sysprofile") { spSyncBar(); spRenderList(); }
+      if (currentView === "sysprofile") { mfSync(spMf); spRenderList(); }
       return;
     }
     if (seq !== sp.seq || sp.id !== id) return;
@@ -6956,158 +7365,7 @@
     sp.total = page && typeof page.total === "number" ? page.total : null;
     sp.q = q;
     sp.listBusy = false;
-    if (currentView === "sysprofile") { spSyncBar(); spRenderList(); }
-  }
-
-  // Yazı girişleri bekletilir; düğme/seçim anında uygulanır.
-  function spApplySoon() {
-    clearTimeout(sp.timer);
-    sp.timer = setTimeout(spRefetch, SP_DEBOUNCE_MS);
-  }
-
-  function spClearFilters() {
-    sp.f = Object.assign(spDefaultFilters(), { sort: sp.f.sort });
-    const bar = $("#sp-filters");
-    if (bar) {
-      bar.querySelector("#spf-champ").value = "";
-      bar.querySelector("#spf-kda").value = "";
-      spCloseSug();
-    }
-    spRefetch();
-  }
-
-  // ── Şampiyon girişi: Eşleşme ekranındaki arama kutusu kalıbı (moBindSearch) ──
-  // Ad kaynağı Data Dragon şampiyon sözlüğüdür (yeni veri ucu YOK). Sözlük
-  // yoksa giriş serbest metindir. Yarım yazılmış ad istek DOĞURMAZ (sunucu tam
-  // ad eşler → boş liste yanıltırdı): yalnız boş metin ya da bilinen bir ad
-  // bekletilerek uygulanır; Enter / seçim / odaktan çıkış metni uygular.
-  let spSugActive = -1;
-  const spChampNames = () => (DD.champs ? Object.keys(DD.champs).sort((a, b) => a.localeCompare(b, "en")) : []);
-  function spCanonChamp(text) {
-    const q = String(text || "").trim();
-    if (!q) return "";
-    const ln = q.toLowerCase();
-    return spChampNames().find(n => n.toLowerCase() === ln) || q;
-  }
-  function spCloseSug() {
-    const list = $("#spf-sug");
-    const input = $("#spf-champ");
-    if (list) { list.hidden = true; list.innerHTML = ""; }
-    if (input) input.setAttribute("aria-expanded", "false");
-    spSugActive = -1;
-  }
-  function spOpenSug() {
-    const input = $("#spf-champ");
-    const list = $("#spf-sug");
-    if (!input || !list) return;
-    const q = input.value.trim().toLowerCase();
-    const names = spChampNames();
-    if (!q || !names.length) { spCloseSug(); return; }
-    const starts = [], contains = [];
-    for (const n of names) {
-      const ln = n.toLowerCase();
-      if (ln.startsWith(q)) starts.push(n);
-      else if (ln.indexOf(q) !== -1) contains.push(n);
-      if (starts.length >= 8) break;
-    }
-    const found = starts.concat(contains).slice(0, 8);
-    if (!found.length) { spCloseSug(); return; }
-    list.innerHTML = found.map((n, i) =>
-      `<li role="presentation"><button type="button" class="mo-opt" role="option" id="spf-opt-${i}" tabindex="-1"` +
-      ` data-spf="pick" data-name="${esc(n)}">${moPortHtml(n)}<span>${esc(n)}</span></button></li>`).join("");
-    ddBindImages(list);
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-    spSugActive = -1;
-  }
-  function spCommitChamp(text) {
-    const canon = spCanonChamp(text);
-    const input = $("#spf-champ");
-    if (input) input.value = canon;
-    spCloseSug();
-    if (canon === sp.f.champion && !sp.timer) return;
-    sp.f.champion = canon;
-    spSyncBar();
-    spRefetch();
-  }
-
-  // Çubuk olayları kalıcı kutuya TEK KEZ bağlanır (çubuk spRender'da yeniden kurulabilir).
-  $("#sysprofile-body").addEventListener("input", (e) => {
-    if (e.target.id === "spf-champ") {
-      const raw = e.target.value.trim();
-      spOpenSug();
-      const names = spChampNames();
-      const known = !raw || !names.length || names.some(n => n.toLowerCase() === raw.toLowerCase());
-      if (!known) return;   // yarım ad: yalnız öneri listesi
-      sp.f.champion = spCanonChamp(raw);
-      spSyncBar();
-      spApplySoon();
-    } else if (e.target.id === "spf-kda") {
-      sp.f.min_kda = e.target.value.trim();
-      const kda = spKdaValue(sp.f.min_kda);
-      sp.fErr = kda.err ? t("sysprofile.f_kda_invalid") : "";
-      spSyncBar();
-      if (kda.err) { clearTimeout(sp.timer); sp.timer = null; return; }
-      spApplySoon();
-    }
-  });
-  $("#sysprofile-body").addEventListener("change", (e) => {
-    if (e.target.id !== "spf-sort") return;
-    if (SP_SORTS.indexOf(e.target.value) === -1) return;
-    sp.f.sort = e.target.value;
-    spRefetch();
-  });
-  $("#sysprofile-body").addEventListener("keydown", (e) => {
-    if (e.target.id !== "spf-champ") return;
-    const list = $("#spf-sug");
-    const opts = list ? list.querySelectorAll(".mo-opt") : [];
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!list || list.hidden || !opts.length) return;
-      e.preventDefault();
-      spSugActive = e.key === "ArrowDown"
-        ? (spSugActive + 1) % opts.length : (spSugActive - 1 + opts.length) % opts.length;
-      opts.forEach((o, j) => o.classList.toggle("on", j === spSugActive));
-      e.target.setAttribute("aria-activedescendant", opts[spSugActive].id);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (list && !list.hidden && opts.length) spCommitChamp(opts[spSugActive === -1 ? 0 : spSugActive].dataset.name);
-      else spCommitChamp(e.target.value);
-    } else if (e.key === "Escape") {
-      spCloseSug();
-    }
-  });
-  // Öneriye fare basışı odağı girişten ALMAZ (blur'dan önce seçer).
-  $("#sysprofile-body").addEventListener("mousedown", (e) => {
-    const opt = e.target.closest('#spf-sug [data-spf="pick"]');
-    if (!opt) return;
-    e.preventDefault();
-    spCommitChamp(opt.dataset.name);
-  });
-  $("#sysprofile-body").addEventListener("focusout", (e) => {
-    if (e.target.id !== "spf-champ") return;
-    const input = e.target;
-    setTimeout(() => {
-      if (!input.isConnected || document.activeElement === input) return;
-      spCloseSug();
-      if (spCanonChamp(input.value) !== sp.f.champion) spCommitChamp(input.value);
-    }, 120);
-  });
-
-  // Çubuk düğmeleri (sonuç / koridor / temizle). true → olay işlendi.
-  function spFilterClick(e) {
-    const b = e.target.closest("[data-spf]");
-    if (!b) return false;
-    const kind = b.dataset.spf;
-    if (kind === "clear") { spClearFilters(); return true; }
-    if (kind === "pick") return true;   // mousedown işledi
-    if (kind === "result" || kind === "position") {
-      if (sp.f[kind] === b.dataset.v) return true;
-      sp.f[kind] = b.dataset.v;
-      spSyncBar();
-      spRefetch();
-      return true;
-    }
-    return false;
+    if (currentView === "sysprofile") { mfSync(spMf); spRenderList(); }
   }
 
   function spAfterRender(root) {
@@ -7193,7 +7451,7 @@
       if (seq === sp.seq) sp.more = false;
     }
     if (sp.id !== id || seq !== sp.seq || currentView !== "sysprofile") return;
-    spSyncBar();
+    mfSync(spMf);
     spRenderList();
   }
 
@@ -7227,8 +7485,8 @@
 
   // ── Olay delegasyonu: kutu kalıcı → dinleyici TEK KEZ ─────────
   $("#sysprofile-body").addEventListener("click", async (e) => {
-    // Süzgeç çubuğu (madde 6) ve boş durumdaki "Temizle".
-    if (spFilterClick(e)) return;
+    // Süzgeç penceresi, etiketler ve boş durumdaki "Temizle" kendi dinleyicisinde (mfBind).
+    if (e.target.closest(".mf, [data-mf]")) return;
     // Satırdaki oyuncu adı (on oyuncu, §6) → o hesabın sistem profili.
     const rowName = e.target.closest('[data-mr="sysprofile"]');
     if (rowName) {

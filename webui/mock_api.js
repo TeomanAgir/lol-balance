@@ -2406,7 +2406,12 @@
 
     // Oyuncunun maç geçmişi (arayüz turu 2026-12-04, api_contract §3): yalnız
     // oyuncunun yer aldığı valid + roulette maçlar, played_at ↓ sonra id ↓;
-    // öğe GET /matches liste öğesiyle aynı. limit 1–50; imleç opak ("p<ofset>").
+    // öğe GET /matches liste öğesiyle aynı. limit 1–50; imleç opak.
+    // Süzme ve sıralama (Teoman 2026-12-05): sistem profili ucuyla AYNI
+    // parametreler ve anlam (profileFilters / applyProfileFilters), "profil
+    // sahibi" yerine yoldaki oyuncunun o maçtaki satırı okunur. Yanıtta her
+    // zaman total. Parametresiz imleç eski biçimde ("p<ofset>"); süzgeçli
+    // imleç süzgece bağlı ("p<ofset>.<imza>"), başka süzgeçle 422.
     const pmPath = path.match(/^\/players\/(\d+)\/matches(?:\?(.*))?$/);
     if (method === "GET" && pmPath) {
       const pid = Number(pmPath[1]);
@@ -2414,17 +2419,30 @@
       const q = new URLSearchParams(pmPath[2] || "");
       const limit = q.get("limit") == null ? 20 : Number(q.get("limit"));
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) return err(422, "limit 1–50 olmalı.");
+      const pfl = profileFilters(q);
+      if (pfl.error) return err(422, pfl.error);
+      const plain = !["champion", "result", "position", "min_kda", "sort"].some(k => q.has(k));
+      const sig = plain ? "" : "." + pfl.sig;
       let start = 0;
       if (q.get("before") != null) {
-        const mm = /^p(\d+)$/.exec(String(q.get("before")));
+        const mm = /^p(\d+)(\..*)?$/.exec(String(q.get("before")));
         if (!mm) return err(422, "Geçersiz imleç.");
+        if ((mm[2] || "") !== sig) return err(422, "İmleç bu süzgeç/sıralamaya ait değil.");
         start = Number(mm[1]);
       }
-      const all = matches
+      // Satır modeli: oyuncunun o maçtaki satırı (süzgeçler buna bakar) + maçın kendisi.
+      const rows = matches
         .filter(m => (m.status === "valid" || m.status === "roulette") && m.participants.some(p => p.player_id === pid))
-        .sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) || b.id - a.id);
-      const page = all.slice(start, start + limit).map(m => matchWithProfiles(group, m));
-      return json({ items: page, next: start + limit < all.length ? "p" + (start + limit) : null });
+        .sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) || b.id - a.id)
+        .map(m => {
+          const me = m.participants.find(p => p.player_id === pid);
+          return { m, champion: me.champion, position: me.position, stats: me.stats, won: me.team === m.winner_team,
+                   duration_s: m.duration_s, played_at: m.played_at };
+        });
+      const all = applyProfileFilters(rows, pfl);
+      const page = all.slice(start, start + limit).map(r => matchWithProfiles(group, r.m));
+      return json({ items: page, next: start + limit < all.length ? "p" + (start + limit) + sig : null,
+                    total: all.length });
     }
 
     // Rozetler (GÖREV 11+12) — profil vitrininin verisi. GÖREV 24: kilitliler

@@ -635,7 +635,7 @@ PUT  /matches/{id}/positions       → katılımcı rollerini günceller (GÖREV
 **Oyuncunun maç geçmişi (arayüz turu, Teoman 2026-12-04 — grup içi profilde maç geçmişi):**
 ```
 GET /players/{id}/matches?limit=20&before=<imleç>
-→ 200 {"items": [ <GET /matches liste öğesi>, ... ], "next": "<imleç>"|null}
+→ 200 {"items": [ <GET /matches liste öğesi>, ... ], "next": "<imleç>"|null, "total": <sayı>}
 ```
 - Öğe şekli aşağıdaki `GET /matches` liste öğesiyle BİREBİR aynıdır (on katılımcının tamamı,
   `rating_change`, `items`, `roulette`, `profile_id` dahil) — UI aynı satır bileşenini kullanır.
@@ -645,6 +645,18 @@ GET /players/{id}/matches?limit=20&before=<imleç>
   değeri aynen geri gönderilir; bozuk imleç `422`. Son sayfada `next: null`.
 - Bilinmeyen oyuncu `404`. Yetki diğer okuma uçlarıyla aynıdır (oturum + `X-Group` + üyelik).
   Salt okunur; rating'e etkisi yoktur.
+- **Süzme ve sıralama [Teoman 2026-12-05 — süzgeç paneli grup içi profilde de]:** uç, sistem
+  profili geçmişiyle (`auth_contract §6` "Süzme ve sıralama") AYNI isteğe bağlı parametreleri
+  AYNI anlamla alır; "profil sahibi" yerine yoldaki oyuncu (`{id}`) okunur:
+  `champion=<ad>` · `result=win|loss` · `position=TOP|JUNGLE|MIDDLE|BOTTOM|UTILITY` ·
+  `min_kda=<sayı ≥ 0>` · `sort=newest|oldest|kda_desc|kda_asc|duration_desc|duration_asc`
+  (varsayılan `newest`). KDA oranının tanımı, `null` kuralları (eşleşmez / sıralamada sona
+  düşer), VE'leme, değer biçimleri ve `422` kuralları oradakiyle birebir aynıdır. Eşitlikte
+  ikincil sıra her zaman `played_at` azalan + maç `id` azalandır.
+  - Hiçbir parametre verilmezse sıra, sayfalama ve imleç biçimi yukarıdakiyle BİREBİR aynıdır.
+  - İmleç üretildiği süzgeç + sıralamaya bağlıdır: başka süzgeç/sıralamayla gönderilen imleç `422`.
+  - Yanıta her zaman `total` eklenir: geçerli süzgeçle eşleşen toplam maç sayısı (sayfadan
+    bağımsız): `{"items": [...], "next": ..., "total": 37}`.
 
 `GET /matches` yanıt örneği (CHANGE_REQUESTS: web-ui 2026-08-11 — kanonik şekil budur):
 ```json
