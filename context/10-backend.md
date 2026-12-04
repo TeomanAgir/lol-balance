@@ -124,3 +124,5 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
   + `winner_team`. Süzme/sıralama/`LIMIT` grup başına SQL'de, gruplar Python'da aynı
   karşılaştırıcıyla birleştirilir; KDA oranı TEK yerde (`KDA_RATIO_SQL`). Parametresiz çağrının
   imleci eski biçimdedir (geriye uyum); süzgeçli imleç sıralama + süzgeç parmak izi taşır.
+- `GET /matches?paged=1` (2026-12-04): `{items, next}`; bekleyenlerin hepsi yalnız ilk sayfada;
+  imleç yardımcıları `services/match_cursor.py` (players ucu da onu kullanır). Çıplak biçim değişmedi.

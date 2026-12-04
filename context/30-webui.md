@@ -98,3 +98,19 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 - **Grup profili banner'ı:** sol = maç + G/M · galibiyet oranı · ortalama KDA; sağ = favori eşya ·
   favori koridor · favori karakter. "Diğer" bölümü yok. Sistem profili düğmesi simgedir
   (`aria-label` = `account.sysprofile_btn`).
+
+## Arayüz v2 (2026-12-04 — `UI CHANGES v2` + Geçmiş revizyonu; CHANGE_REQUESTS aynı tarih Ek 3-5)
+- **Tek sayfa genişliği:** `:root { --page-w: 1080px; --page-pad: ... }`; `main` ve profilin iç
+  kapsayıcıları (`.k2-hero-in`, `.k2-body`) yalnız bunu kullanır. `pa-wide` KALKTI; `pa-full`
+  yalnız profil banner zemininin tam genişlikte olması içindir. Yeni görünüm = ek genişlik
+  kuralı YAZMA. Uzun metin 72ch ile sınırlı; kart ızgaraları `auto-fill` (kart şişmez, sütun artar).
+- **Geçmiş kartı ESKİ tasarımdır** (`.match-card`, `mhCardHtml`, iki takım sütunu; kişisel sonuç
+  rengi YOK). `mr-` satırı yalnız profillerde. Kart başlığı `<button aria-expanded>`; detay kart
+  içinde açılır (`.mc-detail`). Yukarıdaki "Ortak maç satırı ... Geçmiş" ifadesi bu maddeyle
+  geçersizdir.
+- **Geçmiş sayfalıdır:** `GET /matches?paged=1&limit=20&include_pending=1` → `{items, next}`;
+  "Daha fazla" `before=next` ile SONA ekler (`mhMore`, `mhPg.seq`); ikinci sayfada
+  `include_pending` gönderilmez. Yönetim çıplak `limit=200` biçimini kullanmaya devam eder.
+- **Build sekmesi satırı ("B" tasarımı):** `mbPlayerHtml` — büyük portre + üstte ad/K-D-A/delta,
+  altta eşyalar; `.mb-graph` sorgu kapsayıcısıdır (≥760 / 520–759 / <520 / <300px kademeleri).
+  Diğer sekmeler `mdRowHtml` ile aynen.
