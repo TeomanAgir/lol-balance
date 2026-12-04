@@ -17,9 +17,11 @@
   --body: system-ui, "Segoe UI", sans-serif;
   /* --mono: eskiden :root'ta yoktu; profil dışı birkaç kural (rr-score, rift
      baloncukları vb.) zaten var(--mono) kullanıyordu — o kullanımlar kırılmasın
-     diye nötr/yerel bir yığınla burada bırakıldı. IBM Plex Mono YALNIZ profil
-     kapsamında (#view-profile) tanımlı (Teoman kararı 2026-08-19: yeni fontlar
-     yalnız profil sayfasında kalsın, siteye global uygulanmasın). */
+     diye nötr/yerel bir yığınla burada bırakıldı. Profil fontları (Barlow
+     Condensed, IBM Plex Sans) yalnız profil kalıbını kullanan dört görünümde
+     tanımlıdır: grup profili, sistem profili, Enler, Sıralama (Teoman
+     2026-12-04; önceki kural 2026-08-19: yalnız grup profili). Profil
+     kalıbında sayılar gövde fontundadır (--mono: var(--body)). */
   --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
   --sb-w: 200px; /* sol gezinme paneli genişliği (GÖREV 17) */
 }
@@ -224,7 +226,7 @@ a.sb-item { text-decoration: none; }
 /* ── Ana yerleşim ── */
 main { max-width: 720px; margin: 0 auto; padding: 16px 16px 40px; }
 /* GÖREV 31: main bir SORGU KAPSAYICISIDIR — iki sütunlu düzenler
-   (.rlt-teams, .cp-row, .k2-duo) kırılım kararını viewport'a değil içeriğin
+   (.rlt-teams, .cp-row, .p2-stats) kırılım kararını viewport'a değil içeriğin
    GERÇEK kullanılabilir genişliğine göre verir (panel akıştayken viewport
    genişliği yanıltıcıdır). Ölçüldü: inline-size kapsayıcısı position:fixed
    torunlar için içeren blok OLMAZ (Chromium 153), modal/toast etkilenmez. */
@@ -583,8 +585,11 @@ main { container: main / inline-size; }
 /* Konseptin paletinde olup projede olmayan tokenlar — YALNIZ profil
    kapsamında tanımlanır, global palet değişmez. */
 /* GÖREV 24-fix2 (Teoman, 2026-08-19): K2-2 konseptinin fontları (Google
-   Fonts'tan yüklenir, link index.html'de) YALNIZ profil sayfasında kalır —
-   siteye global uygulanmaz. Her yığının SONUNDA gerçek yerel yedek vardır —
+   Fonts'tan yüklenir, link index.html'de) siteye global uygulanmaz;
+   2026-12-04'ten beri profil kalıbını kullanan öteki üç görünümde de (sistem
+   profili, Enler, Sıralama) aynı değişkenler dosya sonundaki blokta tanımlıdır.
+   Profil kalıbında sayılar gövde fontundadır: --mono = --body (eş aralıklı
+   IBM Plex Mono kalktı). Her yığının SONUNDA gerçek yerel yedek vardır —
    font gelmezse ölçüler eski yığına düşer, sayfa fontsuz kalmaz. Bu üç
    değişken burada #view-profile içindeki --display/--body/--mono'yu
    GÖLGELER (:root'takiler eski değerlerinde kalır); .k2-/.ph-/.pl-/.pb-/
@@ -593,7 +598,7 @@ main { container: main / inline-size; }
 #view-profile {
   --display: "Barlow Condensed", "Bahnschrift", "Arial Narrow", system-ui, sans-serif;
   --body: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  --mono: var(--body);
   /* <body> zaten font-family: var(--body) taşıyor (eski yığınla) — o değer
      INHERITED olarak buraya sızar ve açıkça font-family ayarlamayan profil
      metinleri (ör. .k2-riot) yeni değişkeni değil eski hesaplanmış değeri
@@ -609,10 +614,10 @@ main { container: main / inline-size; }
 /* GENİŞLİK (Teoman 2026-12-04, arayüz v2 geri alımı): grup içi profil DİĞER
    SAYFALARLA AYNI 720px SÜTUNDADIR — Sıralama'dan profile geçince sütunun
    genişliği ve kenarları değişmez. Konseptin tam genişlik zemin şeridi ve
-   1240px iç kapsayıcıları (eski tam genişlik sınıfı) KALKTI; kaide, sistem
-   profilinin başlığı gibi sütunun içinde durur. Aşağıdaki .k2- kuralları
-   bu sütuna göre yazılmıştır (iki yanlı sahne, tek sütun gövde); profile
-   özgü ek genişlik kuralı YAZILMAZ. */
+   1240px iç kapsayıcıları (eski tam genişlik sınıfı) KALKTI; başlık kartı,
+   sistem profilininki gibi sütunun içinde durur. Aşağıdaki .k2- kuralları
+   bu sütuna göre yazılmıştır (tek sütun gövde); profile özgü ek genişlik
+   kuralı YAZILMAZ. */
 
 .k2-lbl {
   font-family: var(--display);
@@ -623,165 +628,10 @@ main { container: main / inline-size; }
   color: var(--muted);
 }
 
-/* ══════════ kaide ══════════ */
-.k2-hero {
-  position: relative;
-  border-bottom: 1px solid var(--line);
-  background: radial-gradient(125% 95% at 50% 0%, #16283a 0%, var(--bg) 70%);
-}
-.k2-hero-in { padding: 22px 16px 0; }
-.k2-cap { text-align: center; }
-.k2-cap .k2-lbl { display: block; margin-bottom: 6px; }
-.k2-cap-nm {
-  font-family: var(--display);
-  font-size: clamp(30px, 6vw, 52px);
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  line-height: 1;
-  text-wrap: balance;
-}
-.k2-riot { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); }
-/* PUAN HİZALAMASI (GÖREV 24-fix2, Teoman): "18.5" kaidenin TAM ORTASINDA
-   durur, birim ("PUAN") onun sağına doğru uzayan bir ek olur ve merkezlemeyi
-   BOZMAZ. Teknik: birim sıfır genişlikli bir esnek öğedir (flex: 0 0 0;
-   width: 0) ve taşması görünür kalır — ana eksende yer kaplamadığı için
-   sayının merkezi basamak sayısından (7.9 / 18.5 / 118.5) BAĞIMSIZDIR;
-   align-items: baseline sayesinde taban hizası da korunur (mutlak
-   konumlandırma gerekmez, taban hizası elle ayarlanmaz). */
-.k2-cap-sc { display: flex; align-items: baseline; justify-content: center; margin-top: 8px; }
-.k2-cap-sc b {
-  font-family: var(--mono);
-  font-size: clamp(34px, 7vw, 50px);
-  font-weight: 600;
-  color: var(--brass-hi);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-  line-height: 1;
-}
-.k2-cap-sc .k2-sc-u {
-  flex: 0 0 0;
-  width: 0;
-  min-width: 0;
-  padding-left: 9px;
-  overflow: visible;
-  white-space: nowrap;
-  font-family: var(--display);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-/* Puanın ALTINDA engine/formül satırı YOKTUR (Teoman düzeltmesi 1):
-   konseptteki .cap-eng bilinçli olarak taşınmadı. */
-
-/* Göstergeler: kaidenin İKİ YANINDA, aynaya bakan rakam blokları.
-   720px SÜTUN DÜZENİ (2026-12-04): konseptin üç sütunlu sahnesi (yan | vitrin
-   | yan) 688px içerikte sığmaz — üç madalyon (116+142+116 + 2×40 boşluk) ile
-   iki 186px'lik yan sütun yan yana binerdi. Bu yüzden vitrin üstte tam satır,
-   iki yan altında İKİ EŞ SÜTUN olarak AYNAYA BAKAR: sol yan sağa, sağ yan sola
-   yaslanır ve ortada ince bir çizgi iki yanı ayırır (kaidenin iki yanı). */
-.k2-stage {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  padding: 16px 0 18px;
-}
-.k2-stage > .pb-plinth { grid-column: 1 / -1; order: -1; margin-bottom: 18px; }
-.k2-nbs { display: grid; align-content: start; min-width: 0; }
-.k2-nbs-l { text-align: right; padding-right: 24px; border-right: 1px solid var(--line); }
-.k2-nbs-r { padding-left: 24px; }
-.k2-nb { padding: 10px 0; min-width: 0; }
-.k2-nb + .k2-nb { border-top: 1px solid var(--line); }
-.k2-nb .k2-lbl { display: block; font-size: 10px; letter-spacing: 0.13em; margin-bottom: 1px; }
-.k2-nb-v {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  font-family: var(--mono);
-  font-size: 24px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  line-height: 1.12;
-  min-width: 0;
-}
-.k2-nbs-l .k2-nb-v { justify-content: flex-end; }
-.k2-nb-v small {
-  font-family: var(--mono);
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--muted);
-  letter-spacing: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k2-nb-v .k2-g { color: var(--ok); }
-.k2-nb-v .k2-m { color: var(--red); }
-.k2-nb-v .k2-sep { color: var(--line); font-weight: 400; }
-.k2-nb-v .k2-txt {
-  font-family: var(--display);
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-/* Şampiyon adı büyük harfe çevrilmez: Türkçe eşlemede "Diana" → "DİANA" olurdu. */
-.k2-nb-v .k2-txt.k2-name { text-transform: none; letter-spacing: 0.01em; }
-/* Rol simgesi: konseptin çizimi DEĞİL, projenin resmî pos-ico varlığı. */
-.k2-nb-ico { --pos-ico: 24px; align-self: center; color: var(--brass-hi); }
-/* Madde 5.a: sol yanın 1. satırı = oynanan maç + G/M tek blokta ("11 · 6/5"). */
-.k2-nb-v .k2-dot { color: var(--muted); margin: 0 2px; }
-/* Favori eşya bloğu (sağ yan, eski KDA yeri): simge + ad, altında "×n maç".
-   Eşya adı uzun olabilir → küçük punto + kırpma (title yok; tam ad aria'da da var). */
-.k2-nb-fi .k2-nb-v { align-items: center; flex-wrap: wrap; gap: 2px 8px; }
-.k2-nb-v .dd-ico.k2-fi-ico { flex: 0 0 30px; width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--brass-dim); }
-.k2-nb-v .k2-txt.k2-fi-nm {
-  flex: 1 1 0;
-  min-width: 0;
-  font-size: 18px;
-  text-transform: none;
-  letter-spacing: 0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k2-nb-fi .k2-nb-v small { flex: 1 0 100%; }
-
-/* Kaidenin zemin çizgisi. */
-.k2-floor {
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--brass-dim) 22%,
-              var(--brass) 50%, var(--brass-dim) 78%, transparent);
-}
-
-/* Sütun 560px'in altına inince (tablet/telefon; main sorgu kapsayıcısı,
-   GÖREV 31) rakamlar ve yanlar arası boşluk bir kademe küçülür. */
-@container main (max-width: 559px) {
-  .k2-hero-in { padding: 22px 14px 0; }
-  .k2-nbs-l { padding-right: 16px; }
-  .k2-nbs-r { padding-left: 16px; }
-  .k2-nb-v { font-size: 22px; }
-  .k2-nb-v .k2-txt.k2-fi-nm { font-size: 17px; }
-  .k2-nb-v .k2-txt { font-size: 24px; }
-}
-/* Konseptte olmayan tek ek eşik: 420px'de rakam bloğunun alt yazısı
-   (k/d/a, "14 maç") sayının ALTINA düşer, yoksa satır taşardı. */
-@media (max-width: 420px) {
-  .k2-nb-v { flex-wrap: wrap; gap: 0 6px; }
-  .k2-nb-v small { flex: 1 0 100%; }
-}
-/* Madde 5.a: ≤480px'te iki yan alt alta iner (tek sütun) — favori eşya adı ve
-   "maç + G/M" çifti dar ikinci sütunda sıkışmaz. Tek sütunda ayna biter: iki
-   yan da sola yaslanır, orta çizgi yerine yanlar arasında yatay çizgi olur. */
-@media (max-width: 480px) {
-  .k2-stage { grid-template-columns: minmax(0, 1fr); }
-  .k2-nbs-l { text-align: left; padding-right: 0; border-right: 0; }
-  .k2-nbs-l .k2-nb-v { justify-content: flex-start; }
-  .k2-nbs-r { padding-left: 0; border-top: 1px solid var(--line); }
-}
+/* NOT (2026-12-04, profil kalıbı): eski kaide (.k2-hero / .k2-cap / .k2-stage /
+   .k2-nb*) kuralları kalktı. Grup profilinin başlığı dosya sonundaki .p2-
+   kalıbıdır (başlık kartı + eş kutular); konseptin "puanın altında engine
+   satırı yok" kararı orada da geçerlidir. */
 
 /* ══════════ gövde ══════════ */
 /* Gövde main'in 720px sütununu kullanır (yatay dolgu 0: main'in 16px'i yeter);
@@ -810,25 +660,12 @@ main { container: main / inline-size; }
   .k2-sec-hd { flex-direction: column; align-items: flex-start; gap: 2px; }
   .k2-note { text-align: left; }
 }
-/* 720px sütunda rating grafiği tam genişlikte, rol yayları ALTINDA tek satır
-   (yan yana iki kart grafiği ~350px'e sıkıştırıyordu). */
-.k2-duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.k2-duo-solo { grid-template-columns: minmax(0, 1fr); }
 .k2-card {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 14px 16px 16px;
   min-width: 0;
-}
-.k2-card-accent { border-color: var(--brass-dim); }
-.k2-card-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
 }
 
 /* ── Rol yayları: simge ortada, dolgu yayı çevrede ──
@@ -1010,11 +847,10 @@ button.rrp-name:hover, button.rrp-name:focus-visible { color: var(--brass-hi); }
    rakam bloklarına dönüştü ve bu sınıfları kullanan başka görünüm yok. */
 
 /* NOT (2026-12-04, madde 5): favori eşya KARTI (.fi-*) ve "Diğer" bölümü
-   kalktı; favori eşya kaidenin sağ yanında rakam bloğudur (.k2-nb-fi). */
+   kalktı; favori eşya başlık kartındaki eş kutulardan biridir (.p2-tile). */
 
 /* Grup profilinde maç geçmişi (madde 5): satırlar ortak mr- satırıdır. */
 .pm-more { display: block; margin: 12px auto 0; }
-.prof-section { margin-top: 18px; }
 .ps-title {
   font-family: var(--display);
   font-size: 13px;
@@ -1536,99 +1372,10 @@ button.rrp-name:hover, button.rrp-name:focus-visible { color: var(--brass-hi); }
 }
 .hl-fb { color: var(--brass-dim); font-size: 13px; }
 
-/* Büyük kartlar: solda etiket/ad/alt bilgi, sağda tek büyük değer. */
-.hl-card {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  column-gap: 12px;
-  width: 100%;
-  text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 10px;
-  transition: border-color 0.12s;
-}
-button.hl-card:hover { border-color: var(--brass-dim); }
-.hl-card .hl-label { grid-area: 1 / 1; }
-.hl-card .hl-name { grid-area: 2 / 1; }
-.hl-card .hl-sub { grid-area: 3 / 1; }
-.hl-card .hl-value { grid-area: 1 / 2 / 4 / 3; align-self: center; justify-self: end; }
-.hl-label {
-  font-family: var(--display);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--muted);
-}
-.hl-card .hl-name {
-  font-family: var(--display);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hl-sub { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.hl-card .hl-value {
-  font-family: var(--display);
-  font-size: 24px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.hl-unit {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  margin-left: 4px;
-}
-/* Haftanın oyuncusu: ekranın tek vurgulu kartı. */
-.hl-card.hero { background: var(--surface-2); border-color: var(--brass); }
-.hl-card.hero .hl-name { font-size: 28px; color: var(--brass); }
-.hl-card.hero .hl-value { font-size: 32px; color: var(--brass); }
-/* Yıldız rukisi delta'sının rengi .delta.up/.down'dan gelir (yeşil/kırmızı). */
-/* Veri yok işaretçisi ".hl-none"dır; global ".empty" (ortalı boş durum paragrafı)
-   bilinçli olarak kullanılmaz — kart yerleşimini bozuyor. */
-.hl-card.hl-none .hl-name { color: var(--muted); }
-
-/* Dar ekranda 2 sütun, 560px'ten sonra 5 rolün tamamı tek sıra (auto-fit 4+1
-   gibi dengesiz kırılımlar üretiyordu). */
-.hl-roles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-@media (min-width: 560px) { .hl-roles { grid-template-columns: repeat(5, 1fr); } }
-.hl-role {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  width: 100%;
-  text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
-  transition: border-color 0.12s;
-}
-button.hl-role:hover { border-color: var(--brass-dim); }
-.hl-role.hl-none { opacity: 0.38; }      /* pencerede o rolde kimse oynamamış */
-.hl-role .hl-label { font-size: 10px; letter-spacing: 0.1em; }
-.hl-role .hl-name {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hl-role .hl-value {
-  font-family: var(--display);
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--brass);
-  font-variant-numeric: tabular-nums;
-}
-.hl-role .hl-sub { font-size: 12px; }
+/* Başlık kartı (haftanın oyuncusu + yıldız rukisi, .hl2-*) ve rol kutuları dosya
+   sonundaki profil kalıbındadır. Veri yok işaretçisi ".hl-none"dır; global
+   ".empty" (ortalı boş durum paragrafı) bilinçli olarak kullanılmaz — kart
+   yerleşimini bozuyor. Yıldız rukisi delta'sının rengi .delta.up/.down'dan gelir. */
 
 /* ── Nemesis (GÖREV 3) ── */
 /* Enler ekranının son bölümü: iki isim karşılıklı, ortada koridor + skor. */
@@ -1680,15 +1427,6 @@ button.hl-role:hover { border-color: var(--brass-dim); }
   white-space: nowrap;
 }
 .nem-sub { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.nem-close {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  font-size: 14px;
-  color: var(--muted);
-  margin-top: 6px;
-}
 /* Maç kurmada kullanılacak çift (GET /nemesis.active) her iki yerde de bu etiketi taşır. */
 .nem-active {
   font-family: var(--display);
@@ -1749,15 +1487,8 @@ button.hl-role:hover { border-color: var(--brass-dim); }
 .team li.nem-row .p-who { color: var(--brass); font-weight: 600; }
 
 /* ── Harita: rol enleri (GÖREV 4) ── */
-/* Girişler: Enler'deki "Rol enleri" başlığı + Sıralama'nın üstündeki küçük link
+/* Girişler: Enler'deki "Rol enleri" başlığı + Sıralama'daki "Tüm oyuncular" başlığı
    (alt çubuğa 6. sekme eklenmedi — 320px'de sığmıyor, ölçüm README'de). */
-.ps-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-.map-entry { display: flex; justify-content: flex-end; margin: -6px 0 6px; }
 .map-link {
   padding: 6px 2px;
   min-height: 44px;
@@ -4287,8 +4018,6 @@ main.pa-wide { max-width: 1080px; }
   box-shadow: inset 2px 0 0 var(--brass);
 }
 .md-name-btn.ac-me > .md-name-txt { color: var(--brass); }
-/* Sistem profilinde kendi profilim: adın kendisi pirinç (eski "Sen" etiketinin yerine). */
-.k2-cap-nm.ac-me { color: var(--brass); }
 .ac-sr {
   position: absolute;
   width: 1px;
@@ -4459,12 +4188,11 @@ main.pa-wide { max-width: 1080px; }
 .ac-links-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 /* ── Sistem profili (GÖREV 39 §6, 2. tur) — sınıflar sp- öneklidir ──
-   Görsel dil TÜRETİLMİŞTİR: kaide/bölüm başlıkları grup profilinin k2-
-   sınıflarıdır, rozetler pb- madalyon kartıdır, maç geçmişi ortak maç satırıdır
+   Görsel dil TÜRETİLMİŞTİR: başlık kartı grup profilinin p2- kalıbı, bölüm
+   başlıkları k2- sınıflarıdır, rozetler pb- madalyon kartıdır, maç geçmişi ortak maç satırıdır
    (mr-, arayüz turu 2026-12-04), açılan detay maç detay ekranının kendisidir
-   (md-/mb-). Konsept FONTLARI
-   burada BİLEREK yoktur (Teoman 2026-08-19: yalnız grup profilinde); yalnız
-   rozet kademelerinin kullandığı renk tokenları kopyalanır. */
+   (md-/mb-). Profil fontları ve renk tokenları dosya sonundaki profil
+   kalıbı bloğunda tanımlanır (2026-12-04: sistem profili, Enler, Sıralama). */
 #view-sysprofile {
   --surface-3: #1e2c3d;
   --brass-hi: #e6bd5f;
@@ -4472,27 +4200,12 @@ main.pa-wide { max-width: 1080px; }
   --k2-silver: #cfd8e4;
   --ink: #14100a;
 }
-#view-sysprofile .k2-hero-in { padding: 22px 16px 0; }
 #view-sysprofile .k2-body { padding: 20px 0 40px; }
-/* Sistem profilinin üç rakamı 22px'te kalır (grup profilinin 720 sütun düzeni
-   .k2-nb-v'yi 24px'e aldığında burası değişmesin diye). */
-#view-sysprofile .k2-nb-v { font-size: 22px; }
-.sp-nbs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 18px;
-  padding: 14px 0 6px;
-  text-align: center;
-}
-.sp-nbs .k2-nb + .k2-nb { border-top: 0; }
-.sp-nbs .k2-nb-v { justify-content: center; }
-.sp-champs { display: grid; gap: 6px; justify-items: center; padding: 6px 0 4px; }
 .sp-champ-list { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px; }
 .sp-champ { display: flex; align-items: center; gap: 6px; min-width: 0; --dd-size: 26px; }
 .sp-champ .dd-ico { width: 26px; height: 26px; border-radius: 50%; }
 .sp-champ-nm { font-size: 13px; font-weight: 600; }
 .sp-champ-n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.sp-note-total { font-size: 11.5px; color: var(--muted); text-align: center; padding: 4px 0 14px; }
 
 /* Grup kartları — sinerji kartının (k2-syn-c) dili: yüzey + sol pirinç şerit */
 .sp-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
@@ -4520,11 +4233,7 @@ main.pa-wide { max-width: 1080px; }
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.sp-g-rank { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sp-g-nm { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.sp-g-score { display: flex; align-items: baseline; gap: 6px; }
-.sp-g-score b { font-family: var(--display); font-size: 26px; font-variant-numeric: tabular-nums; color: var(--brass-hi); }
-.sp-g-score .k2-sc-u { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; }
 .sp-g-meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sp-g-meta .k2-g { color: var(--ok); }
 .sp-g-meta .k2-m { color: var(--red); }
@@ -4553,15 +4262,6 @@ main.pa-wide { max-width: 1080px; }
 .sp-editor { display: grid; gap: 10px; }
 .sp-ed-hint { font-size: 13px; color: var(--muted); }
 .sp-ed-act { display: flex; flex-wrap: wrap; gap: 8px; }
-.sp-sub {
-  font-family: var(--display);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin: 14px 0 8px;
-}
 
 /* Birleşik geçmiş: satırlar ortak maç satırıdır (mr-); burada yalnız
    sistem profiline özgü parçalar ("Sabitle" düğmesi, not, "Daha fazla"). */
@@ -4660,9 +4360,6 @@ select.spf-input { cursor: pointer; }
   .spf-all { padding: 0 6px; }
   .spf-ico { --pos-ico: 18px; }
 }
-@media (max-width: 479px) {
-  .sp-nbs { gap: 0 8px; }
-}
 
 /* ── GÖREV 41: onay katmanı (Geçmiş + Yönetim › Onay), başvuru, collector indir ── */
 /* "Onay bekliyor" etiketi: void-badge dili, pirinç çerçeve (bekleyen = dikkat). */
@@ -4728,3 +4425,523 @@ select.spf-input { cursor: pointer; }
 .cp-ask p { overflow-wrap: anywhere; color: var(--text); }
 .cp-ask-act { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .cp-btn.cp-ask-danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
+
+/* ══════════════════════════════════════════════════════════════════
+   PROFİL KALIBI — grup profili (Teoman onayı 2026-12-04)
+   Kimlik aynı (gece mavisi + pirinç, Barlow Condensed başlıklar). Değişenler:
+     · başlık: kimlik + puan + sıra solda, vitrin sağda, altında EŞ KUTULU
+       gösterge şeridi (eski: ortalanmış ad, dev madalyonlar, aynalı iki sütun)
+     · yazı: eş aralıklı font kalktı; sayılar gövde fontunda (tabular;
+       --mono: var(--body) yukarıdaki #view-profile bloğunda)
+     · her bölüm aynı başlık kalıbı; açıklama başlığın altında
+     · sinerji tek sıra, rozetler hizalı ızgara (ilk 12 + "tümünü göster")
+     · maç satırları daha sakin zemin, K/D/A gövde fontunda
+   ══════════════════════════════════════════════════════════════════ */
+#view-profile .back-btn { margin-bottom: 12px; }
+
+/* ── Başlık ── */
+.p2-head {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 30px;
+}
+.p2-head::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--brass-dim) 18%, var(--brass) 50%, var(--brass-dim) 82%, transparent);
+}
+.p2-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px 26px;
+  padding: 22px 24px 20px;
+  background: radial-gradient(90% 140% at 0% 0%, #17293b 0%, transparent 72%);
+  border-radius: 12px 12px 0 0;
+}
+.p2-id { min-width: 0; }
+.p2-name-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.p2-name {
+  min-width: 0;
+  font-family: var(--display);
+  font-size: clamp(30px, 6.4cqw, 44px);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+.p2-head .ac-sysprof { flex: 0 0 auto; margin: 0; }
+.p2-head .ac-sysprof-btn { width: 38px; height: 38px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--brass) 10%, transparent); }
+.p2-head .ac-sysprof-ico { width: 23px; height: 23px; }
+.p2-riot { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.p2-figs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; margin-top: 18px; }
+.p2-fig { display: grid; gap: 6px; }
+.p2-fig b {
+  font-family: var(--display);
+  font-weight: 600;
+  line-height: 0.84;
+  font-variant-numeric: tabular-nums;
+}
+.p2-fig-score b { font-size: 60px; color: var(--brass-hi); }
+.p2-fig-rank { padding-left: 20px; border-left: 1px solid var(--line); }
+.p2-fig-rank b { font-size: 34px; }
+.p2-fig-rank small { font-size: 17px; font-weight: 500; color: var(--muted); }
+
+/* ── Vitrin: başlığın sağında üç madalyon, eş boy ── */
+.p2-show {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding-left: 26px;
+  border-left: 1px solid var(--line);
+}
+.p2-show:has(.pb-plinth:empty) { display: none; }
+.p2-show > .k2-lbl { justify-self: start; }
+.p2-show .pb-plinth { gap: 4px; align-items: flex-start; }
+.p2-show .pb-big-cell { flex: 0 0 108px; max-width: 108px; }
+.p2-show .pb-big-cell:nth-child(1) { transform: none; }
+.p2-show .pb-plinth .pb-medal,
+.p2-show .pb-big-cell:nth-child(1) .pb-medal { width: 78px; height: 78px; }
+.p2-show .pb-plinth .pb-glow::before { inset: -14%; }
+.p2-show .pb-coin {
+  right: -12%;
+  bottom: -8%;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 4px;
+  border-width: 1.5px;
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.p2-show .pb-coin i { font-size: 11px; }
+.p2-show .pb-coin b { font-size: 17px; }
+.p2-show .pb-big .pb-name { font-size: 13px; margin-top: 12px; letter-spacing: 0.04em; }
+.p2-show .pb-big .pb-tier { font-size: 10px; margin-top: 2px; }
+.p2-show .pb-big-cell .pb-go { font-size: 11px; margin-top: -6px; }
+
+/* ── Gösterge şeridi: altı eş kutu ── */
+.p2-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 11px 11px;
+  overflow: hidden;
+}
+.p2-tile {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 16px 14px 24px;
+  background: var(--surface);
+}
+.p2-tv {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.p2-txt {
+  min-width: 0;
+  font-size: 17px;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p2-ts {
+  min-height: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.p2-ts .k2-g { color: var(--ok); }
+.p2-ts .k2-m { color: color-mix(in srgb, var(--red) 72%, white); }
+.p2-bar {
+  display: block;
+  max-width: 132px;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.p2-bar i { display: block; height: 100%; border-radius: 2px; background: var(--ok); }
+.p2-ico { --pos-ico: 24px; flex: 0 0 auto; color: var(--brass-hi); }
+.p2-tv .dd-ico.p2-dd { flex: 0 0 28px; width: 28px; height: 28px; }
+.p2-tv .dd-ico.p2-dd.item { border: 1px solid var(--brass-dim); border-radius: 6px; }
+
+/* ── Bölüm kalıbı ── */
+:is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-body { padding: 0 0 40px; }
+:is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-sec { margin-bottom: 30px; }
+:is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-sec-hd {
+  position: relative;
+  align-items: center;
+  min-height: 30px;
+  padding-bottom: 9px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+:is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-sec-hd::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 40px;
+  height: 1px;
+  background: var(--brass);
+}
+:is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-sec-hd h3 { font-size: 15px; letter-spacing: 0.14em; white-space: nowrap; }
+:is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-note { font-family: var(--body); font-size: 12.5px; }
+.p2-hint { max-width: 72ch; margin: -2px 0 12px; font-size: 12.5px; color: var(--muted); }
+
+/* ── Rating tarihçesi ── */
+.p2-chart { padding: 12px 16px; }
+.p2-chart .ph-note { margin: 0 0 8px; }
+#view-profile .ph-pill { min-height: 28px; font-size: 12.5px; }
+#view-profile .ph-ytick, #view-profile .ph-xaxis { font-size: 11px; }
+#view-profile .k2-gg-v { font-size: 16px; }
+#view-profile .k2-gg-n { font-size: 11.5px; }
+#view-profile .k2-role-foot { font-size: 12px; }
+/* Beş rol HER genişlikte tek sırada (eskiden dar ekranda 3 + 2 kırılıyordu). */
+#view-profile .k2-gauges { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px 4px; }
+#view-profile .k2-gg-w { width: min(78px, 100%); }
+
+/* ── Sinerji: tek sıra, ad solda skor sağda ── */
+#view-profile .k2-syn { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+/* Dört kart 2 + 2, iki kart da satırı eşit böler (3'lü ızgarada boş üçüncü hücre kalmasın). */
+/* Dar sütunda (<600) kartlar tek sütundur: bu iki kural yalnız geniş sütunda geçerli
+   (aksi hâlde özgüllükleri dar sütun kuralını ezip 2 × 2'yi telefona taşıyordu). */
+@container main (min-width: 600px) {
+  #view-profile .k2-syn:is(:has(> :nth-child(4):last-child), :has(> :nth-child(2):last-child)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+#view-profile .k2-syn-c {
+  grid-template-columns: minmax(0, 1fr) auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 11px 14px;
+}
+#view-profile .k2-syn-c > .k2-syn-d { order: 2; font-size: 19px; letter-spacing: 0; }
+#view-profile .k2-syn-m { display: block; font-size: 12px; }
+
+/* ── Rozetler: hizalı ızgara ── */
+#view-profile .pb-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px 6px; }
+#view-profile .pb-cell { width: auto; min-width: 0; }
+#view-profile .pb-cell .pb-card { width: 100%; }
+#view-profile .pb-grid.pb-collapsed > .pb-cell:nth-child(n+13) { display: none; }
+.p2-more { display: block; margin: 16px auto 0; }
+
+/* ── Maç satırları: daha sakin zemin, K/D/A gövde fontunda ── */
+:is(#view-profile, #view-sysprofile) .mr-row.mr-win { --mr-bg: color-mix(in srgb, var(--blue) 9%, var(--surface)); }
+:is(#view-profile, #view-sysprofile) .mr-row.mr-loss { --mr-bg: color-mix(in srgb, var(--red) 9%, var(--surface)); }
+:is(#view-profile, #view-sysprofile) .mr-toggle { background: color-mix(in srgb, var(--mr-tone) 12%, transparent); }
+:is(#view-profile, #view-sysprofile) .mr-kda-n { font-family: var(--body); font-size: 16px; font-weight: 600; }
+:is(#view-profile, #view-sysprofile) .mr-sl { margin: 0 2px; }
+:is(#view-profile, #view-sysprofile) .mr-stats, :is(#view-profile, #view-sysprofile) .mr-pl { font-size: 12px; }
+/* Eşya sırası (7 yuva = 166px) portre + K/D/A sütunlarına TAM sığar: eskiden
+   son yuva istatistik sütununun "Görüş" etiketinin üstüne biniyordu. */
+@media (min-width: 880px) {
+  :is(#view-profile, #view-sysprofile) .mr-main { grid-template-columns: 92px 56px 100px 144px minmax(0, 1fr) 30px; }
+  :is(#view-profile, #view-sysprofile) .mr-has-pov.mr-no-teams .mr-main { grid-template-columns: 104px 56px 100px minmax(0, 1fr) 30px; }
+}
+/* İstatistikler: etiket sabit sütunda, değerler alt alta hizalı. */
+:is(#view-profile, #view-sysprofile) .mr-st { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 0 4px; }
+
+/* Dar ekranda başlık satırı sola yaslı kalır; aralık düğmeleri başlığın yanında durur. */
+@media (max-width: 620px) {
+  :is(#view-profile, #view-sysprofile, #view-highlights, #view-leaderboard) .k2-sec-hd { align-items: flex-start; }
+  #view-profile #prof-history .k2-sec-hd { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  #view-profile .ph-pill { min-height: 36px; }
+}
+
+/* ── Dar sütun ── */
+@container main (max-width: 599px) {
+  .p2-top { grid-template-columns: minmax(0, 1fr); padding: 18px 16px 16px; }
+  .p2-show { justify-items: stretch; padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+  .p2-show .pb-big-cell { flex: 1 1 0; max-width: none; }
+  .p2-tile { padding: 12px 12px 13px 16px; }
+  #view-profile .k2-syn { grid-template-columns: minmax(0, 1fr); }
+  #view-profile .pb-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container main (max-width: 419px) {
+  .p2-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .p2-fig-score b { font-size: 52px; }
+  #view-profile .pb-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* 320px ekran (sütun 288px; 390px ekranda sütun 358px, ona dokunulmaz): beş rol
+   tek sırada kalırken "oynanmadı" ile komşu "14 maç" birbirine değiyordu — kart
+   iç dolgusu ve alt yazı daralır. */
+@container main (max-width: 339px) {
+  #view-profile .k2-card:has(> .k2-gauges) { padding-left: 8px; padding-right: 8px; }
+  #view-profile .k2-gauges { gap: 12px 2px; }
+  #view-profile .k2-gg-n { font-size: 10px; }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   PROFİL KALIBI — sistem profili, Enler, Sıralama (Teoman onayı 2026-12-04)
+   Aynı parçalar: başlık kartı (.p2-head), eş kutular (.p2-tile), rakam
+   çiftleri (.p2-fig), ortak bölüm başlığı (.k2-sec-hd), gövde yazısında sayılar.
+   ══════════════════════════════════════════════════════════════════ */
+#view-sysprofile, #view-highlights, #view-leaderboard {
+  --display: "Barlow Condensed", "Bahnschrift", "Arial Narrow", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
+  --mono: var(--body);
+  --surface-3: #1e2c3d;
+  --brass-hi: #e6bd5f;
+  --bronze: #c68a5c;
+  --k2-silver: #cfd8e4;
+  --ink: #14100a;
+  font-family: var(--body);
+}
+#view-highlights .view-hint, #view-leaderboard .view-hint { max-width: 74ch; font-size: 13px; margin-bottom: 16px; }
+.p2-tv small { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.p2-brass { color: var(--brass-hi); }
+/* Başlıksız kutu şeridi (bölüm içinde tek başına duran eş kutular). */
+.p2-flat::before { content: none; }
+.p2-flat .p2-stats { border-top: 0; border-radius: 11px; }
+.k2-sec > .p2-flat { margin-bottom: 0; }
+
+/* ───────── SIRALAMA ───────── */
+#board-summary .p2-head { margin-bottom: 28px; }
+#board-summary .lb-empty { margin-bottom: 20px; }
+#view-leaderboard .board {
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+#view-leaderboard .board td { padding: 9px 16px; }
+#view-leaderboard .board tbody tr:last-child td { border-bottom: 0; }
+#view-leaderboard .board .rank {
+  width: 58px;
+  font-family: var(--display);
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#view-leaderboard .board tbody tr:nth-child(1) .rank { color: var(--brass-hi); }
+#view-leaderboard .board tbody tr:nth-child(2) .rank { color: var(--k2-silver); }
+#view-leaderboard .board tbody tr:nth-child(3) .rank { color: var(--bronze); }
+#view-leaderboard .board th {
+  padding: 10px 16px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+#view-leaderboard .board th.rank { font-family: var(--display); font-size: 11px; font-weight: 600; color: var(--muted); }
+:is(#view-leaderboard, #view-highlights) .k2-sec-hd .map-link { min-height: 0; margin: 0; padding: 4px 2px; }
+#view-leaderboard .name-link { font-size: 15px; font-weight: 600; text-decoration-color: transparent; }
+#view-leaderboard .name-link:hover { text-decoration-color: var(--brass-dim); }
+#view-leaderboard .num.strong { font-size: 17px; }
+#view-leaderboard .rating-sub { font-size: 11.5px; margin-top: 1px; }
+#view-leaderboard .board td.num:last-child { width: 68px; font-size: 14px; color: var(--muted); }
+#view-leaderboard .board tbody tr:hover td { background: color-mix(in srgb, var(--text) 3%, transparent); }
+#view-leaderboard .board tbody tr.ac-me:hover td { background: color-mix(in srgb, var(--brass) 9%, transparent); }
+
+/* ───────── ENLER ───────── */
+#view-highlights .hl-window { font-size: 12.5px; margin-bottom: 10px; }
+.hl2-head .p2-top {
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-radius: 12px;
+}
+/* Her yarı: solda etiket + ad + alt bilgi, sağda tek büyük rakam. */
+.hl2-half {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "lbl lbl" "name fig" "sub fig";
+  align-content: center;
+  align-items: center;
+  column-gap: 16px;
+  min-width: 0;
+  padding: 20px 24px;
+  text-align: left;
+}
+.hl2-half > .k2-lbl { grid-area: lbl; margin-bottom: 9px; }
+.hl2-half > .p2-name, .hl2-half > .hl2-nm { grid-area: name; align-self: end; }
+.hl2-half > .p2-riot { grid-area: sub; align-self: start; }
+.hl2-half > .p2-figs { grid-area: fig; margin-top: 0; }
+.hl2-half .p2-fig { justify-items: end; }
+.hl2-side { border-left: 1px solid var(--line); }
+.hl2-nm {
+  font-family: var(--display);
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+button.hl2-half .p2-name, button.hl2-half .hl2-nm { transition: color 0.12s; }
+button.hl2-half:hover .p2-name, button.hl2-half:hover .hl2-nm { color: var(--brass-hi); }
+.hl2-half.hl-none .p2-name, .hl2-half.hl-none .hl2-nm { color: var(--muted); }
+.hl2-delta b { font-size: 42px; }
+.hl2-roles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.hl2-role { padding: 12px 12px 13px 16px; text-align: left; transition: background-color 0.12s; }
+button.hl2-role:hover { background: var(--surface-2); }
+.hl2-role.hl-none > * { opacity: 0.45; }
+.hl2-rl { display: flex; align-items: center; gap: 6px; }
+.hl2-ico { --pos-ico: 15px; flex: 0 0 auto; color: var(--brass); }
+.hl2-sc { font-weight: 600; color: var(--brass-hi); }
+#view-highlights .map-link { margin: 0; }
+/* Nemesis: tek kart, altında not + düğme */
+.nem2 { padding: 0; }
+/* Henüz nemesis yok: boş durum satırı kartın kenarına yapışmasın. */
+.nem2 > .ps-empty { padding: 16px; }
+.nem2 .nem-card { background: none; border: 0; border-radius: 0; padding: 22px 16px; }
+.nem2 .nem-who { font-size: 28px; letter-spacing: 0.02em; text-transform: uppercase; }
+.nem2 .nem-mid { gap: 5px; padding: 0 28px; }
+.nem2 .nem-role { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.14em; }
+.nem-ico { --pos-ico: 15px; flex: 0 0 auto; color: var(--brass); }
+.nem2 .nem-score { font-size: 42px; font-weight: 600; line-height: 0.9; color: var(--brass-hi); }
+.nem2-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.nem2-foot .nem-weekly { flex: 1 1 300px; margin: 0; font-size: 12.5px; }
+.nem2-foot .btn-nemesis { display: inline-block; width: auto; margin: 0; font-size: 14px; }
+#view-highlights .k2-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 0; }
+
+/* ───────── SİSTEM PROFİLİ ───────── */
+.sp2-head .p2-top { grid-template-columns: minmax(0, 1fr) minmax(0, 270px); align-items: center; }
+.sp2-head .p2-id > .k2-lbl { display: block; margin-bottom: 9px; }
+/* Kendi sistem profilim: adın kendisi pirinç (görünür "Sen" etiketi yok). */
+.sp2-head .p2-name.ac-me { color: var(--brass); }
+.sp2-note {
+  padding-left: 22px;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sp2-band { padding: 14px 24px 18px; border-top: 1px solid var(--line); }
+.sp2-band-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 14px; }
+.sp2-band .sp-edit { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+.sp2-plinth {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  align-items: start;
+  justify-items: center;
+  gap: 14px 6px;
+  margin-bottom: 0;
+}
+.sp2-plinth .sp-badge { width: 100%; min-width: 0; }
+.sp2-plinth .pb-cell { width: 100%; }
+.sp2-plinth .pb-medal { width: 68px; height: 68px; }
+.sp2-plinth .pb-coin { min-width: 28px; height: 28px; background: var(--surface); box-shadow: 0 0 0 2px var(--surface); }
+.sp2-plinth .pb-coin b { font-size: 16px; }
+.sp2-plinth .pb-name { font-size: 12.5px; margin-top: 6px; }
+.sp2-plinth .sp-badge-grp { max-width: none; }
+.sp2-wide { grid-column: 1 / -1; }
+.sp2-wide .sp-champ-list { justify-content: flex-start; gap: 8px 24px; margin-top: 4px; }
+/* Grup kartları: başlıktaki puan + sıra çiftinin aynısı */
+#view-sysprofile .sp-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#view-sysprofile .sp-gcard { gap: 0; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+#view-sysprofile .sp-gcard-btn:hover, #view-sysprofile .sp-gcard-btn:focus-visible { border-color: var(--brass-dim); }
+#view-sysprofile .sp-g-lbl { font-size: 13px; letter-spacing: 0.12em; }
+#view-sysprofile .sp-g-nm { font-size: 13px; font-weight: 500; color: var(--muted); }
+#view-sysprofile .sp-gcard .p2-figs { margin-top: 14px; }
+#view-sysprofile .sp-gcard .p2-fig-score b { font-size: 46px; }
+#view-sysprofile .sp-gcard .p2-fig-rank b { font-size: 28px; }
+#view-sysprofile .sp-gcard .p2-fig-rank small { font-size: 15px; }
+#view-sysprofile .sp-g-meta { margin-top: 13px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; }
+/* Süzgeç: düğme gruplarının görünür adı (iki "Tümü" karışmasın) */
+#view-sysprofile .spf-seg { flex-wrap: wrap; align-items: center; }
+#view-sysprofile .spf-seg::before {
+  content: attr(aria-label);
+  flex: 0 0 100%;
+  font-family: var(--display);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#view-sysprofile .spf-row { gap: 10px 18px; }
+/* "Sabitle": geniş ekranda satırın sağ üstünde simge düğme (satır yüksekliği artmaz) */
+@media (min-width: 880px) {
+  #view-sysprofile .mr-main { position: relative; }
+  #view-sysprofile .mr-info .sp-pin {
+    position: absolute;
+    top: 7px;
+    right: 37px;
+    width: 26px;
+    height: 26px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    font-size: 0;
+    background: color-mix(in srgb, var(--bg) 55%, transparent);
+  }
+  #view-sysprofile .mr-info .sp-pin::before {
+    content: "";
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin: auto;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.5 3h7l-1 6.2 3.5 3.3V15h-5v6l-1 1.5-1-1.5v-6H6v-2.5l3.500-3.3z'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.5 3h7l-1 6.2 3.5 3.3V15h-5v6l-1 1.5-1-1.5v-6H6v-2.5l3.500-3.3z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  #view-sysprofile .mr-info .sp-pin.on { background: color-mix(in srgb, var(--brass) 16%, transparent); }
+  #view-sysprofile .mr-row:has(.sp-pin) .mr-players { padding-right: 30px; }
+}
+
+/* ── Dar sütun ── */
+@container main (max-width: 599px) {
+  .hl2-head .p2-top { grid-template-columns: minmax(0, 1fr); }
+  .hl2-half { padding: 18px 16px 16px; }
+  .hl2-side { border-left: 0; border-top: 1px solid var(--line); }
+  .hl2-roles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hl2-role:last-child { grid-column: 1 / -1; }
+  .nem2 .nem-who { font-size: 20px; }
+  .nem2 .nem-mid { padding: 0 12px; }
+  .nem2 .nem-score { font-size: 32px; }
+  .sp2-head .p2-top { grid-template-columns: minmax(0, 1fr); }
+  .sp2-note { padding-left: 0; border-left: 0; }
+  .sp2-band { padding: 14px 16px 16px; }
+  #view-sysprofile .sp-groups { grid-template-columns: minmax(0, 1fr); }
+  #view-leaderboard .board td, #view-leaderboard .board th { padding-left: 10px; padding-right: 10px; }
+  #view-leaderboard .board .rank { width: 40px; }
+}
+:is(#view-profile, #view-sysprofile) .mr-stats { align-content: center; }
+/* Dar ekranda başlık + bağlantı aynı satırda kalır. */
+@media (max-width: 620px) {
+  :is(#view-leaderboard, #view-highlights) .k2-sec-hd:has(.map-link) { flex-direction: row; align-items: center; }
+}
+/* İki sütuna inen kutu şeridinde tek kalan kutu satırı doldurur (boş hücre kalmaz). */
+@container main (max-width: 419px) {
+  .p2-stats > .p2-tile:nth-child(odd):last-child { grid-column: 1 / -1; }
+  .sp2-head .p2-stats > .p2-tile:nth-child(3) { grid-column: 1 / -1; }
+}
+/* Vitrin düzenleyicisinin rozet havuzu da hizalı ızgarada. */
+#view-sysprofile .sp-pool { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px 6px; }
+#view-sysprofile .sp-pool .pb-cell { width: auto; }
+@container main (max-width: 599px) { #view-sysprofile .sp-pool { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container main (max-width: 419px) { #view-sysprofile .sp-pool { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

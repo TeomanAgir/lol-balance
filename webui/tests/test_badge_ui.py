@@ -503,20 +503,22 @@ def test_stellar_has_no_ring_outside_the_medal():
     )
 
 
-def test_score_number_is_centered_and_unit_hangs_outside_the_flow():
-    """Duzeltme 4: "18.5" kaidenin tam ortasinda; birim ana eksende yer
-    kaplamadigi icin (sifir genislikli esnek oge) merkezi kaydirmaz."""
+def test_score_and_rank_are_a_figure_pair_under_the_name():
+    """[Profil kalibi 2026-12-04] Kaidenin ortalanmis puani (Duzeltme 4) kalkti:
+    puan ve sira adin altinda yan yana iki rakamdir (.p2-fig), birim/etiket
+    rakamin ALTINDA kucuk etikettir. Sira yeni uc istemez (roster'dan)."""
     text, css = app_text(), css_text()
-    assert 'class="k2-sc-u"' in text, "birim ayri bir sinif tasimali"
-    row = re.search(r"\.k2-cap-sc \{([^}]*)\}", css)
-    assert row and "justify-content: center" in row.group(1)
-    assert "align-items: baseline" in row.group(1), "taban hizasi korunmali"
-    unit = re.search(r"\.k2-cap-sc \.k2-sc-u \{([^}]*)\}", css)
-    assert unit, ".k2-sc-u kurali bulunamadi"
-    u = unit.group(1)
-    assert "width: 0" in u and "flex: 0 0 0" in u and "overflow: visible" in u, (
-        "birim sifir genislikli + tasmasi gorunur olmali (merkezi kaydirmasin)"
-    )
+    head = fn_body(text, "function profileHtml(s)")
+    head = head[head.index("const head ="):]
+    i_name = head.index('class="p2-name"')
+    i_score = head.index('class="p2-fig p2-fig-score"')
+    i_rank = head.index('class="p2-fig p2-fig-rank"')
+    assert i_name < i_score < i_rank
+    assert 't("profile.p2_rank")' in head and 't("common.points_word")' in head
+    assert "k2-sc-u" not in text and ".k2-cap-sc" not in css
+    fig = re.search(r"\n\.p2-fig \{([^}]*)\}", css)
+    assert fig and "display: grid" in fig.group(1)
+    assert re.search(r"\.p2-fig-rank \{[^}]*border-left: 1px solid var\(--line\)", css)
 
 
 def test_showcase_picks_the_highest_tier_three_not_the_rarest():
@@ -641,16 +643,21 @@ def test_mock_covers_both_stellar_and_diamond_paths():
 
 
 def test_profile_section_order_follows_k2_2():
-    """Zorunlu sira: kaide -> grafik + rol ratingleri -> sinerji -> rozet
-    kuyrugu -> mac gecmisi (arayuz turu 2026-12-04, madde 5: "Diger" bolumu
-    kalkti, favori esya kaideye tasindi)."""
+    """Zorunlu sira: baslik karti -> rating tarihcesi -> rol ratingleri ->
+    sinerji -> rozet kuyrugu -> mac gecmisi. [Profil kalibi 2026-12-04]
+    "Rating ve roller" cati basligi YOK: tarihce ve roller kendi basliklariyla
+    iki ayri bolumdur."""
     text = app_text()
-    assert 'return head + `<div class="k2-body">${ratingSec}${synSec}${badgeSec}${matchSec}</div>`;' in text
-    duo = re.search(r'const duo = `<div class="k2-duo.*?`;', text, re.DOTALL)
-    assert duo, "grafik + rol ratingleri ikilisi bulunamadi"
-    # Ikili: grafik karti (#prof-history) SOLDA, rol yaylari (roleCard) SAGDA.
-    inner = duo.group(0)
-    assert inner.index('id="prof-history"') < inner.index("${roleCard}")
+    assert ('return head + `<div class="k2-body">${histSec}${roleSec}${synSec}'
+            '${badgeSec}${matchSec}</div>`;') in text
+    body = fn_body(text, "function profileHtml(s)")
+    assert 'const histSec = `<section class="k2-sec" id="prof-history" hidden></section>`;' in body
+    assert 't("profile.role_ratings_title")' in body
+    assert "profile.rating_roles_title" not in text and "k2-duo" not in text
+    # Tarihce basligi da ayni bolum basligi kalibini kullanir (kart icinde degil).
+    hist = fn_body(text, "function renderHistory()")
+    assert '`<div class="k2-sec-hd"><h3>${t("profile.history_title")}</h3>${extra}</div>`' in hist
+    assert '`<div class="k2-card p2-chart">`' in hist
 
 
 def test_history_chart_interaction_is_preserved():
@@ -697,38 +704,29 @@ def test_every_catalog_badge_has_an_icon():
 
 
 def test_layout_uses_the_concept_skeleton():
-    """Iskelet konseptten: .k2-hero > .k2-hero-in > .k2-cap + .k2-stage
-    (.k2-nbs-l | .pb-plinth | .k2-nbs-r), sonra .k2-body."""
-    text = app_text()
-    for marker in ('class="k2-hero"', 'class="k2-hero-in"', 'class="k2-cap"',
-                   'class="k2-stage"', 'class="k2-nbs k2-nbs-l"',
-                   'class="pb-plinth" id="prof-showcase"', 'class="k2-nbs k2-nbs-r"',
-                   'class="k2-floor"', 'class="k2-body"'):
-        assert marker in text, f"konsept iskeletinden eksik: {marker}"
-    # Sahne sirasi: sol rakamlar -> vitrin -> sag rakamlar.
-    i_l = text.index('class="k2-nbs k2-nbs-l"')
-    i_p = text.index('class="pb-plinth" id="prof-showcase"')
-    i_r = text.index('class="k2-nbs k2-nbs-r"')
-    assert i_l < i_p < i_r
+    """[Profil kalibi 2026-12-04, K2-2 sahnesinin yerine] Iskelet:
+    .p2-head > .p2-top(.p2-id | .p2-show > .pb-plinth#prof-showcase) + .p2-stats,
+    sonra .k2-body. Eski kaide siniflari hic basilmaz."""
+    body = fn_body(app_text(), "function profileHtml(s)")
+    head = body[body.index("const head ="):]
+    marks = ['class="p2-head"', 'class="p2-top"', 'class="p2-id"', 'class="p2-show"',
+             'class="pb-plinth" id="prof-showcase"', 'class="p2-stats"']
+    idx = [head.index(m) for m in marks]
+    assert idx == sorted(idx), "baslik iskeleti sirasi bozuk"
+    assert 'class="k2-body"' in body
+    for gone in ("k2-hero", "k2-cap", "k2-stage", "k2-nbs", "k2-floor"):
+        assert gone not in app_text(), f"eski kaide sinifi hala basiliyor: {gone}"
 
 
 def test_concept_measurements_are_copied_verbatim():
     """Konseptin olculeri (kaide, sahne, govde, yaylar, maden) BIREBIR."""
     css = css_text()
     checks = [
-        # kaide
-        (r"\.k2-hero \{[^}]*radial-gradient\(125% 95% at 50% 0%, #16283a 0%, var\(--bg\) 70%\)", "hero gradient"),
-        # [2026-12-04] hero-in / govde / sahne / ikili: 720px sutun duzeni
-        # (konseptin 1240px ve uc sutunlu sahnesi geri alindi; ayrinti
-        # test_profile_sits_in_the_720_column).
-        (r"\.k2-hero-in \{[^}]*padding: 22px 16px 0", "hero-in"),
-        (r"\.k2-cap-nm \{[^}]*clamp\(30px, 6vw, 52px\)", "ad puntosu"),
-        (r"\.k2-cap-sc b \{[^}]*clamp\(34px, 7vw, 50px\)", "puan puntosu"),
-        (r"\.k2-stage \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)", "sahne izgarasi"),
-        (r"\.k2-nb-v \{[^}]*font-size: 24px", "rakam puntosu"),
+        # [Profil kalibi 2026-12-04] kaide/sahne olculeri (hero, cap, stage,
+        # nb, duo) kurallariyla birlikte kalkti; baslik karti olculeri
+        # test_profile_header_card_measurements'ta.
         # govde
         (r"\.k2-body \{[^}]*padding: 20px 0 40px", "govde"),
-        (r"\.k2-duo \{[^}]*grid-template-columns: minmax\(0, 1fr\);", "ikili izgara (tek sutun)"),
         # rol yaylari
         (r"\.k2-gauges \{[^}]*minmax\(84px, 1fr\)", "yay izgarasi"),
         (r"\.k2-gg-w \{[^}]*clamp\(62px, 18vw, 78px\)", "yay capi"),
@@ -744,6 +742,20 @@ def test_concept_measurements_are_copied_verbatim():
         assert re.search(pat, css, re.DOTALL), f"konsept olcusu tasinmamis: {name}"
     # Ortadaki madalyon YUKARI kalkik.
     assert re.search(r"\.pb-big-cell:nth-child\(1\) \{[^}]*order: 2[^}]*translateY\(-12px\)", css, re.DOTALL)
+
+
+def test_profile_header_card_measurements():
+    """[Profil kalibi, Teoman onayi 2026-12-04] Vitrin madalyonlari 78px ve
+    EŞ BOY (ortadaki buyuk/yukari kalkik degil); sistem profili dugmesi adin
+    yaninda 38px; gosterge seridi 3 eş sutun."""
+    css = css_text()
+    medal = re.search(r"\.p2-show \.pb-plinth \.pb-medal,\s*\.p2-show \.pb-big-cell:nth-child\(1\) \.pb-medal \{([^}]*)\}", css)
+    assert medal and "width: 78px" in medal.group(1) and "height: 78px" in medal.group(1)
+    assert re.search(r"\.p2-show \.pb-big-cell:nth-child\(1\) \{ transform: none; \}", css)
+    assert re.search(r"\.p2-head \.ac-sysprof-btn \{[^}]*width: 38px; height: 38px;", css)
+    assert re.search(r"\n\.p2-stats \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);", css)
+    # Vitrin bos ise (rozet yok / uc dustu) sag sutun hic yer kaplamaz.
+    assert ".p2-show:has(.pb-plinth:empty) { display: none; }" in css
 
 
 def test_medal_is_an_octagon_plate_not_a_rounded_card():
@@ -774,22 +786,18 @@ def test_profile_sits_in_the_720_column():
     text, css = app_text(), css_text()
     assert "pa-full" not in css
     assert 'classList.toggle("pa-full"' not in text
-    for sel in (".k2-hero-in", ".k2-body"):
+    for sel in (".p2-head", ".p2-top", ".k2-body"):
         bodies = _rule_bodies(css, sel)
         assert bodies, f"{sel} kurali yok"
         for body in bodies:
             for px in re.findall(r"max-width:\s*(\d+)px", body):
                 assert int(px) <= 720, f"{sel} sutunu asiyor: max-width {px}px"
             assert "max-width: none" not in body
-    # Sahne: vitrin ustte tam satir, iki yan altta aynaya bakan iki sutun.
-    assert re.search(r"\.k2-stage > \.pb-plinth \{[^}]*grid-column: 1 / -1;[^}]*order: -1;", css)
-    assert re.search(r"\n\.k2-nbs-l \{[^}]*text-align: right;[^}]*border-right: 1px solid var\(--line\);", css)
-    # <=480px: tek sutun, ayna biter (sol yan sola yaslanir, orta cizgi kalkar).
-    narrow = css[css.index("@media (max-width: 480px) {\n  .k2-stage"):]
+    # Baslik: kimlik solda, vitrin sagda; dar sutunda (<600) tek sutun.
+    assert re.search(r"\n\.p2-top \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;", css)
+    narrow = css[css.index("@container main (max-width: 599px) {\n  .p2-top"):]
     narrow = narrow[:narrow.index("\n}\n")]
-    assert "grid-template-columns: minmax(0, 1fr);" in narrow
-    assert ".k2-nbs-l { text-align: left; padding-right: 0; border-right: 0; }" in narrow
-    assert ".k2-nbs-l .k2-nb-v { justify-content: flex-start; }" in narrow
+    assert ".p2-top { grid-template-columns: minmax(0, 1fr);" in narrow
     # Eski 1240px duzeninin olu sorgulari kalmadi.
     assert "@container main (max-width: 880px)" not in css
     assert "@container main (max-width: 759px)" not in css
@@ -889,10 +897,23 @@ def test_fonts_are_declared_with_real_local_fallbacks():
     for var, first, fallback in (
         ("--display", '"Barlow Condensed"', '"Bahnschrift"'),
         ("--body", '"IBM Plex Sans"', "system-ui"),
-        ("--mono", '"IBM Plex Mono"', "ui-monospace"),
     ):
         line = re.search(re.escape(var) + r":([^;]*);", p)
         assert line, f"{var} #view-profile icinde tanimli degil"
         val = line.group(1)
         assert first in val, f"{var} konseptin ailesini istemiyor"
         assert fallback in val, f"{var} gercek yerel yedek tasimiyor"
+    # [Profil kalibi 2026-12-04] sayilar govde fontunda: --mono = --body.
+    assert re.search(r"--mono:\s*var\(--body\);", p)
+
+    # [Teoman 2026-12-04] Ayni aileler profil kalibini kullanan oteki uc
+    # gorunumde de (sistem profili, Enler, Siralama) tanimlidir; baska yerde yok.
+    trio = re.search(r"^#view-sysprofile, #view-highlights, #view-leaderboard \{(.*?)^\}", css, re.DOTALL | re.M)
+    assert trio, "uc gorunumun font blogu yok"
+    t3 = trio.group(1)
+    assert '"Barlow Condensed"' in t3 and '"IBM Plex Sans"' in t3 and "var(--body)" in t3
+    assert "font-family: var(--body);" in t3
+    decl = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    holders = re.findall(r"([^{}]+)\{[^{}]*\"Barlow Condensed\"", decl)
+    assert {h.strip() for h in holders} == {
+        "#view-profile", "#view-sysprofile, #view-highlights, #view-leaderboard"}, holders

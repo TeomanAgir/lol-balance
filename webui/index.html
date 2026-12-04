@@ -188,9 +188,15 @@
   <!-- ═══ Leaderboard ═══ -->
   <section id="view-leaderboard" class="view" hidden>
     <p class="view-hint" data-i18n="leaderboard.hint"></p>
-    <!-- Harita (GÖREV 4) girişi: harita sekme DEĞİL, buradan açılan detay görünümü -->
-    <div class="map-entry"><button id="btn-map-from-board" class="map-link" type="button"
-        data-i18n="leaderboard.map_link"></button></div>
+    <!-- Profil kalıbı: üç özet kutusu (lider · senin sıran · en çok yükselen);
+         içeriği lbSummary() doldurur, satır yoksa boş kalır. -->
+    <div id="board-summary"></div>
+    <div class="k2-sec-hd" id="board-head">
+      <h3 id="board-title" data-i18n="leaderboard.p2_all"></h3>
+      <!-- Harita (GÖREV 4) girişi: harita sekme DEĞİL, buradan açılan detay görünümü -->
+      <button id="btn-map-from-board" class="map-link" type="button"
+        data-i18n="leaderboard.map_link"></button>
+    </div>
     <table class="board">
       <thead><tr>
         <th class="rank" data-i18n="leaderboard.th_rank"></th>

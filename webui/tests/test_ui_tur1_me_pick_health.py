@@ -70,9 +70,11 @@ def test_every_former_tag_spot_keeps_its_highlight_and_sr_text():
     # Sistem profili: etiket yerine adin kendisi vurgulu (yalniz yaziyla
     # isaretlenen tek yerdi) + sr eki
     hero = fn_body("function spHeroHtml(p)")
-    assert '<h2 class="k2-cap-nm${spIsOwn() ? " ac-me" : ""}">' in hero
-    assert '${spIsOwn() ? acMeSr() : ""}</h2>' in hero
-    assert ".k2-cap-nm.ac-me { color: var(--brass); }" in CSS
+    # (profil kalibi 2026-12-04: baslik .p2-name; spIsOwn() bir kez `own`a alinir)
+    assert "const own = spIsOwn();" in hero
+    assert '<h2 class="p2-name${own ? " ac-me" : ""}">' in hero
+    assert '${own ? acMeSr() : ""}</h2>' in hero
+    assert ".sp2-head .p2-name.ac-me { color: var(--brass); }" in CSS
     for sel in (".board tr.ac-me", ".player-card.ac-me", ".mr-pl.ac-me", ".md-name-btn.ac-me", ".rrp-me"):
         assert sel in CSS, sel
 
