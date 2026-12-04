@@ -39,7 +39,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Kendi kendini guncelleme (CHANGE_REQUESTS 2026-12-04): collector indirdigi exe'yi
+          # bu dosyadaki SHA-256 ile dogrular. Bicim: 64 haneli kucuk harf hex + satir sonu.
+          $hash = (Get-FileHash -Algorithm SHA256 "collector/packaging/dist/LoLBalanceCollector.exe").Hash.ToLower()
+          [System.IO.File]::WriteAllText("collector/packaging/dist/LoLBalanceCollector.exe.sha256", "$hash`n")
           gh release create "${{ github.ref_name }}" `
             "collector/packaging/dist/LoLBalanceCollector.exe" `
+            "collector/packaging/dist/LoLBalanceCollector.exe.sha256" `
             --title "Collector ${{ github.ref_name }}" `
             --generate-notes

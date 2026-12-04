@@ -30,6 +30,9 @@ a = Analysis(
         "collector",
         "collector.__main__",
         "collector.i18n",
+        # Kendi kendini güncelleme (CHANGE_REQUESTS 2026-12-04): pencere + açılış kullanır.
+        "collector.selfupdate",
+        "collector.updates",
         # Arayüz gecikmeli import edilir (gui.py fonksiyon gövdelerinde):
         # PyInstaller statik analizde göremez, elle bildirilir.
         "collector.dpi",

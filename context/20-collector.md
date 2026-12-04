@@ -139,3 +139,21 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
   (`gui.run_gui`; sırası testle kilitli). Piksel cinsinden HER ölçü `gui_theme.px()`/`pxf()` ile
   yazılır (ölçek `install_scale(root)` ile bir kez okunur); çıplak piksel sabiti ekleme. Yazı
   tipleri punto. Yeni modül eklenince `packaging/collector.spec` hiddenimports'a da yazılır.
+
+## Kendi kendini güncelleme (2026-12-04 — sözleşme: CHANGE_REQUESTS aynı tarih, 7 kural)
+- `selfupdate.py` (saf; ağ/süreç/exe yolu/saat enjekte edilir). Adresler koda gömülü kalıptan
+  (`releases/download/v<sürüm>/LoLBalanceCollector.exe` + `.exe.sha256`); API yanıtındaki URL
+  KULLANILMAZ. Yönlendirme elle izlenir, host beyaz listesi her adımda (`github.com`,
+  `*.githubusercontent.com`). Sürüm metni `fullmatch` ile denetlenir.
+- Akış: `prepare` (biçim, daha yeni mi, yazma izni) → iş parçacığında indir (`.update.part`,
+  akışta SHA-256, 60 MB sınırı, iptal edilebilir) → ana iş parçacığında yer değiştir (çalışan exe
+  → `.old.exe`, yenisi asıl ada) → `Popen([exe, "--updated-from", pid], shell=False)` → kapanış.
+  Her adımda geri alma; asıl ad hep çalışan bir exe gösterir.
+- Yeni süreç `__main__` başında `selfupdate.startup`: eski PID bitene ve `.old.exe` silinebilene
+  kadar bekler (en çok 30 sn), artıkları siler. Pencerede iş durumu `JOB_UPDATE`.
+- Yalnız frozen exe'de kurar; kaynaktan çalışırken düğme sürüm sayfasını açar. CLI'da kurulum yok.
+- Release workflow sürüme `.exe.sha256` ekler (64 hex + satır sonu) — biçim değişirse İKİSİ birlikte.
+- Orkestratör gerçek exe ile doğruladı: çalışan onefile exe yeniden adlandırılabiliyor; yeni
+  süreç eskisi yaşarken pencere açmıyor, bitince açıyor ve `.old.exe`'yi siliyor; GitHub sürüm
+  indirmesi `release-assets.githubusercontent.com`'a yönleniyor (beyaz listede). Uçtan uca
+  gerçek güncelleme (düğmeye basıp yeni sürüme geçiş) ancak iki sürüm yayınlanınca denenebilir.

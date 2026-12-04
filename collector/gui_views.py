@@ -1,7 +1,7 @@
 """Pencerenin görünümleri (UI CHANGES madde 7, "Client" maketi) — widget kurulumu + çizim.
 
 Üst çubuk · ANA SAYFA (durum başlığı, son maçlar, tarama düğmeleri) · MAÇLAR (uzun liste) ·
-GÜNLÜK (gömülü log) · sağ panel (GRUPLAR, BAĞLANTI, Çıkış yap) · 3 adımlı kurulum/Ayarlar sayfası.
+GÜNLÜK (gömülü log) · sağ panel (GRUPLAR, BAĞLANTI + güncelleme, Çıkış yap) · 3 adımlı kurulum/Ayarlar sayfası.
 
 Burada KARAR yoktur: ne gösterileceği `gui_model`'den, olaylar `gui.CollectorApp`'ten gelir.
 tkinter yalnız fonksiyon/metot gövdelerinde import edilir (modül düzeyinde değil). Dil
@@ -308,12 +308,82 @@ class Sidebar:
                        ).pack(fill="x", pady=(px(20), px(10)))
         self.conn = tk.Frame(inner, bg=theme.ASIDE)
         self.conn.pack(fill="x")
+        self._build_update(inner)
         self.logout = theme.flat_button(inner, "↩  " + msg("gui.account.logout"),
                                         app.on_logout, fonts, variant=theme.VARIANT_GHOST,
                                         bg=theme.ASIDE, font=fonts.body, pady=11)
         self.logout.pack(side="bottom", fill="x")
         self._groups_key: Any = None
         self._conn_key: Any = None
+        self._update_key: Any = None
+
+    def _build_update(self, parent: Any) -> None:
+        """Güncelleme paneli (BAĞLANTI'nın altında): not/onay/ilerleme/hata metni, ilerleme
+        çubuğu, ana düğme ("Yeni sürüm X — Güncelle" / onayda "Güncelle"), ikincil düğme
+        (Vazgeç / İptal / Kapat) ve hata durumunda "Elle indir" bağlantısı."""
+        import tkinter as tk
+
+        app, fonts = self.app, self.app.fonts
+        wrap = px(theme.ASIDE_W - 40)
+        self.update_box = tk.Frame(parent, bg=theme.ASIDE)
+        self.update_box.pack(fill="x", pady=(px(2), 0))
+        self.update_text = _label(self.update_box, "", font=fonts.small, fg=theme.MUTED,
+                                  bg=theme.ASIDE, anchor="w", justify="left", wraplength=wrap)
+        self.update_bar = tk.Canvas(self.update_box, height=px(4), bg=theme.LINE,
+                                    highlightthickness=0, bd=0)
+        self.update_bar.bind("<Configure>", lambda _e: self._draw_update_bar())
+        self._update_fraction: Any = None
+        # tek satır: [ana düğme (genişler)] [ikincil] ... [Elle indir]
+        self.update_row = tk.Frame(self.update_box, bg=theme.ASIDE)
+        self.update_primary = theme.flat_button(
+            self.update_row, "", app.on_update_primary, fonts, variant=theme.VARIANT_PRIMARY,
+            bg=theme.ASIDE, font=fonts.small, padx=10, pady=6)
+        self.update_primary.configure(wraplength=wrap, justify="center")
+        self.update_secondary = theme.flat_button(
+            self.update_row, "", app.on_update_secondary, fonts, variant=theme.VARIANT_GHOST,
+            bg=theme.ASIDE, font=fonts.small, padx=10, pady=5)
+        self.update_manual = _label(
+            self.update_row, msg("gui.update.manual"), fg=theme.BRASS, bg=theme.ASIDE,
+            font=(fonts.small.actual("family"), fonts.small.actual("size"), "underline"),
+            cursor="hand2")
+        self.update_manual.bind("<Button-1>", lambda _e: self.app.open_releases())
+
+    def _draw_update_bar(self) -> None:
+        bar = self.update_bar
+        bar.delete("all")
+        if self._update_fraction is None:
+            return
+        width = max(1, bar.winfo_width())
+        bar.create_rectangle(0, 0, int(width * self._update_fraction), px(4),
+                             fill=theme.BRASS, outline="")
+
+    def _render_update(self, panel: model.UpdatePanel) -> None:
+        if panel == self._update_key:
+            return
+        self._update_key = panel
+        widgets = (self.update_text, self.update_bar, self.update_primary, self.update_row,
+                   self.update_secondary, self.update_manual)
+        for widget in widgets:  # sırayı korumak için hepsi kaldırılıp gerekenler dizilir
+            widget.pack_forget()
+        if not panel.visible:
+            return
+        if panel.text:
+            self.update_text.configure(text=panel.text, fg=theme.TONE_FG[panel.tone])
+            self.update_text.pack(fill="x", pady=(0, px(6)))
+        self._update_fraction = panel.progress
+        if panel.progress is not None:
+            self.update_bar.pack(fill="x", pady=(0, px(8)))
+            self._draw_update_bar()
+        if panel.primary or panel.secondary or panel.manual_link:
+            self.update_row.pack(fill="x")
+        if panel.primary:
+            self.update_primary.configure(text=panel.primary)
+            self.update_primary.pack(side="left", fill="x", expand=True)
+        if panel.secondary:
+            self.update_secondary.configure(text=panel.secondary)
+            self.update_secondary.pack(side="left", padx=(px(6) if panel.primary else 0, 0))
+        if panel.manual_link:
+            self.update_manual.pack(side="right")
 
     def render(self) -> None:
         app = self.app
@@ -327,6 +397,7 @@ class Sidebar:
         if rows != self._conn_key:
             self._conn_key = rows
             self._draw_conn(rows)
+        self._render_update(app.update_panel())
         theme.set_enabled(self.logout, app.session is not None and app.logout_enabled())
 
     def _draw_groups(self, items: list[model.GroupItem], enabled: bool) -> None:
@@ -379,13 +450,8 @@ class Sidebar:
             line = tk.Frame(self.conn, bg=theme.ASIDE)
             line.pack(fill="x", pady=(0, px(8)))
             _label(line, row.label, font=fonts.small, bg=theme.ASIDE).pack(side="left")
-            value = _label(line, row.value, font=fonts.small, fg=theme.TONE_FG[row.tone],
-                           bg=theme.ASIDE, cursor="hand2" if row.link else "")
-            value.pack(side="right")
-            if row.link:
-                value.configure(font=(fonts.small.actual("family"), fonts.small.actual("size"),
-                                      "underline"))
-                value.bind("<Button-1>", lambda _e: self.app.open_releases())
+            _label(line, row.value, font=fonts.small, fg=theme.TONE_FG[row.tone],
+                   bg=theme.ASIDE).pack(side="right")
 
 
 # --------------------------------------------------------------------------- #

@@ -47,7 +47,7 @@ import sys
 import traceback
 from datetime import date
 
-from . import __version__, i18n
+from . import __version__, i18n, selfupdate
 from . import account as account_mod
 from .account import AccountError, AccountStore, ProtectorUnavailable
 from .backfill_items import run_items_backfill
@@ -247,6 +247,11 @@ def main(argv: list[str] | None = None) -> int:
     # Dil: config'deki LANGUAGE, yoksa tr — hiçbir yerde SORULMAZ (i18n contract §1 REVİZE).
     i18n.resolve_language()
     effective_argv = list(sys.argv[1:] if argv is None else argv)
+    # Kendi kendini güncelleme (CHANGE_REQUESTS 2026-12-04): pencerenin başlattığı yeni exe
+    # `--updated-from <pid>` ile gelir → eski süreç tamamen kapanana kadar beklenir, artıklar
+    # (`*.old.exe`, yarım indirme) silinir; bayrak ayıklanınca argümansız kalan açılış pencere
+    # açar. CLI yolunda otomatik kurulum YOKTUR (yalnız bu açılış temizliği, frozen'da).
+    effective_argv = selfupdate.startup(effective_argv, frozen=is_frozen())
     args = _build_parser().parse_args(effective_argv)
 
     _configure_logging()

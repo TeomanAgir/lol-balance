@@ -46,6 +46,7 @@ from . import account as account_mod
 from . import dpi
 from . import gui_model as model
 from . import history
+from . import selfupdate
 from .account import (
     AccountContext,
     AccountError,
@@ -63,7 +64,14 @@ from .commands import (
     run_key_setup_send_command,
     run_live_command,
 )
-from .config import ACCOUNT_REQUIRED_ENV_KEYS, Config, app_dir, find_env_file, load_config
+from .config import (
+    ACCOUNT_REQUIRED_ENV_KEYS,
+    Config,
+    app_dir,
+    find_env_file,
+    is_frozen,
+    load_config,
+)
 from .groups import (
     GroupError,
     GroupRouter,
@@ -112,6 +120,12 @@ JOBS = (JOB_LIVE, JOB_BACKFILL, JOB_FIRST_SETUP, JOB_KEY_SETUP, JOB_SETTINGS)
 #: GÖREV 39: düğmesi olmayan kısa işler (giriş sonrası outbox gönderimi, çıkış).
 JOB_SYNC = "sync"
 JOB_LOGOUT = "logout"
+#: Kendi kendini güncelleme (CHANGE_REQUESTS 2026-12-04): indirme sürerken diğer işler kilitli.
+JOB_UPDATE = "update"
+#: Güncelleme indirmesinin ilerlemesi en sık bu kadar baytta bir arayüze gönderilir.
+UPDATE_PROGRESS_STEP = 256 * 1024
+#: "Yeniden başlatılıyor" görünür kalsın diye pencere bu kadar sonra kapanır (ms).
+UPDATE_RESTART_DELAY_MS = 900
 
 
 # --------------------------------------------------------------------------- #
@@ -314,6 +328,10 @@ class CollectorApp:
         account_transport: Any = None,
         lol_dir_detector: Callable[[], tuple[Optional[Path], Optional[str]]] = detect_lol_dir,
         ask_directory: Optional[Callable[[str], str]] = None,
+        frozen: Callable[[], bool] = is_frozen,
+        update_http: Optional[selfupdate.HttpGet] = None,
+        update_launcher: Optional[selfupdate.Launcher] = None,
+        update_exe: Optional[Path] = None,
     ):
         import tkinter as tk
 
@@ -323,6 +341,16 @@ class CollectorApp:
         self._open_url = open_url
         self._detect_lol_dir = lol_dir_detector
         self._ask_directory = ask_directory
+        # --- kendi kendini güncelleme (enjekte edilebilir: testler ağa/gerçek exe'ye dokunmaz) ---
+        self._frozen = frozen
+        self._update_http = update_http or selfupdate.urllib_get
+        self._update_launcher = update_launcher or selfupdate.default_launcher
+        self._update_exe = update_exe
+        self.update_phase = model.UPDATE_NONE
+        self._update_note: Optional[str] = None
+        self._update_error: Optional[str] = None
+        self._update_progress: tuple[int, Optional[int]] = (0, None)
+        self._update_cancel: Optional[threading.Event] = None
         # --- GÖREV 39: hesap durumu ---
         self.store = account_store if account_store is not None else AccountStore()
         self._account_transport = account_transport  # testler: httpx.MockTransport
@@ -1158,11 +1186,163 @@ class CollectorApp:
         self.render()
 
     def show_update(self, info: UpdateInfo) -> None:
-        """Yeni sürüm: BAĞLANTI bölümündeki sürüm satırı "yeni sürüm — indir" olur."""
+        """Yeni sürüm: BAĞLANTI bölümünde sürüm satırı + "Yeni sürüm X — Güncelle" düğmesi.
+        Kullanıcı basmadan HİÇBİR şey indirilmez."""
         self.update_info = info
         self.update_checked = True
+        if self.update_phase == model.UPDATE_NONE:
+            self.update_phase = model.UPDATE_OFFER
         self.render()
         self.append_log(msg("gui.update.banner", version=info.version))
+
+    # --- kendi kendini güncelleme (CHANGE_REQUESTS 2026-12-04) ---
+
+    def update_panel(self) -> model.UpdatePanel:
+        done, total = self._update_progress
+        return model.update_panel(
+            self.update_phase,
+            version=self.update_info.version if self.update_info else None,
+            frozen=self._frozen(),
+            note=self._update_note,
+            error=self._update_error,
+            done=done,
+            total=total,
+        )
+
+    def _busy_note(self) -> Optional[str]:
+        """İş çalışırken güncelleme BAŞLAMAZ (canlı mod kendiliğinden durdurulmaz)."""
+        if not self.state.busy:
+            return None
+        return "busy_live" if self.state.active == JOB_LIVE else "busy_job"
+
+    def on_update_primary(self) -> None:
+        """Ana düğme: teklif → (kaynakta: sürüm sayfası | iş varsa: not | yoksa: onay);
+        onayda → indirmeyi başlat."""
+        if self.update_info is None:
+            return
+        if self.update_phase == model.UPDATE_OFFER:
+            if not self._frozen():
+                self.open_releases()  # kaynaktan çalışırken yalnız bağlantı
+                return
+            self._update_note = self._busy_note()
+            if self._update_note is None:
+                self.update_phase = model.UPDATE_CONFIRM
+            self.render()
+        elif self.update_phase == model.UPDATE_CONFIRM:
+            self.start_self_update()
+
+    def on_update_secondary(self) -> None:
+        """Vazgeç (onay) · İptal (indirme) · Kapat (hata)."""
+        if self.update_phase == model.UPDATE_CONFIRM:
+            self.update_phase = model.UPDATE_OFFER
+        elif self.update_phase == model.UPDATE_DOWNLOADING:
+            if self._update_cancel is not None:
+                self._update_cancel.set()  # iş parçacığı bir sonraki parçada durur, dosyayı siler
+            return
+        elif self.update_phase == model.UPDATE_ERROR:
+            self.update_phase = model.UPDATE_OFFER
+            self._update_error = None
+        self._update_note = None
+        self.render()
+
+    def start_self_update(self) -> bool:
+        """Onaydan sonra: denetimler (sürüm biçimi, daha yeni mi, yazma izni) İNDİRMEDEN önce;
+        indirme + doğrulama iş parçacığında; kurulum ana iş parçacığında (`_update_downloaded`)."""
+        info = self.update_info
+        if info is None or self.update_phase not in (model.UPDATE_OFFER, model.UPDATE_CONFIRM):
+            return False
+        if not self._frozen():
+            self.update_phase = model.UPDATE_OFFER
+            self.open_releases()
+            return False
+        note = self._busy_note()
+        if note is not None:
+            self.update_phase, self._update_note = model.UPDATE_OFFER, note
+            self.render()
+            return False
+        try:
+            paths = selfupdate.prepare(info.version, frozen=True, exe=self._update_exe)
+        except selfupdate.UpdateError as exc:
+            self._update_failed(exc.code)
+            return False
+        cancel = threading.Event()
+        self._update_cancel = cancel
+        self._update_note = self._update_error = None
+        self._update_progress = (0, None)
+        self.update_phase = model.UPDATE_DOWNLOADING
+        self.state.start(JOB_UPDATE)  # indirme sürerken canlı/tarama/ayarlar kilitli
+        self.append_log(msg("gui.update.log_start", version=info.version))
+        self.render()
+        http, version = self._update_http, info.version
+        last = [-UPDATE_PROGRESS_STEP]
+
+        def progress(done: int, total: Optional[int]) -> None:
+            if done - last[0] >= UPDATE_PROGRESS_STEP or (total is not None and done >= total):
+                last[0] = done
+                self.post(lambda d=done, t=total: self._update_progressed(d, t))
+
+        def work() -> None:
+            try:
+                verified = selfupdate.download_verified(version, paths, http, cancel=cancel,
+                                                        progress=progress)
+            except selfupdate.UpdateError as exc:
+                code = exc.code
+                self.post(lambda: self._update_failed(code))
+                return
+            except Exception as exc:  # noqa: BLE001 — beklenmeyen: eski sürüm sürer
+                log.debug("self-update download failed: %s", type(exc).__name__)
+                self.post(lambda: self._update_failed(selfupdate.E_NETWORK))
+                return
+            self.post(lambda: self._update_downloaded(paths, verified, cancel))
+
+        threading.Thread(target=work, daemon=True, name="collector-selfupdate").start()
+        return True
+
+    def _update_progressed(self, done: int, total: Optional[int]) -> None:
+        if self.update_phase == model.UPDATE_DOWNLOADING:
+            self._update_progress = (done, total)
+            self.render()
+
+    def _update_downloaded(self, paths: "selfupdate.Paths", verified: Path,
+                           cancel: threading.Event) -> None:
+        """Ana iş parçacığı: doğrulanmış dosyayı yerine koy, yeni exe'yi başlat, kapan. Pencere
+        kapandıysa bu geri çağrı hiç koşmaz (kuyruk tüketilmez) → kurulum olmaz."""
+        if cancel.is_set():
+            selfupdate.cleanup_leftovers(paths)
+            self._update_failed(selfupdate.E_CANCELLED)
+            return
+        try:
+            selfupdate.install(verified, paths, launcher=self._update_launcher)
+        except selfupdate.UpdateError as exc:
+            self._update_failed(exc.code)
+            return
+        self.update_phase = model.UPDATE_RESTARTING
+        self._update_cancel = None
+        version = self.update_info.version if self.update_info else "?"
+        self.append_log(msg("gui.update.log_installed", version=version))
+        self.render()
+        try:
+            self.root.after(UPDATE_RESTART_DELAY_MS, self._restart_exit)
+        except Exception:  # noqa: BLE001
+            self._restart_exit()
+
+    def _restart_exit(self) -> None:
+        """Eski süreç temiz kapanır (yeni süreç bunu bekliyor). İş yok: soru sorulmaz."""
+        if self.root is not None:
+            self.shutdown()
+
+    def _update_failed(self, code: str) -> None:
+        if self.state.active == JOB_UPDATE:
+            self.state.finish()
+        self._update_cancel = None
+        self._update_progress = (0, None)
+        if code == selfupdate.E_CANCELLED:
+            self.update_phase, self._update_note, self._update_error = (
+                model.UPDATE_OFFER, "cancelled", None)
+        else:
+            self.update_phase, self._update_error = model.UPDATE_ERROR, code
+        self.append_log(msg("gui.update.log_failed", code=code))
+        self.render()
 
     def open_releases(self) -> None:
         try:
@@ -1552,6 +1732,9 @@ class CollectorApp:
     # ------------------------------------------------------------------ #
 
     def on_close(self) -> None:
+        if self.update_phase == model.UPDATE_RESTARTING:
+            self.shutdown()  # yeni sürüm başlatıldı: soru yok
+            return
         if self.state.busy and self.state.active != JOB_SETTINGS:
             job_name = msg(f"gui.job.name.{self.state.active}")
             if not self._ask_yes_no(
@@ -1559,6 +1742,8 @@ class CollectorApp:
             ):
                 return
             self.stop_event.set()
+            if self._update_cancel is not None:
+                self._update_cancel.set()  # indirme yarıda: dosya silinir, kurulum OLMAZ
         self.shutdown()
 
     #: Tk'ye (dolayısıyla Tcl yorumlayıcısına) referans tutan öznitelikler.
