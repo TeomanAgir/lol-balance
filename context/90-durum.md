@@ -1,6 +1,6 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-05 (orkestratör, Filtreler paneli PR'ı bekliyor)
+Son güncelleme: 2026-12-05 (orkestratör, cihaz oturumu kapsamı PR'ı bekliyor)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-04) — ARAYÜZ TURU
 Backend sağlamlaştırması bitti; Teoman kökteki `UI CHANGES` listesiyle (7 madde) arayüz turunu
@@ -15,7 +15,20 @@ açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum
    tabanlı). i18n_contract §1/§3 o dalda revize edildi (dil sorulmaz).
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
 
-## 2026-12-05: maç geçmişi "Filtreler" paneli (sistem profili + grup içi profil) — PR bekliyor (branch `feat/gecmis-filtre-paneli`)
+## 2026-12-05: cihaz (collector) oturumunun kapsamı — PR bekliyor (branch `fix/cihaz-oturumu-kapsam`)
+- Filtreler paneli #107 MERGE EDİLDİ (main f593a3e).
+- Teoman: "Collector uygulamasındaki yetkiyi sadece maç göndermekle sınırlayabiliriz."
+  (CHANGE_REQUESTS 2026-12-05). Cihaz (Bearer) oturumu yalnız altı uçta geçerli, gerisi
+  `403 device_scope`, varsayılan-ret. Yalnız backend; collector 0.5.0 değişmeden çalışır (olağan
+  akışta çağırdığı uçların hepsi listede — kod okunarak doğrulandı, canlıda denenmedi).
+  Haritalar: `10-backend.md`, `20-collector.md`.
+- Doğrulama: backend 1138 geçti + 1 atlandı (taban 1117 + 1); tarama testi kayıtlı bütün rotaları
+  süper yönetici ve üye cihaz oturumuyla dener. Testlerin varsayılan kimliği cihazdan web oturumuna
+  çevrildi (beklenti gevşetilmedi, test silinmedi). YAPILMAYAN: gerçek collector ile canlı deneme.
+- Bilinen sonuç: collector CLI `backfill-positions` / `backfill-items` artık çalışmaz (ölü kod;
+  kaldırılması Teoman kararı + yeni collector sürümü).
+
+## 2026-12-05: maç geçmişi "Filtreler" paneli (sistem profili + grup içi profil) — MERGE EDİLDİ (#107; branch `feat/gecmis-filtre-paneli`)
 - #106 MERGE EDİLDİ ve canlıda (main 7464fb1; CI + deploy geçti).
 - Teoman: sistem profilindeki süzgeç kutusu "kocaman, özellikle mobilde" → "Filtreler" düğmesi +
   açılan pencere; aynı panel grup içi profilin maç geçmişine de (CHANGE_REQUESTS 2026-12-05).
