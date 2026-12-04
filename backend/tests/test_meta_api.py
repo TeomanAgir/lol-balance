@@ -21,7 +21,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, install_session, make_role_payload, session_headers
+from conftest import (ADMIN_KEY, API_KEY, install_session, make_role_payload, session_headers,
+                      web_session_headers)
 
 from app.services import meta_source, meta_store
 from app.services.meta_source import DDRAGON_CHAMPION, DDRAGON_VERSIONS, LANES
@@ -241,7 +242,7 @@ def test_get_meta_requires_only_api_key(db_path, monkeypatch, webui_dir, net):
     with _client(db_path, monkeypatch, webui_dir, admin_key=None) as c:
         assert c.get("/api/v1/meta/tiers").status_code == 200
         assert c.get("/api/v1/meta/counters").status_code == 200
-        c.headers.pop("Authorization")
+        c.headers.pop("Cookie")
         assert c.get("/api/v1/meta/tiers").status_code == 401
 
 
@@ -758,8 +759,8 @@ def test_admin_meta_403_for_non_admin_member(db_path, monkeypatch, webui_dir, ne
         r = c.post("/api/v1/ingest/match", json=make_role_payload(source_game_id="meta-m"))
         assert r.status_code == 201
         install_session(get_settings().control_db_path, "meta-member", sysadmin=False,
-                        puuids=("puuid-01",))
-        member = {"Authorization": "Bearer meta-member", "X-Group": "main"}
+                        puuids=("puuid-01",), kind="web")
+        member = {**web_session_headers("meta-member"), "X-Group": "main"}
         for method, path in ADMIN_META_ENDPOINTS:
             r = c.request(method, path, headers=member)
             assert r.status_code == 403, f"{method} {path}: {r.status_code}"
@@ -770,7 +771,7 @@ def test_admin_meta_403_for_non_admin_member(db_path, monkeypatch, webui_dir, ne
 
 
 def test_admin_meta_401_without_api_key(mc):
-    mc.headers.pop("Authorization")  # GÖREV 39: kimlik = oturum
+    mc.headers.pop("Cookie")  # GÖREV 39: kimlik = oturum
     r = mc.get("/api/v1/admin/meta/status")
     assert r.status_code == 401
 

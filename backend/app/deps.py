@@ -13,7 +13,7 @@ from typing import Callable, Iterator, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
 
-from .auth_deps import AuthSession, optional_session
+from .auth_deps import AuthSession, optional_session, route_template
 from .config import Group, Settings, get_settings
 from .db import connect
 from . import errors
@@ -259,7 +259,6 @@ def _client_ip(request: Optional[Request]) -> str:
 # şablonu); şablon `/api/v1` öneki OLMADAN yazılır (FastAPI sürümüne göre
 # eşleşen rotanın `path`'i öneki taşıyabilir ya da taşımayabilir; ikisi de
 # normalize edilir).
-API_PREFIX = "/api/v1"
 API_KEY_ROUTES = frozenset({
     ("POST", "/ingest/match"),
     ("POST", "/health/heartbeat"),
@@ -271,13 +270,8 @@ KEY_CLOSED = "Bu grupta API anahtarı kapalı; hesabınızla giriş yapın."
 
 
 def _route_allows_api_key(request: Request) -> bool:
-    route = request.scope.get("route")
-    path = getattr(route, "path", None)
-    if path is None:
-        return False
-    if path.startswith(API_PREFIX + "/"):
-        path = path[len(API_PREFIX):]
-    return (request.method, path) in API_KEY_ROUTES
+    path = route_template(request)
+    return path is not None and (request.method, path) in API_KEY_ROUTES
 
 
 def require_group(

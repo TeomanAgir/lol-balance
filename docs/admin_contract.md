@@ -261,6 +261,7 @@ alanı taşır — istemci metne değil koda bakar; metin serbestçe değişebil
 403 not_group_member    — oturum var ama o grubun üyesi değil
 403 not_group_admin     — grup admini rolü gerekli (§3)
 401 key_closed          — o grupta API anahtarı kapalı (§5)
+403 device_scope        — cihaz (collector) oturumu bu uçta geçerli değil (auth_contract §3)
 ```
 Diğer hata yanıtlarının şekli değişmez (`code` alanı yoktur).
 

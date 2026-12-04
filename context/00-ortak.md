@@ -99,8 +99,8 @@ biner) · karar günlüğü `docs/CHANGE_REQUESTS.md`
 - Kod yorumları/log'lar mevcut dosyanın diline uyar (çoğunlukla TR yorum, EN log).
 - Deterministiklik esastır: eşitlik kırılımları contract'ta tanımlanır; testler
   bit-bit eşitlik kanıtlayabilmelidir (replay == incremental gibi).
-- Test tabanları (2026-12-05, Filtreler paneli sonrası): rating 179 · backend 1118 (Windows
-  venv'inde 1117 + 1 atlanan) · collector 830
+- Test tabanları (2026-12-05, cihaz oturumu kapsamı sonrası): rating 179 · backend 1139 (Windows
+  venv'inde 1138 + 1 atlanan) · collector 830
   · webui 370 (`pytest webui/tests`, backend venv'iyle; 5 davranış testi node ister, yoksa atlanır). (Arayüz turu 2. dilim sonrası 1000 / 257,
   1. dilim sonrası 901 / 223; collector 0.5.0 arayüzü öncesi 648 idi.)
   GÖREV 39 sonrası backend 759 idi.

@@ -3,21 +3,29 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Optional
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 from starlette.types import Scope
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from .config import get_settings
-from .auth_deps import ensure_control_db, maybe_cleanup
+from .auth_deps import (
+    device_scope_guard,
+    ensure_control_db,
+    has_bearer,
+    maybe_cleanup,
+    optional_session,
+)
 from .db import run_migrations
 from .deps import require_group
-from .errors import CodedHTTPException
+from .errors import DEVICE_SCOPE, CodedHTTPException
 from .services import passwords
 from .routers import (
     admin,
@@ -110,6 +118,22 @@ def _validation_detail(exc: RequestValidationError) -> str:
     return "Şema ihlali — " + "; ".join(parts)
 
 
+async def _device_scope_response(request: Request) -> Optional[JSONResponse]:
+    """Bearer taşıyan istekte `optional_session`'ı (kapsam denetimi dahil)
+    koşar; kapsam dışı cihaz oturumu ise 403 `device_scope` yanıtı, değilse None."""
+    if request.scope.get("route") is None or not has_bearer(request):
+        return None
+    settings_dep = request.app.dependency_overrides.get(get_settings, get_settings)
+    try:
+        await run_in_threadpool(optional_session, request, Response(), settings_dep())
+    except CodedHTTPException as exc:
+        if exc.code != DEVICE_SCOPE:
+            raise
+        return JSONResponse(status_code=exc.status_code,
+                            content={"detail": exc.detail, "code": exc.code})
+    return None
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
 
@@ -134,6 +158,10 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="lol-balance backend",
         lifespan=lifespan,
+        # auth_contract §3 "Cihaz oturumunun kapsamı": her uca (bugün var olan
+        # ve ileride eklenecek) bağlanır, diğer dependency'lerden ÖNCE koşar.
+        # Denetimin kendisi auth_deps.optional_session'dadır.
+        dependencies=[Depends(device_scope_guard)],
         docs_url="/docs" if docs_on else None,
         redoc_url="/redoc" if docs_on else None,
         openapi_url="/openapi.json" if docs_on else None,
@@ -158,6 +186,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError):
+        # Sözdizimi bozuk JSON gövdesi dependency'lerden ÖNCE reddedilir; cihaz
+        # oturumunun kapsam yanıtı (403 device_scope) gövde doğrulamasından önce
+        # gelsin diye aynı denetim burada da koşar (auth_contract §3).
+        scoped = await _device_scope_response(request)
+        if scoped is not None:
+            return scoped
         return JSONResponse(
             status_code=422, content={"detail": _validation_detail(exc)}
         )

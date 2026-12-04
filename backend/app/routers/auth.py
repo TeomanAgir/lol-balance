@@ -24,6 +24,7 @@ from ..auth_deps import (
     AuthSession,
     auth_attempt,
     clear_session_cookie,
+    device_scope_error,
     get_control_db,
     get_mailer,
     optional_session,
@@ -388,10 +389,14 @@ def device_login(body: DeviceLoginIn, request: Request,
 @router.get("/auth/sessions")
 def list_sessions(session: AuthSession = Depends(require_session),
                   conn: sqlite3.Connection = Depends(get_control_db)) -> list[dict]:
+    # auth_contract §3 "Cihaz oturumunun kapsamı": cihaz oturumu yalnız KENDİ
+    # kaydını görür (tek öğe, current: true).
+    own_only = " AND s.id = ?" if session.kind == "device" else ""
+    own_param = (session.session_id,) if own_only else ()
     rows = conn.execute(
         "SELECT s.id, s.kind, s.label, s.created_at, s.last_seen_at FROM sessions s"
-        f" WHERE s.account_id = ? AND {accounts.LIVE_SESSION_SQL} ORDER BY s.id",
-        (session.account_id, *accounts.live_session_params()),
+        f" WHERE s.account_id = ? AND {accounts.LIVE_SESSION_SQL}{own_only} ORDER BY s.id",
+        (session.account_id, *accounts.live_session_params(), *own_param),
     ).fetchall()
     return [
         {
@@ -410,6 +415,10 @@ def list_sessions(session: AuthSession = Depends(require_session),
 def revoke_session(session_id: int,
                    session: AuthSession = Depends(require_session),
                    conn: sqlite3.Connection = Depends(get_control_db)) -> None:
+    # auth_contract §3: cihaz oturumu yalnız kendi oturumunu siler; başka id
+    # (var olmayan dahil) → 403 device_scope.
+    if session.kind == "device" and session_id != session.session_id:
+        raise device_scope_error()
     now, web_cutoff = accounts.live_session_params()
     with conn:
         changed = conn.execute(

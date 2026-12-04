@@ -128,9 +128,17 @@ def test_bearer_does_not_need_x_requested_with(env):
     dev = env.post("/api/v1/auth/device-login",
                    json={"email": ADMIN_EMAIL, "password": PW, "label": "Ali-PC"}).json()
     c2 = second_client(env)
+    # 2026-12-05 (auth_contract §3 "Cihaz oturumunun kapsamı"): cihaz oturumu
+    # artık yalnız collector uçlarında geçerli — Bearer'lı GET dışı istek
+    # X-Requested-With'siz kapsamdaki uçta geçer, kapsam dışı uçta
+    # device_scope alır (eskiden bu uç 201 dönüyordu).
+    r = c2.post("/api/v1/health/heartbeat", json={"client_id": "Ali-PC"},
+                headers={"Authorization": f"Bearer {dev['token']}", "X-Group": "main"})
+    assert r.status_code == 200, r.text
     r = c2.post("/api/v1/sys/invites/bulk", json={"group": "main"},
                 headers={"Authorization": f"Bearer {dev['token']}"})
-    assert r.status_code == 201
+    assert r.status_code == 403
+    assert r.json()["code"] == "device_scope"
 
 
 def test_logout_clears_cookie_and_revokes(env, tmp_path):

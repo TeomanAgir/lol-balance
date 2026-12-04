@@ -203,7 +203,13 @@ def _has_session(client, headers) -> bool:
     auth = headers.get("authorization") or ""
     if auth.strip().lower().startswith("bearer ") and auth.split(" ", 1)[1].strip():
         return True
-    return client.cookies.get("lb_session") is not None
+    if "lb_session=" in (headers.get("cookie") or ""):
+        return True
+    # Kavanozdaki çerez Secure'dur: yalnız https taban adresli istemcide
+    # gönderilir (http istemcide kayan süre yenilemesiyle kavanoza düşen
+    # çerez isteğe eklenmez).
+    return (client.cookies.get("lb_session") is not None
+            and str(client.base_url).startswith("https"))
 
 
 def _approve_pending(response, group):
@@ -272,16 +278,52 @@ def ingest_auto_approve(request, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def explicit_cookie_keeps_jar(monkeypatch):
+    """İstek başına açıkça `Cookie` başlığı verilen (başka bir hesabın web
+    oturumuyla yapılan tek seferlik) istek, istemcinin çerez kavanozunu
+    DEĞİŞTİRMEZ: yanıttaki kayan süre `Set-Cookie`'si kavanozdaki oturumun
+    (ör. süper yöneticinin girişi) üzerine yazılmasın. Cihaz (Bearer)
+    oturumu çerez yazmadığından, cihazdan web oturumuna çevrilen testler
+    (2026-12-05) eski davranışlarını böylece korur. Yalnız testlerdedir."""
+    import httpx
+    from starlette.testclient import TestClient
+
+    original = TestClient.request
+
+    def wrapped(self, method, url, *args, **kwargs):
+        headers = kwargs.get("headers") or {}
+        if not any(str(k).lower() == "cookie" for k in headers):
+            return original(self, method, url, *args, **kwargs)
+        saved = httpx.Cookies(self.cookies)
+        try:
+            return original(self, method, url, *args, **kwargs)
+        finally:
+            self.cookies.clear()
+            self.cookies.update(saved)
+
+    monkeypatch.setattr(TestClient, "request", wrapped)
+    yield
+
+
 # GÖREV 39 (auth_contract §4): grup uçları oturum + X-Group ister. Testlerin
-# varsayılan kimliği: sistem yöneticisi bayraklı bir hesabın CİHAZ oturumu
-# (Bearer; çerez/X-Requested-With gerekmez). Sistem yöneticisi her grubun
-# üyesidir. Token yalnız test sabitidir.
-SYSADMIN_TOKEN = "pytest-sysadmin-device-token"
+# varsayılan kimliği: sistem yöneticisi bayraklı bir hesabın WEB oturumu
+# (çerez + X-Requested-With). Sistem yöneticisi her grubun üyesidir. Token
+# yalnız test sabitidir.
+# 2026-12-05 (auth_contract §3 "Cihaz oturumunun kapsamı"): cihaz (Bearer)
+# oturumu yalnız collector'ın altı ucunda geçerlidir; bu yüzden varsayılan
+# kimlik cihazdan WEB oturumuna çevrildi. Cihaz oturumu isteyen test
+# `install_session(..., kind="device")` + Bearer kullanır.
+SYSADMIN_TOKEN = "pytest-sysadmin-session-token"
+SESSION_COOKIE = "lb_session"
+XRW_HEADERS = {"X-Requested-With": "lol-balance"}
 
 
 def install_session(control_db_path, token: str = SYSADMIN_TOKEN, *,
-                    sysadmin: bool = True, puuids=(), email=None) -> int:
-    """control.db'ye (yoksa kurarak) hesap + cihaz oturumu yazar; hesap id'si.
+                    sysadmin: bool = True, puuids=(), email=None,
+                    kind: str = "device") -> int:
+    """control.db'ye (yoksa kurarak) hesap + oturum (`kind`: 'device' ya da
+    'web') yazar; hesap id'si.
 
     Aynı token zaten kuruluysa yeniden yazmaz (idempotent)."""
     from app.auth_deps import ensure_control_db
@@ -307,20 +349,53 @@ def install_session(control_db_path, token: str = SYSADMIN_TOKEN, *,
                              (account_id, puuid))
             conn.execute(
                 "INSERT INTO sessions (token_hash, account_id, kind, label, expires_at)"
-                " VALUES (?, ?, 'device', 'pytest', '9999-12-31 00:00:00')",
-                (accounts.token_hash(token), account_id),
+                " VALUES (?, ?, ?, 'pytest', '9999-12-31 00:00:00')",
+                (accounts.token_hash(token), account_id, kind),
             )
         return account_id
     finally:
         conn.close()
 
 
+def add_session(control_db_path, account_id: int, token: str, kind: str = "device") -> int:
+    """Var olan hesaba ek bir oturum (varsayılan cihaz) yazar; oturum id'si."""
+    from app.db import connect
+    from app.services import accounts
+
+    conn = connect(str(control_db_path))
+    try:
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO sessions (token_hash, account_id, kind, label, expires_at)"
+                " VALUES (?, ?, ?, 'pytest', '9999-12-31 00:00:00')",
+                (accounts.token_hash(token), account_id, kind),
+            )
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def bearer_headers(token: str, group: str | None = None) -> dict:
+    """Cihaz (collector) oturumu başlıkları: Bearer (+ X-Group)."""
+    headers = {"Authorization": f"Bearer {token}"}
+    if group is not None:
+        headers["X-Group"] = group
+    return headers
+
+
+def web_session_headers(token: str) -> dict:
+    """Web oturumu başlıkları: çerez + X-Requested-With (GET dışı istekler için
+    şart; GET'te zararsız)."""
+    return {"Cookie": f"{SESSION_COOKIE}={token}", **XRW_HEADERS}
+
+
 def session_headers(group: str = "main", token: str = SYSADMIN_TOKEN, **kw) -> dict:
-    """Etkin ayarların control.db'sine oturum kurar; Bearer + X-Group döner."""
+    """Etkin ayarların control.db'sine WEB oturumu kurar; çerez +
+    X-Requested-With + X-Group döner."""
     from app.config import get_settings
 
-    install_session(get_settings().control_db_path, token, **kw)
-    return {"Authorization": f"Bearer {token}", "X-Group": group}
+    install_session(get_settings().control_db_path, token, kind="web", **kw)
+    return {**web_session_headers(token), "X-Group": group}
 
 
 @pytest.fixture(autouse=True)
@@ -362,7 +437,7 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def client(db_path, monkeypatch):
-    """Varsayılan istemci: oturum (süper yönetici, Bearer) + `X-Group: main`
+    """Varsayılan istemci: oturum (süper yönetici, WEB çerezi) + `X-Group: main`
     (GÖREV 39: grup uçları oturum ister; X-API-Key yalnız collector'ın dört
     ucunda tek başına geçer).
 

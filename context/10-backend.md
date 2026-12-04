@@ -61,8 +61,17 @@ Yazma izni: yalnız `backend/` (ama `backend/rating/` rating worker'ınındır, 
   `passwords.py` (scrypt), `membership.py` (puuid ↔ grup okuma; `profile_ids` toplu çözüm),
   `mailer.py` (SMTP; testte sahte). Hız sınırı: `deps.FailureLimiter` (admin + hesap, ayrı sayaç).
 - Testler: `conftest.session_headers()` / `install_session()` (varsayılan `client` = sistem
-  yöneticisi Bearer + `X-Group: main`), `acct_helpers.py`, `test_accounts_*.py`,
+  yöneticisinin WEB oturumu: çerez + `X-Requested-With` + `X-Group: main` — 2026-12-05'ten beri;
+  cihaz oturumu isteyen test `install_session(..., kind="device")` + `bearer_headers()` kullanır),
+  `acct_helpers.py`, `test_accounts_*.py`,
   `test_group_resolution.py`. Taban 736 (2026-12-01); tam koşu Docker'da ~4 dk.
+- **Cihaz (collector) oturumunun kapsamı (2026-12-05, auth_contract §3):** cihaz (Bearer) oturumu
+  yalnız `auth_deps.DEVICE_SCOPE_ROUTES`'taki altı uçta geçerlidir; diğer her uçta `403 device_scope`.
+  VARSAYILAN-RET: yeni uç eklerken hiçbir şey yapmazsan cihaz oturumuna kapalıdır — collector'ın
+  çağıracağı yeni bir uç için listeye giriş + sözleşme güncellemesi gerekir (Teoman kararı).
+  Denetim TEK yerde: `optional_session`; oturum çözmeyen uçları uygulama seviyesindeki
+  `device_scope_guard` (main.py) kapsar. Uçlara tek tek "cihaz olmasın" denetimi EKLEME.
+  `test_device_scope.py` kayıtlı bütün rotaları tarar ve izinli listeyi birebir sabitler.
 - `routers/profiles.py`: sistem profili (auth_contract §6) — kartlar, birleşik maç geçmişi, maç detayı, vitrin; mevcut servisleri çağırır, grup DB'lerine yazmaz. Taban 759.
 - **GÖREV 40 (sağlamlaştırma) — yeni kimlik sınaması yazarken UYULACAK kalıplar:**
   - Hız sınırı: `auth_rate_guard`/`auth_failure` KALKTI. Her kimlik sınaması

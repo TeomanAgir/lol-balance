@@ -118,7 +118,7 @@ def test_missing_admin_key_does_not_block_anything(db_path, monkeypatch):
 def test_session_required_on_admin_endpoints(db_path, monkeypatch):
     """Oturum olmadan 401 — eski admin anahtarı header'ı hiçbir şey açmaz."""
     with _client(db_path, monkeypatch, admin_key="eski-anahtar") as c:
-        c.headers.pop("Authorization")
+        c.headers.pop("Cookie")
         for method, path in ADMIN_ENDPOINTS:
             r = c.request(method, path, headers={"X-Admin-Key": "eski-anahtar"})
             assert r.status_code == 401, (path, r.status_code)

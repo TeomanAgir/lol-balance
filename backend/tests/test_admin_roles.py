@@ -13,7 +13,7 @@ import pytest
 from acct_helpers import (API_KEY, G2_KEY, PW, XRW, account_app, accept, bootstrap_sysadmin,
                           data_dir, group_dump, group_headers, invite_token, make_invite,
                           second_client, seed_g2, seed_main)
-from conftest import install_session
+from conftest import install_session, web_session_headers
 
 MEMBER_TOKEN = "g41-member-token"      # puuid-01 → main id 2, g2 id 2 (admin DEĞİL)
 ADMIN_TOKEN = "g41-admin-token"        # puuid-02 → main id 3 (main'in admini)
@@ -21,8 +21,8 @@ G2_ADMIN_TOKEN = "g41-g2-admin-token"  # puuid-03 → main id 4, g2 id 4 (g2'nin
 OUTSIDER_TOKEN = "g41-outsider-token"  # hiçbir grupta oyuncusu yok
 
 
-def bearer(token: str, group: str = "main") -> dict:
-    return {"Authorization": f"Bearer {token}", "X-Group": group}
+def user_headers(token: str, group: str = "main") -> dict:
+    return {**web_session_headers(token), "X-Group": group}
 
 
 def grant(c, group: str, profile_id: int):
@@ -32,20 +32,21 @@ def grant(c, group: str, profile_id: int):
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     """main + g2 (aynı 10 puuid ikisinde de); c = süper yönetici (çerez).
-    Cihaz oturumlu üç üye + bir yabancı."""
+    Web oturumlu üç üye + bir yabancı (2026-12-05'e dek cihaz oturumuydu;
+    cihaz oturumu artık yalnız collector uçlarında geçerli)."""
     with account_app(monkeypatch, tmp_path, extra={"GROUP_G2_API_KEY": G2_KEY}) as c:
         seed_main(c, tmp_path)
         seed_g2(c)
         c.sys_id = bootstrap_sysadmin(c)
         control = data_dir(tmp_path) / "control.db"
         c.member_id = install_session(control, MEMBER_TOKEN, sysadmin=False,
-                                      puuids=("puuid-01",))
+                                      puuids=("puuid-01",), kind="web")
         c.admin_id = install_session(control, ADMIN_TOKEN, sysadmin=False,
-                                     puuids=("puuid-02",))
+                                     puuids=("puuid-02",), kind="web")
         c.g2_admin_id = install_session(control, G2_ADMIN_TOKEN, sysadmin=False,
-                                        puuids=("puuid-03",))
+                                        puuids=("puuid-03",), kind="web")
         c.outsider_id = install_session(control, OUTSIDER_TOKEN, sysadmin=False,
-                                        puuids=("baska-puuid",))
+                                        puuids=("baska-puuid",), kind="web")
         assert grant(c, "main", c.admin_id).status_code == 204
         assert grant(c, "g2", c.g2_admin_id).status_code == 204
         c.tmp = tmp_path
@@ -78,7 +79,7 @@ def _main_db(env):
 @pytest.mark.parametrize("method,path,body", ADMIN_CALLS)
 def test_non_admin_member_gets_403_and_nothing_changes(env, method, path, body):
     before = group_dump(_main_db(env))
-    r = env.request(method, path, json=body, headers=bearer(MEMBER_TOKEN))
+    r = env.request(method, path, json=body, headers=user_headers(MEMBER_TOKEN))
     assert r.status_code == 403, (path, r.status_code, r.text)
     assert r.json()["detail"] == "Bu işlem grup yöneticisine özeldir."
     assert group_dump(_main_db(env)) == before
@@ -87,7 +88,7 @@ def test_non_admin_member_gets_403_and_nothing_changes(env, method, path, body):
 @pytest.mark.parametrize("method,path,body", ADMIN_CALLS)
 def test_other_groups_admin_gets_403_here(env, method, path, body):
     """g2'nin admini main'in üyesidir ama admini değildir → 403."""
-    r = env.request(method, path, json=body, headers=bearer(G2_ADMIN_TOKEN, "main"))
+    r = env.request(method, path, json=body, headers=user_headers(G2_ADMIN_TOKEN, "main"))
     assert r.status_code == 403, (path, r.status_code, r.text)
 
 
@@ -97,7 +98,7 @@ def test_x_admin_key_header_is_ignored(env, method, path, body):
     from acct_helpers import ADMIN_KEY
 
     r = env.request(method, path, json=body,
-                    headers={**bearer(MEMBER_TOKEN), "X-Admin-Key": ADMIN_KEY})
+                    headers={**user_headers(MEMBER_TOKEN), "X-Admin-Key": ADMIN_KEY})
     assert r.status_code == 403
 
 
@@ -118,18 +119,18 @@ SAFE_ADMIN_CALLS = [
 
 @pytest.mark.parametrize("who", ["admin", "sysadmin"])
 def test_group_admin_and_sysadmin_pass(env, who):
-    headers = bearer(ADMIN_TOKEN) if who == "admin" else group_headers("main")
+    headers = user_headers(ADMIN_TOKEN) if who == "admin" else group_headers("main")
     for method, path, body, expected in SAFE_ADMIN_CALLS:
         r = env.request(method, path, json=body, headers=headers)
         assert r.status_code == expected, (who, path, r.status_code, r.text)
 
 
 def test_group_admin_works_in_own_group_only(env):
-    assert env.get("/api/v1/admin/ping", headers=bearer(G2_ADMIN_TOKEN, "g2")).status_code == 204
-    assert env.get("/api/v1/admin/ping", headers=bearer(G2_ADMIN_TOKEN, "main")).status_code == 403
-    assert env.get("/api/v1/admin/ping", headers=bearer(ADMIN_TOKEN, "main")).status_code == 204
+    assert env.get("/api/v1/admin/ping", headers=user_headers(G2_ADMIN_TOKEN, "g2")).status_code == 204
+    assert env.get("/api/v1/admin/ping", headers=user_headers(G2_ADMIN_TOKEN, "main")).status_code == 403
+    assert env.get("/api/v1/admin/ping", headers=user_headers(ADMIN_TOKEN, "main")).status_code == 204
     # main'in admini g2'nin üyesi ama orada admin değil.
-    assert env.get("/api/v1/admin/ping", headers=bearer(ADMIN_TOKEN, "g2")).status_code == 403
+    assert env.get("/api/v1/admin/ping", headers=user_headers(ADMIN_TOKEN, "g2")).status_code == 403
 
 
 def test_sysadmin_is_admin_in_every_group(env):
@@ -146,10 +147,10 @@ def test_admin_endpoints_without_session_or_with_key_only_are_401(env):
 
 
 def test_revoking_admin_takes_effect_immediately(env):
-    assert env.get("/api/v1/admin/ping", headers=bearer(ADMIN_TOKEN)).status_code == 204
+    assert env.get("/api/v1/admin/ping", headers=user_headers(ADMIN_TOKEN)).status_code == 204
     r = env.delete(f"/api/v1/sys/groups/main/admins/{env.admin_id}", headers=XRW)
     assert r.status_code == 204
-    assert env.get("/api/v1/admin/ping", headers=bearer(ADMIN_TOKEN)).status_code == 403
+    assert env.get("/api/v1/admin/ping", headers=user_headers(ADMIN_TOKEN)).status_code == 403
     # İdempotent: admin olmayanı kaldırmak da 204.
     r = env.delete(f"/api/v1/sys/groups/main/admins/{env.admin_id}", headers=XRW)
     assert r.status_code == 204
@@ -159,10 +160,10 @@ def test_positions_and_items_are_admin_only_now(env):
     """GÖREV 41: üye (ve anahtar) artık rol/eşya düzeltemez."""
     for path, body in (("/api/v1/matches/1/positions", {"positions": {"1": "TOP"}}),
                        ("/api/v1/matches/1/items", {"items": {"1": [3031]}})):
-        assert env.put(path, json=body, headers=bearer(MEMBER_TOKEN)).status_code == 403
+        assert env.put(path, json=body, headers=user_headers(MEMBER_TOKEN)).status_code == 403
         anon = second_client(env)
         assert anon.put(path, json=body, headers={"X-API-Key": API_KEY}).status_code == 401
-        assert env.put(path, json=body, headers=bearer(ADMIN_TOKEN)).status_code == 200
+        assert env.put(path, json=body, headers=user_headers(ADMIN_TOKEN)).status_code == 200
 
 
 # ── Atama kuralları ────────────────────────────────────────────────────────
@@ -194,13 +195,13 @@ def test_grant_and_group_endpoints_are_sysadmin_only(env):
         ("POST", "/api/v1/sys/ban-requests/1/dismiss", None),
     ):
         # Grup admini bile süper yönetici değildir.
-        r = env.request(method, path, json=body, headers=bearer(ADMIN_TOKEN))
+        r = env.request(method, path, json=body, headers=user_headers(ADMIN_TOKEN))
         assert r.status_code == 403, (path, r.status_code)
 
 
 def test_me_is_admin_flags(env):
     def flags(token):
-        me = env.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
+        me = env.get("/api/v1/auth/me", headers=web_session_headers(token)).json()
         return [(g["name"], g["is_admin"]) for g in me["groups"]]
 
     assert flags(MEMBER_TOKEN) == [("main", False), ("g2", False)]
@@ -269,10 +270,10 @@ def test_key_closed_is_401_everywhere_in_that_group_only(env):
         assert r.status_code == 401, (path, r.status_code)
         assert r.json()["detail"] == "Bu grupta API anahtarı kapalı; hesabınızla giriş yapın."
     # Oturumla birlikte gönderilen kapalı anahtar da geçersizdir.
-    r = env.get("/api/v1/players", headers={**bearer(MEMBER_TOKEN), "X-API-Key": API_KEY})
+    r = env.get("/api/v1/players", headers={**user_headers(MEMBER_TOKEN), "X-API-Key": API_KEY})
     assert r.status_code == 401
     # Oturum yolu etkilenmez.
-    assert env.get("/api/v1/players", headers=bearer(MEMBER_TOKEN)).status_code == 200
+    assert env.get("/api/v1/players", headers=user_headers(MEMBER_TOKEN)).status_code == 200
     # Diğer grubun anahtarı açık kalır.
     for method, path, body in KEY_CALLS:
         r = _key_call(anon, method, path, body, G2_KEY, game="g2-open")

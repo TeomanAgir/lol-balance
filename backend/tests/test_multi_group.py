@@ -24,7 +24,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, SYSADMIN_TOKEN, install_session, make_role_payload
+from conftest import (ADMIN_KEY, API_KEY, SYSADMIN_TOKEN, install_session, make_role_payload,
+                      web_session_headers)
 from test_meta_api import CHAMPIONS_JSON, SEED_COUNTERS, SEED_TIERS, VENDORED, FakeNet
 
 from app.db import MIGRATIONS_DIR
@@ -34,7 +35,7 @@ B_KEY = "group-b-test-key"
 B_ADMIN = "group-b-admin-test-key"
 C_KEY = "group-c-test-key"
 
-SESSION = {"Authorization": f"Bearer {SYSADMIN_TOKEN}"}
+SESSION = web_session_headers(SYSADMIN_TOKEN)
 A = {**SESSION, "X-Group": "main"}
 B = {**SESSION, "X-Group": "b"}
 C = {**SESSION, "X-Group": "c"}
@@ -80,7 +81,7 @@ def _app(monkeypatch, tmp_path, extra=None, webui_dir=None, drop=(), session=Tru
     try:
         with TestClient(create_app()) as c:
             if session:
-                install_session(get_settings().control_db_path)
+                install_session(get_settings().control_db_path, kind="web")
             yield c
     finally:
         get_settings.cache_clear()
@@ -211,10 +212,10 @@ def _b_admin(mg) -> dict:
     payload = make_role_payload("C-shared-b")
     _ingest(mg, B, payload)
     account = install_session(get_settings().control_db_path, B_ADMIN_TOKEN,
-                              sysadmin=False, puuids=("puuid-01",))
+                              sysadmin=False, puuids=("puuid-01",), kind="web")
     r = mg.put(f"/api/v1/sys/groups/b/admins/{account}", headers=SESSION)
     assert r.status_code == 204, r.text
-    return {"Authorization": f"Bearer {B_ADMIN_TOKEN}"}
+    return web_session_headers(B_ADMIN_TOKEN)
 
 
 def test_c_admin_role_bound_to_group(mg):

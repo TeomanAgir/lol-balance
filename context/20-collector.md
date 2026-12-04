@@ -92,6 +92,13 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
 - Anahtar modundan kalan outbox hesap modunda gönderilir (`groups._flush_legacy`; MIN_KNOWN tek
   grupta da uygulanır; eşleşmeyen kayıt silinmez).
 - `backfill-positions` / `backfill-items` pencerede yok (uçlar admin rolü ister); CLI'da durur.
+- **Cihaz oturumunun kapsamı (backend, 2026-12-05 — auth_contract §3):** collector'ın Bearer
+  token'ı yalnız şu uçlarda geçerlidir: `POST /ingest/match`, `POST /health/heartbeat`,
+  `GET /players`, `GET /auth/me`, `GET /auth/sessions` (yalnız kendi kaydı), `DELETE
+  /auth/sessions/{id}` (yalnız kendi oturumu). Başka her uç `403` + `code: "device_scope"`.
+  Collector'a yeni bir backend çağrısı eklenecekse ÖNCE sözleşme + backend listesi güncellenir
+  (orkestratöre yaz). Sonuç: `backfill-positions` / `backfill-items` CLI araçları artık hiçbir
+  kimlikle çalışmaz (`GET /matches` + `PUT` kapsam dışı) — kod duruyor, kaldırılması ayrı karar.
 
 ## Tarama dayanıklılığı (2026-12-03 düzeltmesi)
 - **Tek maç taramayı ASLA kesmez.** Gönderim döngüsü taramanın SONUNDADIR; taramadan sızan tek

@@ -9,13 +9,14 @@ import sqlite3
 from contextlib import contextmanager
 
 import pytest
-from conftest import ADMIN_KEY, API_KEY, SYSADMIN_TOKEN, install_session, make_role_payload
+from conftest import (ADMIN_KEY, API_KEY, SYSADMIN_TOKEN, install_session, make_role_payload,
+                      web_session_headers)
 
 B_KEY = "phf-b-test-key"
 B_ADMIN = "phf-b-admin-key"
 VIEWER_TOKEN = "phf-viewer-device-token"
-SYS = {"Authorization": f"Bearer {SYSADMIN_TOKEN}"}
-VIEWER = {"Authorization": f"Bearer {VIEWER_TOKEN}"}
+SYS = web_session_headers(SYSADMIN_TOKEN)
+VIEWER = web_session_headers(VIEWER_TOKEN)
 A_SYS = {**SYS, "X-Group": "main", "X-Admin-Key": ADMIN_KEY}
 B_SYS = {**SYS, "X-Group": "b", "X-Admin-Key": B_ADMIN}
 
@@ -114,7 +115,7 @@ def env(monkeypatch, tmp_path):
 
     with _app(monkeypatch, tmp_path) as c:
         control = get_settings().control_db_path
-        install_session(control, SYSADMIN_TOKEN)
+        install_session(control, SYSADMIN_TOKEN, kind="web")
         ids = {}
         ids["A1"] = _ingest(c, API_KEY, _a("A-1", "2026-08-11T20:00:00Z",
                                            stats={"kills": 7, "deaths": 2, "assists": 9}))
@@ -149,9 +150,9 @@ def env(monkeypatch, tmp_path):
         assert c.post("/api/v1/admin/replay", headers=A_SYS).status_code == 200
         c.owner_id = install_session(control, "phf-owner-token", sysadmin=False,
                                      puuids=(OWNER_MAIN_PUUID, OWNER_B_PUUID),
-                                     email="sahip@example.test")
+                                     email="sahip@example.test", kind="web")
         install_session(control, VIEWER_TOKEN, sysadmin=False, puuids=("kimse",),
-                        email="izleyen@example.test")
+                        email="izleyen@example.test", kind="web")
         c.ids = ids
         yield c
 

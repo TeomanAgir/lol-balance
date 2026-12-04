@@ -13,7 +13,7 @@ import threading
 import pytest
 from acct_helpers import (API_KEY, G2_KEY, XRW, account_app, bootstrap_sysadmin, control_rows,
                           data_dir, group_dump)
-from conftest import install_session, make_payload, make_role_payload
+from conftest import install_session, make_payload, make_role_payload, web_session_headers
 
 pytestmark = pytest.mark.raw_ingest
 
@@ -25,8 +25,8 @@ MATCH_TABLES = ("players", "matches", "match_participants", "rating_history",
                 "role_rating_history", "roulette_sessions", "roulette_assignments")
 
 
-def bearer(token, group="main"):
-    return {"Authorization": f"Bearer {token}", "X-Group": group}
+def user_headers(token, group="main"):
+    return {**web_session_headers(token), "X-Group": group}
 
 
 def _main_db(c):
@@ -76,10 +76,12 @@ def env(monkeypatch, tmp_path):
         seed(c, make_role_payload("base-1", played_at="2026-08-10T20:00:00Z"))
         c.sys_id = bootstrap_sysadmin(c)
         control = data_dir(tmp_path) / "control.db"
-        c.member_id = install_session(control, MEMBER, sysadmin=False, puuids=("puuid-01",))
-        c.admin_id = install_session(control, ADMIN, sysadmin=False, puuids=("puuid-02",))
+        c.member_id = install_session(control, MEMBER, sysadmin=False, puuids=("puuid-01",),
+                                      kind="web")
+        c.admin_id = install_session(control, ADMIN, sysadmin=False, puuids=("puuid-02",),
+                                     kind="web")
         c.outsider_id = install_session(control, OUTSIDER, sysadmin=False,
-                                        puuids=("yeni-puuid",))
+                                        puuids=("yeni-puuid",), kind="web")
         assert c.put(f"/api/v1/sys/groups/main/admins/{c.admin_id}",
                      headers=XRW).status_code == 204
         yield c
@@ -89,7 +91,7 @@ def env(monkeypatch, tmp_path):
 
 def test_member_submission_is_pending_and_touches_no_match_table(env):
     before = match_tables(env)
-    r = env.post(INGEST, json=new_player_payload(), headers=bearer(MEMBER))
+    r = env.post(INGEST, json=new_player_payload(), headers=user_headers(MEMBER))
     assert r.status_code == 201, r.text
     body = r.json()
     assert body == {"match_id": None, "duplicate": False, "status": "pending",
@@ -117,7 +119,7 @@ def test_sender_must_be_in_match_no_exception(env, token):
     if token == "sys":
         r = env.post(INGEST, json=payload, headers={"X-Group": "main", **XRW})
     else:
-        r = env.post(INGEST, json=payload, headers=bearer(token))
+        r = env.post(INGEST, json=payload, headers=user_headers(token))
         assert r.status_code == 403  # yabancı: önce üyelik
         return
     assert r.status_code == 403
@@ -129,11 +131,11 @@ def test_invalid_body_writes_nothing(env):
     before = group_dump(_main_db(env))
     bad = make_role_payload("bad-1")
     bad["participants"] = bad["participants"][:9]
-    assert env.post(INGEST, json=bad, headers=bearer(MEMBER)).status_code == 422
+    assert env.post(INGEST, json=bad, headers=user_headers(MEMBER)).status_code == 422
     unknown = make_role_payload("bad-2")
     unknown["participants"][5] = {**unknown["participants"][5], "puuid": None,
                                   "player_id": 999}
-    r = env.post(INGEST, json=unknown, headers=bearer(MEMBER))
+    r = env.post(INGEST, json=unknown, headers=user_headers(MEMBER))
     assert r.status_code == 422 and "999" in r.json()["detail"]
     assert group_dump(_main_db(env)) == before
 
@@ -154,11 +156,11 @@ def test_key_path_always_pending_without_sender(env):
 
 def test_admin_submission_is_auto_approved(env):
     r = env.post(INGEST, json=make_role_payload("adm-1", played_at="2026-08-11T20:00:00Z"),
-                 headers=bearer(ADMIN))
+                 headers=user_headers(ADMIN))
     assert r.status_code == 201
     body = r.json()
     assert body["status"] == "approved" and body["match_id"] is not None
-    detail = env.get(f"/api/v1/submissions/{body['submission_id']}", headers=bearer(MEMBER))
+    detail = env.get(f"/api/v1/submissions/{body['submission_id']}", headers=user_headers(MEMBER))
     assert detail.json() == {"state": "approved", "match_id": body["match_id"]}
     conn = sqlite3.connect(_main_db(env))
     try:
@@ -170,8 +172,8 @@ def test_admin_submission_is_auto_approved(env):
 
 def test_admin_duplicate_approves_pending_but_not_rejected(env):
     payload = make_role_payload("dup-1", played_at="2026-08-11T20:00:00Z")
-    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
-    r = env.post(INGEST, json=payload, headers=bearer(ADMIN))
+    sid = env.post(INGEST, json=payload, headers=user_headers(MEMBER)).json()["submission_id"]
+    r = env.post(INGEST, json=payload, headers=user_headers(ADMIN))
     assert r.status_code == 200
     assert r.json()["status"] == "approved" and r.json()["match_id"] is not None
     senders = env.get(f"/api/v1/admin/submissions?state=pending",
@@ -185,10 +187,10 @@ def test_admin_duplicate_approves_pending_but_not_rejected(env):
         conn.close()
 
     payload2 = make_role_payload("dup-2", played_at="2026-08-12T20:00:00Z")
-    sid2 = env.post(INGEST, json=payload2, headers=bearer(MEMBER)).json()["submission_id"]
+    sid2 = env.post(INGEST, json=payload2, headers=user_headers(MEMBER)).json()["submission_id"]
     assert env.post(f"/api/v1/admin/submissions/{sid2}/reject",
-                    headers=bearer(ADMIN)).status_code == 204
-    r = env.post(INGEST, json=payload2, headers=bearer(ADMIN))
+                    headers=user_headers(ADMIN)).status_code == 204
+    r = env.post(INGEST, json=payload2, headers=user_headers(ADMIN))
     assert r.json() == {"match_id": None, "duplicate": True, "status": "rejected",
                         "submission_id": sid2}
 
@@ -198,12 +200,12 @@ def test_submit_ban_blocks_submission(env):
                                            "reason": "x"}, headers=XRW)
     assert r.status_code == 201
     before = group_dump(_main_db(env))
-    r = env.post(INGEST, json=make_role_payload("ban-1"), headers=bearer(MEMBER))
+    r = env.post(INGEST, json=make_role_payload("ban-1"), headers=user_headers(MEMBER))
     assert r.status_code == 403
     assert r.json()["detail"] == "Bu hesabın maç göndermesi engellendi."
     assert group_dump(_main_db(env)) == before
     # Diğer her şey çalışır.
-    assert env.get("/api/v1/players", headers=bearer(MEMBER)).status_code == 200
+    assert env.get("/api/v1/players", headers=user_headers(MEMBER)).status_code == 200
 
 
 def test_pre_g41_match_duplicate_is_approved_without_sender(env):
@@ -215,7 +217,7 @@ def test_pre_g41_match_duplicate_is_approved_without_sender(env):
                             ).fetchone()[0]
     conn.close()
     r = env.post(INGEST, json=make_role_payload("base-1", played_at="2026-08-10T20:00:00Z"),
-                 headers=bearer(MEMBER))
+                 headers=user_headers(MEMBER))
     assert r.status_code == 200
     assert r.json() == {"match_id": match_id, "duplicate": True, "status": "approved",
                         "submission_id": None}
@@ -278,13 +280,13 @@ def test_preview_shape_and_no_side_effects(env):
     before = group_dump(_main_db(env))
     # Sıra-dışı (base-1'den önce) + yeni oyuncu + Riot adı değişimi.
     payload = new_player_payload("prev-1", played_at="2026-08-01T20:00:00Z")
-    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
+    sid = env.post(INGEST, json=payload, headers=user_headers(MEMBER)).json()["submission_id"]
     after = group_dump(_main_db(env))
     changed = {t for (t, rows), (_t, old) in zip(after, before) if rows != old}
     assert changed == {"ingest_events", "submissions", "submission_senders"}
 
-    preview = env.get(f"/api/v1/submissions/{sid}", headers=bearer(MEMBER)).json()
-    match = env.get("/api/v1/matches/1", headers=bearer(MEMBER)).json()
+    preview = env.get(f"/api/v1/submissions/{sid}", headers=user_headers(MEMBER)).json()
+    match = env.get("/api/v1/matches/1", headers=user_headers(MEMBER)).json()
     assert set(preview) == set(match) | {"submission_id", "senders"}
     assert preview["id"] is None and preview["status"] == "pending"
     assert preview["submission_id"] == sid and preview["senders"] is None
@@ -298,7 +300,7 @@ def test_preview_shape_and_no_side_effects(env):
     assert [(p["player_id"], p["display_name"]) for p in new] == [(None, "Yeni")]
     p1 = next(p for p in parts if p["player_id"] == 2)
     assert p1["display_name"] == "Player1"  # onaydan önce eski ad
-    admin_list = env.get("/api/v1/admin/submissions", headers=bearer(ADMIN)).json()
+    admin_list = env.get("/api/v1/admin/submissions", headers=user_headers(ADMIN)).json()
     assert admin_list[0]["new_players"] == [{"riot_id": "Yeni#TR1", "display_name": "Yeni"}]
     assert admin_list[0]["preview"] == {k: v for k, v in preview.items() if k != "senders"}
 
@@ -319,66 +321,66 @@ def test_pending_and_rejected_change_nothing_visible(env):
 
     def snapshot():
         out = [env.request(m, p, json=b, headers={**sys_h, **XRW}).json() for m, p, b in reads]
-        me = env.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {OUTSIDER}"})
+        me = env.get("/api/v1/auth/me", headers=web_session_headers(OUTSIDER))
         out.append(me.json()["groups"])
-        out.append(env.get("/api/v1/players", headers=bearer(OUTSIDER)).status_code)
+        out.append(env.get("/api/v1/players", headers=user_headers(OUTSIDER)).status_code)
         return out
 
     before, tables = snapshot(), match_tables(env)
     assert before[-2] == [] and before[-1] == 403
     sid = env.post(INGEST, json=new_player_payload("hide-1"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
+                   headers=user_headers(MEMBER)).json()["submission_id"]
     assert snapshot() == before and match_tables(env) == tables
     assert env.post(f"/api/v1/admin/submissions/{sid}/reject",
-                    headers=bearer(ADMIN)).status_code == 204
+                    headers=user_headers(ADMIN)).status_code == 204
     assert snapshot() == before and match_tables(env) == tables
     # Onaylanınca: yeni oyuncu açılır, ad tazelenir, üyelik doğar.
     assert env.post(f"/api/v1/admin/submissions/{sid}/approve",
-                    headers=bearer(ADMIN)).status_code == 200
+                    headers=user_headers(ADMIN)).status_code == 200
     names = {p["puuid"]: p["display_name"] for p in env.get("/api/v1/players",
                                                              headers=sys_h).json()}
     assert names["yeni-puuid"] == "Yeni" and names["puuid-01"] == "Degisti"
-    assert env.get("/api/v1/players", headers=bearer(OUTSIDER)).status_code == 200
+    assert env.get("/api/v1/players", headers=user_headers(OUTSIDER)).status_code == 200
 
 
 # ── Uçlar ve görünürlük (§4.4/§4.6) ────────────────────────────────────────
 
 def test_list_matches_include_pending(env):
-    plain = env.get("/api/v1/matches", headers=bearer(MEMBER)).json()
+    plain = env.get("/api/v1/matches", headers=user_headers(MEMBER)).json()
     sid = env.post(INGEST, json=new_player_payload("list-1", played_at="2026-08-15T20:00:00Z"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
+                   headers=user_headers(MEMBER)).json()["submission_id"]
     old = env.post(INGEST, json=make_role_payload("list-0", played_at="2026-08-01T20:00:00Z"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
+                   headers=user_headers(MEMBER)).json()["submission_id"]
     # Parametresiz yanıt birebir aynı (eski collector'lar).
-    assert env.get("/api/v1/matches", headers=bearer(MEMBER)).json() == plain
+    assert env.get("/api/v1/matches", headers=user_headers(MEMBER)).json() == plain
     from fastapi.testclient import TestClient
 
     assert TestClient(env.app).get("/api/v1/matches",
                                    headers={"X-API-Key": API_KEY}).json() == plain
-    merged = env.get("/api/v1/matches?include_pending=1", headers=bearer(MEMBER)).json()
+    merged = env.get("/api/v1/matches?include_pending=1", headers=user_headers(MEMBER)).json()
     assert [(m["id"], m["status"], m.get("submission_id")) for m in merged] == [
         (None, "pending", sid), (1, "valid", None), (None, "pending", old)]
     assert env.get("/api/v1/matches?include_pending=1&limit=1",
-                   headers=bearer(MEMBER)).json()[0]["submission_id"] == sid
+                   headers=user_headers(MEMBER)).json()[0]["submission_id"] == sid
     # Reddedilen listeden kaybolur.
-    env.post(f"/api/v1/admin/submissions/{sid}/reject", headers=bearer(ADMIN))
-    merged = env.get("/api/v1/matches?include_pending=1", headers=bearer(MEMBER)).json()
+    env.post(f"/api/v1/admin/submissions/{sid}/reject", headers=user_headers(ADMIN))
+    merged = env.get("/api/v1/matches?include_pending=1", headers=user_headers(MEMBER)).json()
     assert [m["submission_id"] for m in merged if m["id"] is None] == [old]
 
 
 def test_submission_detail_visibility(env):
     sid = env.post(INGEST, json=make_role_payload("vis-1", played_at="2026-08-11T20:00:00Z"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
-    admin = env.get(f"/api/v1/submissions/{sid}", headers=bearer(ADMIN)).json()
+                   headers=user_headers(MEMBER)).json()["submission_id"]
+    admin = env.get(f"/api/v1/submissions/{sid}", headers=user_headers(ADMIN)).json()
     assert [(s["puuid"], s["display_name"], s["profile_id"]) for s in admin["senders"]] == [
         ("puuid-01", "Player1", env.member_id)]
     assert "@" not in json.dumps(admin)
-    assert env.get(f"/api/v1/submissions/{sid}", headers=bearer(MEMBER)).json()["senders"] is None
-    env.post(f"/api/v1/admin/submissions/{sid}/reject", headers=bearer(ADMIN))
-    assert env.get(f"/api/v1/submissions/{sid}", headers=bearer(MEMBER)).status_code == 404
-    r = env.get(f"/api/v1/submissions/{sid}", headers=bearer(ADMIN))
+    assert env.get(f"/api/v1/submissions/{sid}", headers=user_headers(MEMBER)).json()["senders"] is None
+    env.post(f"/api/v1/admin/submissions/{sid}/reject", headers=user_headers(ADMIN))
+    assert env.get(f"/api/v1/submissions/{sid}", headers=user_headers(MEMBER)).status_code == 404
+    r = env.get(f"/api/v1/submissions/{sid}", headers=user_headers(ADMIN))
     assert r.status_code == 200 and r.json()["status"] == "rejected"
-    assert env.get("/api/v1/submissions/999", headers=bearer(ADMIN)).status_code == 404
+    assert env.get("/api/v1/submissions/999", headers=user_headers(ADMIN)).status_code == 404
     # Anahtar bu uçlarda geçmez.
     from fastapi.testclient import TestClient
 
@@ -389,7 +391,7 @@ def test_submission_detail_visibility(env):
 
 def test_admin_submission_endpoints_are_admin_only(env):
     sid = env.post(INGEST, json=make_role_payload("adm-only"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
+                   headers=user_headers(MEMBER)).json()["submission_id"]
     for method, path, body in (
         ("GET", "/api/v1/admin/submissions", None),
         ("GET", "/api/v1/admin/submissions?state=rejected", None),
@@ -398,10 +400,10 @@ def test_admin_submission_endpoints_are_admin_only(env):
         ("POST", f"/api/v1/admin/submissions/{sid}/reject", None),
     ):
         assert env.request(method, path, json=body,
-                           headers=bearer(MEMBER)).status_code == 403, path
+                           headers=user_headers(MEMBER)).status_code == 403, path
     assert env.get("/api/v1/admin/submissions?state=approved",
-                   headers=bearer(ADMIN)).status_code == 422
-    rows = env.get("/api/v1/admin/submissions", headers=bearer(ADMIN)).json()
+                   headers=user_headers(ADMIN)).status_code == 422
+    rows = env.get("/api/v1/admin/submissions", headers=user_headers(ADMIN)).json()
     assert set(rows[0]) == {"submission_id", "state", "played_at", "created_at",
                             "decided_at", "via_key", "auto_approved", "senders",
                             "new_players", "preview"}
@@ -409,8 +411,8 @@ def test_admin_submission_endpoints_are_admin_only(env):
 
 def test_state_transitions(env):
     sid = env.post(INGEST, json=make_role_payload("st-1", played_at="2026-08-11T20:00:00Z"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
-    h = bearer(ADMIN)
+                   headers=user_headers(MEMBER)).json()["submission_id"]
+    h = user_headers(ADMIN)
     assert env.post(f"/api/v1/admin/submissions/{sid}/reject", headers=h).status_code == 204
     assert env.post(f"/api/v1/admin/submissions/{sid}/reject", headers=h).status_code == 409
     r = env.post(f"/api/v1/admin/submissions/{sid}/approve", headers=h)  # rejected → approved
@@ -424,17 +426,17 @@ def test_state_transitions(env):
     assert env.post("/api/v1/admin/submissions/999/approve", headers=h).status_code == 404
     # Reddedilip yeniden gönderilen maç kendiliğinden canlanmaz.
     sid2 = env.post(INGEST, json=make_role_payload("st-2"),
-                    headers=bearer(MEMBER)).json()["submission_id"]
+                    headers=user_headers(MEMBER)).json()["submission_id"]
     env.post(f"/api/v1/admin/submissions/{sid2}/reject", headers=h)
-    r = env.post(INGEST, json=make_role_payload("st-2"), headers=bearer(MEMBER))
+    r = env.post(INGEST, json=make_role_payload("st-2"), headers=user_headers(MEMBER))
     assert r.json()["status"] == "rejected" and r.json()["match_id"] is None
 
 
 def test_positions_correction_before_approval(env):
     payload = new_player_payload("pos-1", played_at="2026-08-11T20:00:00Z")
-    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
+    sid = env.post(INGEST, json=payload, headers=user_headers(MEMBER)).json()["submission_id"]
     before = match_tables(env)
-    h = bearer(ADMIN)
+    h = user_headers(ADMIN)
     # Mevcut oyuncu id'siyle ve yeni oyuncunun puuid'iyle.
     r = env.put(f"/api/v1/admin/submissions/{sid}/positions",
                 json={"positions": {"2": "UTILITY", "yeni-puuid": "TOP"}}, headers=h)
@@ -462,13 +464,13 @@ def test_positions_correction_before_approval(env):
 def test_name_refreshed_only_on_approval(env):
     def name():
         return next(p["display_name"] for p in env.get("/api/v1/players",
-                    headers=bearer(ADMIN)).json() if p["puuid"] == "puuid-01")
+                    headers=user_headers(ADMIN)).json() if p["puuid"] == "puuid-01")
 
-    sid = env.post(INGEST, json=new_player_payload("nm-1"), headers=bearer(MEMBER)).json()[
+    sid = env.post(INGEST, json=new_player_payload("nm-1"), headers=user_headers(MEMBER)).json()[
         "submission_id"]
-    env.post(INGEST, json=new_player_payload("nm-1"), headers=bearer(MEMBER))  # duplicate
+    env.post(INGEST, json=new_player_payload("nm-1"), headers=user_headers(MEMBER))  # duplicate
     assert name() == "Player1"
-    env.post(f"/api/v1/admin/submissions/{sid}/approve", headers=bearer(ADMIN))
+    env.post(f"/api/v1/admin/submissions/{sid}/approve", headers=user_headers(ADMIN))
     assert name() == "Degisti"
 
 
@@ -480,10 +482,10 @@ def test_approval_order_does_not_change_result(env):
     sids = {}
     for g, at, w in games:
         sids[g] = env.post(INGEST, json=make_role_payload(g, played_at=at, winner_team=w),
-                           headers=bearer(MEMBER)).json()["submission_id"]
+                           headers=user_headers(MEMBER)).json()["submission_id"]
     for g in ("o3", "o1", "o2"):
         assert env.post(f"/api/v1/admin/submissions/{sids[g]}/approve",
-                        headers=bearer(ADMIN)).status_code == 200
+                        headers=user_headers(ADMIN)).status_code == 200
 
     def snap():
         conn = sqlite3.connect(_main_db(env))
@@ -497,7 +499,7 @@ def test_approval_order_does_not_change_result(env):
             conn.close()
 
     approved = snap()
-    assert env.post("/api/v1/admin/replay", headers=bearer(ADMIN)).status_code == 200
+    assert env.post("/api/v1/admin/replay", headers=user_headers(ADMIN)).status_code == 200
     assert snap() == approved
 
 
@@ -505,16 +507,16 @@ def test_approval_order_does_not_change_result(env):
 
 def test_submission_audit_and_overview_counts(env):
     sid = env.post(INGEST, json=make_role_payload("au-1", played_at="2026-08-11T20:00:00Z"),
-                   headers=bearer(MEMBER)).json()["submission_id"]
+                   headers=user_headers(MEMBER)).json()["submission_id"]
     key_sid = key_submit(env, make_role_payload("au-2")).json()["submission_id"]
     env.put(f"/api/v1/admin/submissions/{sid}/positions",
-            json={"positions": {"2": "TOP"}}, headers=bearer(ADMIN))
-    env.post(f"/api/v1/admin/submissions/{sid}/approve", headers=bearer(ADMIN))
-    rej = env.post(INGEST, json=make_role_payload("au-3"), headers=bearer(MEMBER)).json()[
+            json={"positions": {"2": "TOP"}}, headers=user_headers(ADMIN))
+    env.post(f"/api/v1/admin/submissions/{sid}/approve", headers=user_headers(ADMIN))
+    rej = env.post(INGEST, json=make_role_payload("au-3"), headers=user_headers(MEMBER)).json()[
         "submission_id"]
-    env.post(f"/api/v1/admin/submissions/{rej}/reject", headers=bearer(ADMIN))
+    env.post(f"/api/v1/admin/submissions/{rej}/reject", headers=user_headers(ADMIN))
     auto = env.post(INGEST, json=make_role_payload("au-4", played_at="2026-08-14T20:00:00Z"),
-                    headers=bearer(ADMIN)).json()["submission_id"]
+                    headers=user_headers(ADMIN)).json()["submission_id"]
 
     rows = control_rows(env.tmp, "SELECT action, actor_id, group_name, target FROM audit_log"
                         " WHERE action LIKE 'submission.%' ORDER BY id")
@@ -543,9 +545,9 @@ def _expected_puuids(payload):
 def test_preview_participants_carry_puuid_and_key_positions_by_it(env):
     payload = new_player_payload("pu-1", played_at="2026-08-11T20:00:00Z")
     payload["participants"][4] = {**payload["participants"][4], "puuid": None, "player_id": 5}
-    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
+    sid = env.post(INGEST, json=payload, headers=user_headers(MEMBER)).json()["submission_id"]
     expected = _expected_puuids(payload)
-    h = bearer(ADMIN)
+    h = user_headers(ADMIN)
     detail = env.get(f"/api/v1/submissions/{sid}", headers=h).json()
     assert [p["puuid"] for p in detail["participants"]] == expected
     assert None in expected  # gövdede puuid'siz katılımcı → null
@@ -571,7 +573,7 @@ def test_preview_participants_carry_puuid_and_key_positions_by_it(env):
 
 def test_legacy_preview_without_puuid_is_filled_on_read(env):
     payload = new_player_payload("pu-old", played_at="2026-08-11T20:00:00Z")
-    sid = env.post(INGEST, json=payload, headers=bearer(MEMBER)).json()["submission_id"]
+    sid = env.post(INGEST, json=payload, headers=user_headers(MEMBER)).json()["submission_id"]
     conn = sqlite3.connect(_main_db(env))
     with conn:  # dilim D öncesi saklanmış önizlemeyi taklit et
         doc = json.loads(conn.execute("SELECT preview_json FROM submissions WHERE id = ?",
@@ -582,7 +584,7 @@ def test_legacy_preview_without_puuid_is_filled_on_read(env):
                      (json.dumps(doc), sid))
     conn.close()
     expected = _expected_puuids(payload)
-    h = bearer(ADMIN)
+    h = user_headers(ADMIN)
     for preview in (
         env.get(f"/api/v1/submissions/{sid}", headers=h).json(),
         env.get("/api/v1/admin/submissions", headers=h).json()[0]["preview"],
