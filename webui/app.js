@@ -1353,7 +1353,8 @@
   // ── 2b) Oyuncu profili (GÖREV 1) ──────────────────────────────
   // Alt sekmelerin dışında bir "detay" görünümü: sıralamadan açılır, geri döner.
   // Geri düğmesi metinleri sözlükten gelir; dil değişince abone yeniden yazar.
-  const BACK_VIEWS = ["leaderboard", "highlights", "map", "matchdetail", "sysprofile"];
+  // "matches" (arayüz turu 2026-12-04): Geçmiş satırındaki ad doğrudan profile gider.
+  const BACK_VIEWS = ["leaderboard", "highlights", "map", "matches", "matchdetail", "sysprofile"];
   const backLabel = (from) =>
     t("common.back_" + (BACK_VIEWS.includes(from) ? from : "leaderboard"));
 
@@ -1404,17 +1405,15 @@
     return usable.length ? usable[0] : null;
   }
 
-  function favItemCard(x) {
+  // Kaidenin sağ yanındaki rakam bloğu (madde 5.a): simge + ad + "×n maç"
+  // (eski kartın gösterdiği sayı). Ad uzun olabilir → .k2-fi-nm kırpılır.
+  function favItemNb(x) {
     const id = Number(x.item_id);
     const n = Number.isFinite(Number(x.matches)) ? Number(x.matches) : 0;
-    return `<div class="k2-card fi-card">
-        <div class="k2-card-hd"><span class="k2-lbl">${t("profile.card_fav_item")}</span></div>
-        <div class="fi-row">
-          ${ddIconHtml(itemIconSrc(id), itemPh(id), "item")}
-          <span class="fi-name">${esc(itemName(id))}</span>
-        </div>
-        <div class="k2-gg-n fi-sub">${t("profile.fav_item_matches", { n })}</div>
-      </div>`;
+    return `<div class="k2-nb k2-nb-fi"><span class="k2-lbl">${t("profile.card_fav_item")}</span>` +
+      `<span class="k2-nb-v">${ddIconHtml(itemIconSrc(id), itemPh(id), "item k2-fi-ico")}` +
+      `<span class="k2-txt k2-fi-nm">${esc(itemName(id))}</span>` +
+      `<small>${t("profile.fav_item_matches", { n })}</small></span></div>`;
   }
 
   // ── Rol yayları (konsept: .gauges / .gg) ──────────────────────
@@ -1580,7 +1579,8 @@
   // YERLEŞİM: Teoman'ın seçtiği K2-2 "Kaidenin İki Yanı" konsepti BİREBİR
   // taşındı (iskelet, sınıf yapısı ve ölçüler konsept dosyasından):
   //   .k2-hero > .k2-hero-in > .k2-cap + .k2-stage(.k2-nbs-l | .pb-plinth | .k2-nbs-r)
-  //   .k2-body > .k2-sec(rating + roller ikilisi) → sinerji → rozet kuyruğu → diğer
+  //   .k2-body > .k2-sec(rating + roller ikilisi) → sinerji → rozet kuyruğu → maç geçmişi
+  //   ("Diğer" bölümü 2026-12-04'te kalktı; favori eşya kaidenin sağ yanına taşındı)
   // Konseptte OLUP bilinçli olarak ALINMAYANLAR (Teoman'ın düzeltmeleri):
   //   · puanın altındaki `openskill-pl-blend25-v1 · mu_eff − 3σ` satırı (.cap-eng)
   //   · vitrindeki "EN NADİR 1/2/3" sıra etiketleri (.pl-rank)
@@ -1602,18 +1602,25 @@
       `<div class="k2-nb"><span class="k2-lbl">${label}</span>` +
       `<span class="k2-nb-v">${value}</span></div>`;
 
-    // Sol yan: hacim (maç, G/M, oran). Sağ yan: karakter (KDA, koridor, şampiyon).
+    // Sol yan (arayüz turu 2026-12-04, madde 5.a — Teoman): üç satır.
+    //   1) oynanan maç + galibiyet/mağlubiyet AYNI satırda (tek blok: "11 · 6/5")
+    //   2) galibiyet oranı
+    //   3) ortalama KDA (eskiden sağ yanın ilk satırıydı)
+    // Sağ yan: favori eşya (KDA'nın boşalttığı yer), favori koridor, favori karakter.
     const left =
-      nb(t("profile.nb_matches"), played ? String(played) : "—") +
-      nb(t("profile.nb_wl"), played
-        ? `<span class="k2-g">${tot.wins}</span><span class="k2-sep">/</span>` +
+      nb(t("profile.nb_matches_wl"), played
+        ? `${played}<span class="k2-sep k2-dot">·</span>` +
+          `<span class="k2-g">${tot.wins}</span><span class="k2-sep">/</span>` +
           `<span class="k2-m">${tot.losses}</span>`
         : "—") +
-      nb(t("profile.nb_winrate"), played && tot.winrate != null ? pctText(tot.winrate) : "—");
-    const right =
+      nb(t("profile.nb_winrate"), played && tot.winrate != null ? pctText(tot.winrate) : "—") +
       nb(t("profile.card_kda"), k
         ? `${num2(k.ratio)}<small>${num1(k.kills_avg)}/${num1(k.deaths_avg)}/${num1(k.assists_avg)}</small>`
-        : "—") +
+        : "—");
+    const right =
+      // Favori eşya (GÖREV 14 kartının yerini aldı): uygun kayıt yoksa blok
+      // HİÇ çizilmez — eski kartın boş durum kuralı aynen.
+      (fi ? favItemNb(fi) : "") +
       // Simgenin yedek ETİKETİ bilinçli olarak BOŞTUR: rolün adı hemen yanında
       // ZATEN yazıyor (konseptte de simge + "Orta" birlikte duruyor). Simge
       // çizilemezse kutu boş kalır ve yalnız ad okunur — aksi hâlde "ORT Orta"
@@ -1696,14 +1703,11 @@
     // Rozet KUYRUĞU (konsept: .tail): vitrine giren 3 rozet burada YİNE
     // listelenmez. Yalnız yer açar, içeriğini renderBadges() doldurur.
     const badgeSec = `<section class="k2-sec" id="prof-badges" hidden></section>`;
-    // Favori eşya yalnız uygun kayıt varsa çizilir (GÖREV 14).
-    const otherSec = fi
-      ? `<section class="k2-sec"><div class="k2-sec-hd">
-           <h3>${t("profile.other_title")}</h3>
-         </div><div class="k2-duo">${favItemCard(fi)}</div></section>`
-      : "";
+    // Maç geçmişi (madde 5): rozet kuyruğunun HEMEN ALTINDA. Yalnız yer açar,
+    // içeriğini pmLoad()/pmRender() doldurur (profilin kalanı beklemez).
+    const matchSec = `<section class="k2-sec" id="prof-matches"></section>`;
 
-    return head + `<div class="k2-body">${ratingSec}${synSec}${badgeSec}${otherSec}</div>`;
+    return head + `<div class="k2-body">${ratingSec}${synSec}${badgeSec}${matchSec}</div>`;
   }
 
   async function loadProfile() {
@@ -1748,7 +1752,135 @@
       box.innerHTML = `<p class='empty'>${esc(e.message)}</p>`;
       throw e; // toast'ı showView gösterir
     }
+    pmLoad(state.profileId);   // maç geçmişi ayrı uçtur; profil onu BEKLEMEZ
   }
+
+  // ── 2b1) Grup profilinde maç geçmişi (arayüz turu 2026-12-04, madde 5) ──
+  // Veri: GET /players/{id}/matches?limit=20&before=<imleç> → {items, next}
+  // (api_contract §3). Öğe GET /matches liste öğesiyle aynıdır → satırı ortak
+  // matchRowHtml çizer, bakış açısı profil sahibidir (mrFromGroupMatch(m, id)).
+  // Satır içi aç/kapa Geçmiş'teki gibidir; maç verisi öğede TAM durduğu için
+  // açınca istek atılmaz. Uç düşerse yalnız bu bölüm hata metni gösterir.
+  const PM_PAGE = 20;
+  const pm = { pid: null, items: [], next: null, err: "", loading: false, more: false, seq: 0, open: new Map() };
+
+  async function pmLoad(pid) {
+    const seq = ++pm.seq;
+    Object.assign(pm, { pid, items: [], next: null, err: "", loading: true, more: false, open: new Map() });
+    pmRender();
+    try {
+      const page = await api(`/players/${Number(pid)}/matches?limit=${PM_PAGE}`);
+      if (seq !== pm.seq) return;
+      pm.items = (page && page.items) || [];
+      pm.next = (page && page.next) || null;
+    } catch (e) {
+      if (seq !== pm.seq) return;
+      pm.err = e.message;
+    }
+    pm.loading = false;
+    if (currentView === "profile" && state.profileId === pid) pmRender();
+  }
+
+  async function pmMore() {
+    if (!pm.next || pm.more) return;
+    const seq = pm.seq;
+    pm.more = true;
+    pmRenderMore();
+    try {
+      const page = await api(`/players/${Number(pm.pid)}/matches?limit=${PM_PAGE}&before=${encodeURIComponent(pm.next)}`);
+      if (seq !== pm.seq) return;
+      pm.items = pm.items.concat((page && page.items) || []);
+      pm.next = (page && page.next) || null;
+    } catch (e) {
+      if (seq !== pm.seq) return;
+      toast(e.message);
+    } finally {
+      if (seq === pm.seq) pm.more = false;
+    }
+    if (seq === pm.seq && currentView === "profile") pmRender();
+  }
+
+  function pmRowHtml(m) {
+    const r = mrFromGroupMatch(m, pm.pid);
+    const o = pm.open.get(r.key);
+    return matchRowHtml(r, {
+      open: !!o, panelId: "pm-d-" + r.key, detailHtml: o ? matchDetailHtml(m, o.stat) : "",
+      isMe, names: "player",
+    });
+  }
+
+  const pmMoreHtml = () => pm.next
+    ? `<button type="button" class="cp-btn pm-more" data-pm="more"${pm.more ? " disabled" : ""}>` +
+      `${esc(t(pm.more ? "common.loading" : "profile.matches_more"))}</button>` : "";
+
+  function pmRender() {
+    const sec = $("#prof-matches");
+    if (!sec) return;
+    closeBuildTip();
+    let body;
+    if (pm.loading) body = `<p class="ps-empty">${esc(t("common.loading"))}</p>`;
+    else if (pm.err) body = `<p class="ps-empty">${esc(pm.err)}</p>`;
+    else if (!pm.items.length) body = `<p class="ps-empty">${esc(t("profile.matches_empty"))}</p>`;
+    else body = `<ul class="mr-list">${pm.items.map(pmRowHtml).join("")}</ul>`;
+    sec.innerHTML = `<div class="k2-sec-hd"><h3>${esc(t("profile.matches_title"))}</h3></div>` +
+      body + `<div class="pm-more-wrap">${pm.loading || pm.err ? "" : pmMoreHtml()}</div>`;
+    ddBindImages(sec);
+    bindBuildTips(sec);
+  }
+
+  function pmRenderMore() {
+    const w = $("#prof-matches .pm-more-wrap");
+    if (w) w.innerHTML = pmMoreHtml();
+  }
+
+  // Tek satırın yeniden çizimi (Geçmiş'teki mhRerender deseni): odak satıra döner.
+  function pmRerender(key, focusSel) {
+    const li = document.querySelector(`#prof-matches .mr-row[data-key="${CSS.escape(key)}"]`);
+    const m = pm.items.find(x => mrKeyOf(x) === key);
+    if (!li || !m) return;
+    closeBuildTip();
+    const hadFocus = li.contains(document.activeElement);
+    const tmp = document.createElement("ul");
+    tmp.innerHTML = pmRowHtml(m);
+    const fresh = tmp.firstElementChild;
+    li.replaceWith(fresh);
+    ddBindImages(fresh);
+    bindBuildTips(fresh);
+    if (hadFocus) {
+      const target = (focusSel && fresh.querySelector(focusSel)) || fresh.querySelector(".mr-toggle");
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  // Olay delegasyonu: #profile-body kalıcıdır → dinleyici TEK KEZ; yalnız
+  // #prof-matches içindeki tıklamalar işlenir.
+  $("#profile-body").addEventListener("click", (e) => {
+    const sec = e.target.closest("#prof-matches");
+    if (!sec) return;
+    if (e.target.closest('[data-pm="more"]')) { pmMore(); return; }
+    const statBtn = e.target.closest(".mr-detail .md-statbtn");
+    if (statBtn) {
+      const key = statBtn.closest(".mr-row").dataset.key;
+      const o = pm.open.get(key);
+      if (o) {
+        o.stat = statBtn.dataset.stat;
+        pmRerender(key, `.md-statbtn[data-stat="${CSS.escape(o.stat)}"]`);
+      }
+      return;
+    }
+    // Ad → o oyuncunun grup profili. Profilden profile geçiş geri zincirini
+    // korur (openProfile, kaynak "profile").
+    const nameBtn = e.target.closest('[data-mr="player"], .mr-detail .md-name-btn');
+    if (nameBtn) {
+      if (nameBtn.dataset.player) openProfile(Number(nameBtn.dataset.player));
+      return;
+    }
+    const key = mrToggleKey(e);
+    if (!key) return;
+    if (pm.open.has(key)) pm.open.delete(key);
+    else pm.open.set(key, { stat: MD_STATS[0].key });
+    pmRerender(key);
+  });
 
   // ── 2b2) Rating tarihçesi grafiği (GÖREV 10) ──────────────────
   // Veri: GET /players/{id}/rating-history — contract §2: yanıt TAM tarihçedir,
@@ -3383,25 +3515,7 @@
   });
 
   // ── 3) Maç geçmişi ────────────────────────────────────────────
-  // Kart satırındaki şampiyon portresi (GÖREV 14 uzantısı): kartlar arasında
-  // gezerken aranan maç yüzlerden tanınsın diye adın ÖNÜNE küçük portre girer.
-  // Yeni veri YOK — zaten çekilen participants[].champion kullanılır; varlık
-  // katmanı da yeni değil, build/favori eşya ile AYNI dd- yardımcılarıdır.
-  // champion null (manuel giriş) ise görünmez bir kutu çizilir: satır yüksekliği
-  // ve adların hizası şampiyonu bilinen satırlarla birebir aynı kalır.
-  const mcChampHtml = (champ) => champ
-    ? `<span class="mc-champ">${ddIconHtml(champIconSrc(champ), champPh(champ), "champ", champ)}</span>`
-    : `<span class="mc-champ mc-none" aria-hidden="true"></span>`;
-
-  // Kart satırındaki ROL sütunu (GÖREV 15 — Teoman kararı): metin etiket
-  // ("UST/ORMAN/...") yerine resmi oyun ici pozisyon simgesi. Simgeyi ortak
-  // posIconHtml() basar (aynı desen maç detayı satır başlıklarında da kullanılır).
-  // Rol bilinmiyorsa (position null) eski "—" aynen kalır: simgesi yoktur.
-  // Kapsam yalnız bu sütun ve maç detayı satır başlıklarıdır — rol düzenleyici
-  // <select>, dengeleme kartları ve profil metin etiketi kullanmaya devam eder.
-  const mcRoleHtml = (pos) => posIconHtml(pos, roleLabel(pos), "pos-tag");
-
-  // Ham K/D/A metni (GÖREV 19) — Geçmiş kartı VE maç detayının beş sekmesi
+  // Ham K/D/A metni (GÖREV 19) — maç detayının beş sekmesi ve maç satırı
   // aynı yardımcıyı kullanır. Kural (CHANGE_REQUESTS 2026-08-17): k/d/a'nın
   // ÜÇÜNDEN HERHANGİ BİRİ null ise KDA HİÇ gösterilmez — kısmi değer de "—" de
   // basılmaz (çağıran null'da span'ı atlar). Etiketsiz salt sayıdır ("7/2/9"),
@@ -3416,6 +3530,233 @@
     ? `<span class="pend-badge rejected">${esc(t("matches.rejected_badge"))}</span>`
     : `<span class="pend-badge">${esc(t("matches.pending_badge"))}</span>`;
 
+  // ── Maç satırı (arayüz turu 2026-12-04, madde 4) — "mr-" öneki ──
+  // Geçmiş, sistem profilinin birleşik geçmişi (ve sonraki dilimde grup içi
+  // oyuncu profili) TEK çiziciyi kullanır: matchRowHtml(row, ctx). Çizici veri
+  // kaynağını bilmez; iki uyarlayıcı (mrFromGroupMatch / mrFromProfileItem)
+  // uç yanıtını ortak satır modeline çevirir. Model YALNIZ yanıtta olan
+  // alanları taşır — olmayan bölüm (ör. profil listesinde katılımcılar) hiç
+  // çizilmez, uydurulmaz.
+  //
+  // Bakış açısı (pov) oyuncusu satırın rengini ve orta bölümünü belirler:
+  // galibiyet → mavi ton, mağlubiyet → kırmızı ton, pov yoksa nötr. pov yoksa
+  // orta bölüm (portre/KDA/eşya/istatistik) yerine skor satırı çizilir
+  // (iki takımın toplam öldürmesi + kazanan taraf). Bekleyen ve void maç nötrdür.
+  //
+  // Satır modeli:
+  //   { key, status, pending, played_at, duration_s, winner_team, groupLabel,
+  //     pov: {id, team, won, champion, position, items, stats, delta}|null,
+  //     kills: {100: n|null, 200: n|null}|null,
+  //     teams: [[oyuncu ×5 mavi], [oyuncu ×5 kırmızı]]|null }
+  const mrKeyOf = (m) => (m.id == null ? "s" + Number(m.submission_id) : "m" + Number(m.id));
+
+  // Puan değişimi (GÖREV 18): EFEKTİF score farkı. Eski önbellekli yanıtta score
+  // alanları yoksa W/L çekirdek mu farkına düşülür; hiçbiri yoksa null.
+  const mrScoreDelta = (rc) => !rc ? null
+    : rc.score_after != null && rc.score_before != null ? rc.score_after - rc.score_before
+    : rc.mu_after != null && rc.mu_before != null ? rc.mu_after - rc.mu_before
+    : null;
+
+  // Takımın toplam öldürmesi: bir oyuncunun bile kills'i null ise toplam
+  // BİLİNMEZ (null) — kısmi toplamla katılım yüzdesi şişmesin.
+  function mrTeamKills(parts, team) {
+    const side = parts.filter(p => p.team === team);
+    if (!side.length || side.some(p => !p.stats || typeof p.stats.kills !== "number")) return null;
+    return side.reduce((a, p) => a + p.stats.kills, 0);
+  }
+
+  // povIds: bakış açısı adayı player_id'ler (Set ya da tek id). Maçta İLK
+  // eşleşen katılımcı pov olur (Geçmiş: oturum sahibinin o gruptaki oyuncuları;
+  // grup profili: profil sahibi). Eşleşme yoksa pov null.
+  function mrFromGroupMatch(m, povIds) {
+    const parts = m.participants || [];
+    const ids = povIds == null ? new Set()
+      : povIds instanceof Set ? povIds : new Set([Number(povIds)]);
+    const pov = parts.find(p => p.player_id != null && ids.has(Number(p.player_id))) || null;
+    const pending = m.id == null;
+    return {
+      key: mrKeyOf(m), status: m.status, pending,
+      played_at: m.played_at, duration_s: m.duration_s, winner_team: m.winner_team, groupLabel: null,
+      pov: pov ? {
+        id: pov.player_id, team: pov.team, won: m.winner_team === pov.team,
+        champion: pov.champion, position: pov.position, items: pov.items, stats: pov.stats,
+        // Bekleyen maçta rating değişimi YOKTUR (§4.3).
+        delta: pending ? null : mrScoreDelta(pov.rating_change),
+      } : null,
+      kills: { 100: mrTeamKills(parts, 100), 200: mrTeamKills(parts, 200) },
+      teams: [100, 200].map(team => parts.filter(p => p.team === team)
+        .sort((a, b) => roleOrder(a.position) - roleOrder(b.position))
+        .map(p => ({ id: p.player_id, name: p.display_name, champion: p.champion,
+                     isNew: !!p.is_new_player, pov: p === pov }))),
+    };
+  }
+
+  // Sistem profili satırı (auth_contract §6): pov HER ZAMAN profil sahibidir.
+  // Liste öğesi takım toplamı TAŞIMAZ (katılımcıda stats yok) → öldürmeye
+  // katılım bu listede çizilmez. "Satırda on oyuncu" (§6, 2026-12-04): öğe
+  // `participants` (player_id, profile_id, display_name, team, champion,
+  // position) taşıyorsa oyuncu sütunları çizilir; oyuncu kimliği profile_id'dir
+  // (ad → SİSTEM profili; null → düz metin). Alan yoksa (eski backend) sütun
+  // sessizce çizilmez. ownerPid: profil sahibinin profile_id'si (kalın satır).
+  function mrFromProfileItem(it, ownerPid) {
+    const rc = it.rating_change;
+    const parts = Array.isArray(it.participants) && it.participants.length ? it.participants : null;
+    const isPov = (p) => ownerPid != null && p.profile_id != null && Number(p.profile_id) === Number(ownerPid);
+    return {
+      key: spKey(it.group, it.match_id), status: it.status, pending: false,
+      played_at: it.played_at, duration_s: it.duration_s,
+      winner_team: it.winner_team === 100 || it.winner_team === 200 ? it.winner_team : null,
+      groupLabel: it.group_label || it.group,
+      pov: {
+        id: null, team: it.team, won: !!it.won, champion: it.champion, position: it.position,
+        items: it.items, stats: it.stats,
+        delta: rc && typeof rc.delta === "number" ? rc.delta : null,
+      },
+      kills: null,
+      // Takım içinde Geçmiş satırıyla AYNI rol sırası (mrFromGroupMatch); sort
+      // kararlıdır → rolü null olanlar contract sırasını korur.
+      teams: parts ? [100, 200].map(team => parts.filter(p => p.team === team)
+        .sort((a, b) => roleOrder(a.position) - roleOrder(b.position))
+        .map(p => ({ id: p.profile_id == null ? null : Number(p.profile_id), name: p.display_name,
+                     champion: p.champion, isNew: false, pov: isPov(p) }))) : null,
+    };
+  }
+
+  const mrNum = (v) => (typeof v === "number" && isFinite(v) ? v : null);
+
+  // Portre + rol simgesi (ortak dd-/posIconHtml yardımcıları). Simge portrenin
+  // köşesindeki yuvarlak rozettir (örnekteki seviye rozetinin yeri); maske
+  // simgesi kendi kutusunu boyadığı için zemin ayrı bir sarmalayıcıdadır.
+  const mrChampHtml = (p) =>
+    `<div class="mr-champ"><span class="mr-portrait">` +
+    ddIconHtml(champIconSrc(p.champion), champPh(p.champion), "champ", p.champion || t("matchdetail.champ_unknown")) +
+    `</span><span class="mr-pos-wrap">${posIconHtml(p.position, p.position ? roleAbbr(p.position) : "—", "mr-pos")}</span></div>`;
+
+  // Büyük K / D / A (ölüm kırmızı), altında KDA oranı ve varsa puan değişimi.
+  function mrKdaHtml(p) {
+    const s = p.stats || {};
+    const k = mrNum(s.kills), d = mrNum(s.deaths), a = mrNum(s.assists);
+    const delta = typeof p.delta === "number"
+      ? `<span class="delta ${p.delta >= 0 ? "up" : "down"}">${fmtDelta(p.delta)}</span>` : "";
+    if (k == null || d == null || a == null) return `<div class="mr-kda"><span class="mr-kda-n mr-na">—</span>${delta}</div>`;
+    const ratio = d === 0 && k + a > 0 ? t("mr.kda_perfect")
+      : t("mr.kda_ratio", { r: ((k + a) / Math.max(d, 1)).toFixed(2) });
+    return `<div class="mr-kda"><span class="mr-kda-n">${k}<span class="mr-sl">/</span>` +
+      `<span class="mr-d">${d}</span><span class="mr-sl">/</span>${a}</span>` +
+      `<span class="mr-ratio">${esc(ratio)}</span>${delta}</div>`;
+  }
+
+  // Eşya satırı: maç detayındaki BUILD çizicisinin aynı slotları (mbItemsHtml).
+  const mrItemsHtml = (p) => `<div class="mr-items">${mbItemsHtml(p.items)}</div>`;
+
+  // İstatistik sütunu: yalnız yanıtta olan alanlar; olmayan satır çizilmez.
+  function mrStatsHtml(r) {
+    const p = r.pov;
+    const s = p.stats || {};
+    const k = mrNum(s.kills), a = mrNum(s.assists), cs = mrNum(s.cs);
+    const dmg = mrNum(s.damage_to_champs), vis = mrNum(s.vision_score);
+    const tk = r.kills ? r.kills[p.team] : null;
+    const rows = [];
+    if (k != null && a != null && tk) rows.push(["mr.kp", t("mr.kp_val", { n: Math.round(((k + a) / tk) * 100) })]);
+    if (cs != null) {
+      rows.push(["mr.cs", r.duration_s > 0
+        ? t("mr.cs_val", { n: cs, m: (cs / (r.duration_s / 60)).toFixed(1) }) : String(cs)]);
+    }
+    if (dmg != null) rows.push(["mr.dmg", t("matchdetail.thousands", { n: (dmg / 1000).toFixed(1) })]);
+    if (vis != null) rows.push(["mr.vision", String(vis)]);
+    if (!rows.length) return "";
+    return `<dl class="mr-stats">` + rows.map(([l, v]) =>
+      `<div class="mr-st"><dt>${esc(t(l))}</dt><dd>${esc(v)}</dd></div>`).join("") + `</dl>`;
+  }
+
+  // pov yoksa orta bölüm: iki takımın toplam öldürmesi + kazanan taraf.
+  // Void maçta kazanan yazılmaz (void çipi taşır — eski kart kuralı).
+  function mrScoreHtml(r) {
+    const k = r.kills || {};
+    const v = (n) => (n == null ? "—" : String(n));
+    const win = r.status === "void" ? null
+      : r.winner_team === 100 ? "blue" : r.winner_team === 200 ? "red" : null;
+    return `<div class="mr-score">` +
+      `<span class="mr-score-n" role="img" aria-label="${esc(t("mr.score_aria", { b: v(k[100]), r: v(k[200]) }))}">` +
+      `<span class="mr-tk blue">${v(k[100])}</span><span class="mr-score-sep">:</span>` +
+      `<span class="mr-tk red">${v(k[200])}</span></span>` +
+      (win ? `<span class="win-tag ${win}">${esc(t(win === "blue" ? "matches.win_blue" : "matches.win_red"))}</span>` : "") +
+      `</div>`;
+  }
+
+  // İki sütun × 5 oyuncu. pov kalın; hesap sahibi ac-me + ekran okuyucu eki.
+  // c.names === "player" → ad, grup oyuncu profiline giden gerçek düğmedir
+  // (p.id = player_id). c.names === "profile" → sistem profili satırı: p.id
+  // profile_id'dir, ad o hesabın SİSTEM profiline gider; c.isMe profile_id alır.
+  function mrPlayersHtml(r, c) {
+    const meFn = c.isMe || (() => false);
+    const li = (p) => {
+      const me = p.id != null && meFn(p.id);
+      const name = esc(p.name) + (me ? acMeSr() : "");
+      const nm = p.id != null && c.names === "player"
+        ? `<button type="button" class="mr-pl-nm" data-mr="player" data-player="${Number(p.id)}"` +
+          ` title="${esc(t("matchdetail.open_profile"))}">${name}</button>`
+        : p.id != null && c.names === "profile"
+        ? `<button type="button" class="mr-pl-nm" data-mr="sysprofile" data-profile="${Number(p.id)}"` +
+          ` title="${esc(t("sysprofile.open_profile"))}">${name}</button>`
+        : `<span class="mr-pl-nm">${name}${p.isNew ? " " + mdNewTagHtml() : ""}</span>`;
+      return `<li class="mr-pl${p.pov ? " mr-pl-pov" : ""}${me ? " ac-me" : ""}">` +
+        `<span class="mr-pl-ch">${ddIconHtml(champIconSrc(p.champion), champPh(p.champion), "champ")}</span>${nm}</li>`;
+    };
+    return `<div class="mr-players">` + r.teams.map((list, i) =>
+      `<ul class="mr-team ${i ? "red" : "blue"}" aria-label="${esc(t(i ? "common.red" : "common.blue"))}">` +
+      list.map(li).join("") + `</ul>`).join("") + `</div>`;
+  }
+
+  // ctx: { open, panelId, detailHtml, extraHtml, isMe(id), names: "player"|"profile"|"plain" }
+  // Aç/kapa gerçek <button> + aria-expanded/aria-controls; satırın düğme DIŞI
+  // bir yerine tıklamak da aynı düğmeyi çalıştırır (mrToggleKey).
+  function matchRowHtml(r, ctx) {
+    const c = ctx || {};
+    const pov = r.pov;
+    const voided = r.status === "void";
+    const tone = r.pending || voided || !pov ? "mr-neutral" : pov.won ? "mr-win" : "mr-loss";
+    const cls = ["mr-row", tone, pov ? "mr-has-pov" : "mr-no-pov", r.teams ? "mr-has-teams" : "mr-no-teams"];
+    if (r.pending) cls.push("mr-pending");
+    if (voided) cls.push("mr-void");
+    if (c.open) cls.push("mr-open");
+    const chips = (r.pending ? pendBadgeHtml(r.status) : "") +
+      (voided ? `<span class="void-badge">${esc(t("matches.void_badge"))}</span>` : "") +
+      (r.status === "roulette" ? `<span class="rlt-badge">${esc(t("roulette.badge"))}</span>` : "") +
+      (r.groupLabel ? `<span class="mr-grp">${esc(r.groupLabel)}</span>` : "");
+    const info = `<div class="mr-info">` +
+      (pov ? `<span class="mr-res">${esc(t(pov.won ? "mr.win" : "mr.loss"))}</span>` : "") +
+      `<span class="mr-date">${esc(fmtDate(r.played_at))}</span>` +
+      `<span class="mr-dur">${esc(fmtDuration(r.duration_s))}</span>` +
+      (chips ? `<span class="mr-chips">${chips}</span>` : "") + (c.extraHtml || "") + `</div>`;
+    const mid = pov ? mrChampHtml(pov) + mrKdaHtml(pov) + mrItemsHtml(pov) + mrStatsHtml(r) : mrScoreHtml(r);
+    const label = t("mr.toggle");
+    const pid = String(c.panelId || "mr-d-" + r.key).replace(/[^\w-]/g, "_");
+    return `<li class="${cls.join(" ")}" data-key="${esc(r.key)}">` +
+      `<div class="mr-main">${info}${mid}${r.teams ? mrPlayersHtml(r, c) : ""}` +
+      `<button type="button" class="mr-toggle" data-mr="toggle" aria-expanded="${!!c.open}"` +
+      ` aria-controls="${pid}" aria-label="${esc(label)}" title="${esc(label)}">` +
+      `<span class="mr-chev" aria-hidden="true"></span></button></div>` +
+      `<div class="mr-detail" id="${pid}"${c.open ? "" : " hidden"}>${c.open ? (c.detailHtml || "") : ""}</div>` +
+      `</li>`;
+  }
+
+  // Satır tıklaması → aç/kapa anahtarı. Düğme/bağlantı (ad, sabitle) ve açık
+  // detayın içi satırı AÇIP KAPATMAZ; aç/kapa düğmesi ve satırın geri kalanı açar.
+  function mrToggleKey(e) {
+    const ctl = e.target.closest("button, a, select, input, label");
+    if (ctl && !ctl.matches('[data-mr="toggle"]')) return null;
+    const main = e.target.closest(".mr-main");
+    const row = main && main.closest(".mr-row");
+    return row ? row.dataset.key : null;
+  }
+
+  // ── Geçmiş görünümü: satır listesi + satır içi açılan maç detayı ──
+  // Açık satırlar yeniden çizimde (dil değişimi, profilden geri dönüş) korunur.
+  // Satır başına ayrı stat seçimi (sistem profilindeki desen). Bekleyen maçın
+  // detayı GET /submissions/{id}'den gelir (rating basılmaz, admin düğmesi yok).
+  const mh = { list: [], open: new Map() };
+
   async function loadMatches() {
     await fetchRoster();
     // Sözlükler bir kez yüklenir ve reject etmez; yoksa portreler yer tutucu
@@ -3423,90 +3764,116 @@
     await loadAssets();
     // GÖREV 41 (admin_contract §4.6): Geçmiş BEKLEYEN gönderimleri de gösterir
     // (id null, status "pending", submission_id). Yalnız burada — diğer maç
-    // listesi çağrıları include_pending KULLANMAZ.
+    // listesi çağrıları include_pending KULLANMAZ. Sıra backend'indir.
     const list = await api("/matches?limit=20&include_pending=1");
     // GÖREV 10: profil grafiğinden detaya atlarken önbellek — yalnız işlenmiş maçlar.
     state.matches = list.filter(m => m.id != null);
-    const box = $("#match-list");
-    box.innerHTML = list.length ? "" : `<p class='empty'>${t("matches.empty")}</p>`;
-
-    for (const m of list) {
-      const voided = m.status === "void";
-      const pending = m.id == null;
-      const teamCol = (team) => {
-        const members = m.participants.filter(p => p.team === team)
-          .sort((a, b) => roleOrder(a.position) - roleOrder(b.position));
-        const won = m.winner_team === team;
-        return `<ul class="team ${team === 100 ? "blue" : "red"} ${won ? "won" : ""}">` +
-          members.map(p => {
-            const rc = p.rating_change; // nullable: void maç / rating satırı yok → delta gösterme
-            // GÖREV 18: delta = EFEKTİF score farkı (api_contract §3) — W/L çekirdek
-            // mu farkı değil. Eski cache'li yanıtta score alanları yoksa mu farkına
-            // düşülür (hata fırlatılmaz); renk sınıfları (up/down) aynı kalır.
-            const rcDelta = rc
-              ? (rc.score_after != null && rc.score_before != null
-                  ? rc.score_after - rc.score_before
-                  : rc.mu_after - rc.mu_before)
-              : null;
-            // Bekleyen maçta rating değişimi YOKTUR (§4.3): delta sütunu hiç basılmaz.
-            const deltaHtml = pending ? ""
-              : rc
-                ? `<span class="delta ${rcDelta >= 0 ? "up" : "down"}">${fmtDelta(rcDelta)}</span>`
-                : `<span class="delta none">—</span>`;
-            // GÖREV 19: ham K/D/A adla delta ARASINDA ayrı (soluk) bir sütundur —
-            // .p-who'nun içine girmez ki adın ellipsis'i KDA'yı kırpmasın; null'da
-            // span hiç basılmaz (yer tutucu yok, satır eski haliyle çizilir).
-            const kda = kdaText(p.stats);
-            const kdaHtml = kda ? `<span class="mc-kda">${kda}</span>` : "";
-            // GÖREV 39: kendi satırım belirgin ama sade (sol şerit + vurgu; "sen"
-            // yalnız ekran okuyucuya — görünür etiket 2026-12-04'te kalktı).
-            const me = isMe(p.player_id);
-            return `<li${me ? ` class="ac-me"` : ""}>${mcRoleHtml(p.position)}` +
-                   mcChampHtml(p.champion) +
-                   `<span class="p-who">${esc(p.display_name)}${me ? acMeSr() : ""}` +
-                   `${p.is_new_player ? " " + mdNewTagHtml() : ""}</span>${kdaHtml}${deltaHtml}</li>`;
-          }).join("") + "</ul>";
-      };
-      // GÖREV 23: status üç değerlidir (valid | void | roulette). Rulet maçı
-      // geçmişte RULET rozetiyle + kazanan etiketiyle görünür.
-      // fix-2: HERKESE AÇIK void düğmesi bu karttan KALDIRILDI (yanlışlıkla
-      // void'lanan maç olayı) — void/unvoid yalnız Yönetim sekmesindedir.
-      // fix-3: ROL DÜZENLEYİCİ de karttan kaldırıldı; GÖREV 41'den beri uç
-      // (PUT /positions) da grup admini rolü ister (admin_contract §3).
-      const isRoulette = m.status === "roulette";
-      const winTag = `<span class="win-tag ${m.winner_team === 100 ? "blue" : "red"}">${m.winner_team === 100 ? t("matches.win_blue") : t("matches.win_red")}</span>`;
-      const headBadge = pending
-        ? `<span class="mh-badges">${pendBadgeHtml(m.status)}${winTag}</span>`
-        : voided
-        ? `<span class="void-badge">${t("matches.void_badge")}</span>`
-        : isRoulette
-          ? `<span class="mh-badges"><span class="rlt-badge">${t("roulette.badge")}</span>${winTag}</span>`
-          : winTag;
-      const card = document.createElement("article");
-      card.className = "match-card" + (voided ? " voided" : "") + (pending ? " pending" : "");
-      card.innerHTML =
-        `<header class="match-head">
-           <button class="md-open" type="button" title="${t("matches.open_detail")}">${fmtDate(m.played_at)} · ${fmtDuration(m.duration_s)}</button>
-           ${headBadge}
-         </header>
-         <div class="match-teams">${teamCol(100)}${teamCol(200)}</div>`;
-
-      // Karta tıklama maç detayını açar (GÖREV 8). Düğme içindeki tıklamalar
-      // detayı AÇMAZ. Klavye erişimi başlıktaki .md-open düğmesindedir
-      // (kartın kendisi odaklanabilir bir öğe değildir).
-      const open = () => (pending ? openPendingDetail(m) : openMatchDetail(m));
-      card.addEventListener("click", (e) => {
-        if (e.target.closest("button, select, label")) return;
-        open();
-      });
-      card.querySelector(".md-open").addEventListener("click", open);
-
-      box.appendChild(card);
-    }
-    // Portrelerin 404/geçici hata yolu (tek retry → yer tutucu) build satırlarıyla
-    // aynı yardımcıdan gelir; tüm kartlar eklendikten sonra bir kez bağlanır.
-    ddBindImages(box);
+    mh.list = list;
+    const keys = new Set(list.map(mrKeyOf));
+    for (const k of [...mh.open.keys()]) if (!keys.has(k)) mh.open.delete(k);
+    mhRender();
   }
+
+  function mhRowHtml(m) {
+    const r = mrFromGroupMatch(m, state.myPlayerIds);
+    const o = mh.open.get(r.key);
+    return matchRowHtml(r, {
+      open: !!o, panelId: "mh-d-" + r.key, detailHtml: o ? mhDetailHtml(m, o) : "",
+      isMe, names: "player",
+    });
+  }
+
+  function mhDetailHtml(m, o) {
+    if (o.err) return `<p class="ps-empty">${esc(o.err)}</p>`;
+    const d = m.id == null ? o.m : m;
+    if (!d) return `<p class="ps-empty">${esc(t("common.loading"))}</p>`;
+    return matchDetailHtml(d, o.stat);
+  }
+
+  function mhAfterRender(root) {
+    ddBindImages(root);
+    bindBuildTips(root);
+  }
+
+  function mhRender() {
+    const box = $("#match-list");
+    closeBuildTip();
+    box.innerHTML = mh.list.length
+      ? `<ul class="mr-list">${mh.list.map(mhRowHtml).join("")}</ul>`
+      : `<p class='empty'>${t("matches.empty")}</p>`;
+    mhAfterRender(box);
+  }
+
+  // Tek satırın yeniden çizimi: liste baştan kurulmaz, klavye odağı satıra iade edilir.
+  function mhRerender(key, focusSel) {
+    const li = document.querySelector(`#match-list .mr-row[data-key="${CSS.escape(key)}"]`);
+    const m = mh.list.find(x => mrKeyOf(x) === key);
+    if (!li || !m) return;
+    closeBuildTip();
+    const hadFocus = li.contains(document.activeElement);
+    const tmp = document.createElement("ul");
+    tmp.innerHTML = mhRowHtml(m);
+    const fresh = tmp.firstElementChild;
+    li.replaceWith(fresh);
+    mhAfterRender(fresh);
+    if (hadFocus) {
+      const target = (focusSel && fresh.querySelector(focusSel)) || fresh.querySelector(".mr-toggle");
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  async function mhToggle(key) {
+    if (mh.open.has(key)) { mh.open.delete(key); mhRerender(key); return; }
+    const m = mh.list.find(x => mrKeyOf(x) === key);
+    if (!m) return;
+    const o = { stat: MD_STATS[0].key, err: "", m: null };
+    mh.open.set(key, o);
+    mhRerender(key);
+    if (m.id != null) return;
+    // Bekleyen maç (GÖREV 41, §4.4): bu arada onaylandıysa yanıt {state:
+    // "approved", match_id} → işlenmiş maç çizilir; reddedildiyse üyeye 404
+    // döner → liste tazelenir.
+    let d;
+    try {
+      d = await api(`/submissions/${Number(m.submission_id)}`);
+      if (d && d.state === "approved" && d.match_id != null) d = await api(`/matches/${Number(d.match_id)}`);
+    } catch (e) {
+      if (mh.open.get(key) !== o) return;
+      if (e.status === 401) return;
+      if (e.status === 404) {
+        mh.open.delete(key);
+        toast(t("matches.pending_gone"), "warn");
+        if (currentView === "matches") loadMatches().catch(err => toast(err.message));
+        return;
+      }
+      o.err = e.message;
+    }
+    if (mh.open.get(key) !== o) return;
+    o.m = d || null;
+    if (currentView === "matches") mhRerender(key);
+  }
+
+  // Olay delegasyonu: #match-list kalıcıdır → dinleyici TEK KEZ bağlanır.
+  $("#match-list").addEventListener("click", (e) => {
+    const statBtn = e.target.closest(".mr-detail .md-statbtn");
+    if (statBtn) {
+      const key = statBtn.closest(".mr-row").dataset.key;
+      const o = mh.open.get(key);
+      if (o) {
+        o.stat = statBtn.dataset.stat;
+        mhRerender(key, `.md-statbtn[data-stat="${CSS.escape(o.stat)}"]`);
+      }
+      return;
+    }
+    // Ad → grup oyuncu profili (satırdaki ad ya da açık detaydaki ad düğmesi).
+    const nameBtn = e.target.closest('[data-mr="player"], .mr-detail .md-name-btn');
+    if (nameBtn) {
+      if (nameBtn.dataset.player) openProfile(Number(nameBtn.dataset.player), "matches");
+      return;
+    }
+    const key = mrToggleKey(e);
+    if (key) mhToggle(key);
+  });
 
   // ── 3b) Maç detayı (GÖREV 8) ──────────────────────────────────
   // Yeni endpoint YOK: veri, Geçmiş ekranının zaten çektiği GET /matches
@@ -3565,18 +3932,30 @@
 
   // side: {id, name, champ, value} — eşleşmeyen satırda taraf boş olabilir.
   // id = player_id (contract §3 katılımcı alanı): ad düğmesi profili buradan açar.
-  const mdSide = (p, key) =>
+  // Oyuncunun bu maçtaki puan değişimi (arayüz turu 2026-12-04, D): eski Geçmiş
+  // kartı herkesinkini gösteriyordu, ortak satır yalnız bakış açısınınkini →
+  // açılan detayda her oyuncuya geri geldi. Bekleyen maçta (id null) yoktur;
+  // rating_change null (rulet) ise hiçbir şey çizilmez.
+  const mdDeltaOf = (p, pend) => (!p || pend ? null : mrScoreDelta(p.rating_change));
+  const mdSide = (p, key, pend) =>
     p ? { id: p.player_id, name: p.display_name, champ: p.champion, value: mdValue(p, key),
-          kda: kdaText(p.stats), isNew: !!p.is_new_player }
-      : { id: null, name: "—", champ: null, value: null, kda: null, isNew: false };
+          kda: kdaText(p.stats), delta: mdDeltaOf(p, pend), isNew: !!p.is_new_player }
+      : { id: null, name: "—", champ: null, value: null, kda: null, delta: null, isNew: false };
 
   // KDA parçası (GÖREV 19) — oyuncu satırı ad hücresinin KALICI parçasıdır:
   // beş sekmenin ortak satır başlığında durur, sekme değişince kaybolmaz.
   // Ayna düzen: mavi tarafta adın/alt yazının SONUNA, kırmızı tarafta BAŞINA
   // eklenir (merkeze en yakın uç). null → boş string (hiç gösterilmez).
-  const mdKdaHtml = (kda, side) => !kda ? ""
-    : side === "blue" ? ` <span class="md-kda">${kda}</span>`
-    : `<span class="md-kda">${kda}</span> `;
+  // Puan değişimi (D) KDA'nın merkeze bakan yanında küçük renkli ektir
+  // (mevcut delta biçimi fmtDelta + .delta up/down); KDA yoksa da tek başına durur.
+  const mdDeltaHtml = (d) => typeof d !== "number" ? ""
+    : `<span class="md-delta delta ${d >= 0 ? "up" : "down"}">${fmtDelta(d)}</span>`;
+  const mdKdaHtml = (kda, side, delta) => {
+    const k = kda ? `<span class="md-kda">${kda}</span>` : "";
+    const d = mdDeltaHtml(delta);
+    if (!k && !d) return "";
+    return side === "blue" ? " " + k + (k && d ? " " : "") + d : d + (k && d ? " " : "") + k + " ";
+  };
   // Takım toplamı: null'lar toplama girmez; hepsi null ise toplam da null'dır.
   const mdTeamSum = (parts, key) => {
     const vals = parts.map(p => mdValue(p, key)).filter(v => v != null);
@@ -3651,10 +4030,10 @@
         <div class="md-row-names">
           ${mdNameHtml("blue", left.id,
             esc(left.name) + (left.isNew ? " " + mdNewTagHtml() : "") + (left.champ ? ` <span class="md-champ">· ${esc(left.champ)}</span>` : "")
-            + mdKdaHtml(left.kda, "blue"))}
+            + mdKdaHtml(left.kda, "blue", left.delta))}
           ${roleHtml}
           ${mdNameHtml("red", right.id,
-            mdKdaHtml(right.kda, "red")
+            mdKdaHtml(right.kda, "red", right.delta)
             + (right.champ ? `<span class="md-champ">${esc(right.champ)} · </span>` : "") + esc(right.name)
             + (right.isNew ? " " + mdNewTagHtml() : ""))}
         </div>
@@ -3744,32 +4123,33 @@
       ddIconHtml(champIconSrc(champ), champPh(champ), "champ"));
   }
 
+  // Eşya gövdesi (7 yuva): BUILD satırı ve maç satırı (mr-items) ORTAK kullanır.
+  function mbItemsHtml(items) {
+    if (items == null) return `<span class="mb-none">${t("matchdetail.no_items")}</span>`;
+    const list = mbOrderItems(Array.isArray(items) ? items.slice(0, MB_SLOTS) : []);
+    const slots = list.map(id => (id == null ? mbEmptySlot() : mbItemHtml(id)));
+    while (slots.length < MB_SLOTS) slots.push(mbEmptySlot());
+    return `<span class="mb-items">${slots.join("")}</span>`;
+  }
+
   function mbSideHtml(p, side) {
     if (!p) return `<div class="mb-side ${side}"></div>`;
-    let body;
-    if (p.items == null) {
-      body = `<span class="mb-none">${t("matchdetail.no_items")}</span>`;
-    } else {
-      const list = mbOrderItems(Array.isArray(p.items) ? p.items.slice(0, MB_SLOTS) : []);
-      const slots = list.map(id => (id == null ? mbEmptySlot() : mbItemHtml(id)));
-      while (slots.length < MB_SLOTS) slots.push(mbEmptySlot());
-      body = `<span class="mb-items">${slots.join("")}</span>`;
-    }
-    return `<div class="mb-side ${side}">${mbChampHtml(p.champion)}${body}</div>`;
+    return `<div class="mb-side ${side}">${mbChampHtml(p.champion)}${mbItemsHtml(p.items)}</div>`;
   }
 
   // Satır başlığı diğer sekmelerle aynı (ad · rol · ad) — şampiyon adı portrede
   // zaten var, bu yüzden burada tekrarlanmaz.
-  function mbRowHtml(roleHtml, blue, red) {
+  function mbRowHtml(roleHtml, blue, red, pend) {
     // Ad hücresi diğer dört sekmeyle AYNI şablondur (mdNameHtml) → profile tık
     // beş sekmede de aynı davranır. KDA da aynı kalıcı parçadır (GÖREV 19):
-    // BUILD sekmesinde de görünür, mdRowHtml ile aynı ayna düzende.
+    // BUILD sekmesinde de görünür, mdRowHtml ile aynı ayna düzende (puan
+    // değişimi dahil).
     const cell = (p, side) =>
       mdNameHtml(side, p ? p.player_id : null,
         side === "blue"
           ? esc(p ? p.display_name : "—") + (p && p.is_new_player ? " " + mdNewTagHtml() : "")
-            + mdKdaHtml(p ? kdaText(p.stats) : null, "blue")
-          : mdKdaHtml(p ? kdaText(p.stats) : null, "red") + esc(p ? p.display_name : "—")
+            + mdKdaHtml(p ? kdaText(p.stats) : null, "blue", mdDeltaOf(p, pend))
+          : mdKdaHtml(p ? kdaText(p.stats) : null, "red", mdDeltaOf(p, pend)) + esc(p ? p.display_name : "—")
             + (p && p.is_new_player ? " " + mdNewTagHtml() : ""));
     return `<div class="md-row mb-row">
         <div class="md-row-names">
@@ -3798,7 +4178,8 @@
        </span>`);
     buildTipOwner = el;
     const tip = el.querySelector(".mb-tip");
-    const box = el.closest(".mb-graph");
+    // Maç satırında (mr-) eşyalar .mb-graph dışında durur: kutu satırın kendisidir.
+    const box = el.closest(".mb-graph, .mr-row");
     if (!tip || !box) return;
     const tr = tip.getBoundingClientRect();
     const br = box.getBoundingClientRect();
@@ -3896,13 +4277,13 @@
     // BUILD: bar/ibre/TOPLAM yok, gösterge yerine ikon satırları (GÖREV 14).
     if (stat.build) {
       const buildRows = mdRows(m)
-        .map(r => mbRowHtml(mdRoleHtml(r.role), r.blue, r.red)).join("");
+        .map(r => mbRowHtml(mdRoleHtml(r.role), r.blue, r.red, pend)).join("");
       return head + statbar + `<div class="md-graph mb-graph">${buildRows}</div>` +
         `<p class="md-hint">${t("matchdetail.build_hint")}</p>` + rltSec;
     }
     const gmax = mdGlobalMax(m, stat.key);
     const rows = mdRows(m).map(r =>
-      mdRowHtml(mdRoleHtml(r.role), mdSide(r.blue, stat.key), mdSide(r.red, stat.key), stat, gmax)
+      mdRowHtml(mdRoleHtml(r.role), mdSide(r.blue, stat.key, pend), mdSide(r.red, stat.key, pend), stat, gmax)
     ).join("");
     const keys =
       `<div class="md-keys">
@@ -3913,28 +4294,6 @@
        </div>`;
     return head + statbar + `<div class="md-graph">${rows}${mdTotalHtml(m, stat)}</div>` +
       keys + `<p class="md-hint">${t("matchdetail.hint")}</p>` + rltSec;
-  }
-
-  // Bekleyen maçın detayı (GÖREV 41, §4.4): GET /submissions/{id}. Bu arada
-  // onaylandıysa yanıt {state: "approved", match_id} → işlenmiş maç açılır;
-  // reddedildiyse üyeye 404 döner → liste tazelenir. Detayda admin'e özel
-  // düğme YOKTUR (onay yalnız Yönetim sekmesinde).
-  async function openPendingDetail(m) {
-    let d;
-    try {
-      d = await api(`/submissions/${Number(m.submission_id)}`);
-    } catch (e) {
-      if (e.status === 401) return;
-      toast(e.status === 404 ? t("matches.pending_gone") : e.message, e.status === 404 ? "warn" : "error");
-      if (e.status === 404 && currentView === "matches") loadMatches().catch(err => toast(err.message));
-      return;
-    }
-    if (d && d.state === "approved" && d.match_id != null) {
-      try { openMatchDetail(await api(`/matches/${Number(d.match_id)}`)); }
-      catch (e) { if (e.status !== 401) toast(e.message); }
-      return;
-    }
-    openMatchDetail(d);
   }
 
   // from: detayın hangi görünümden açıldığı — "matches" (Geçmiş kartı) ya da
@@ -5931,11 +6290,16 @@
   //   açılan detay → matchDetailHtml + bindBuildTips (maç detay ekranının kendisi).
   const SP_PAGE = 20;
   const SP_SHOWCASE_MAX = 6;
+  // Süzgeç + sıralama (madde 6): yalnız bellekte; profil değişince sıfırlanır,
+  // sayfa yenilemesinde saklanmaz. q = mevcut liste/imlecin ÜRETİLDİĞİ sorgu
+  // eki — "Daha fazla" imleci HER ZAMAN onunla gönderir (imleç süzgece bağlıdır).
+  const spDefaultFilters = () => ({ champion: "", result: "", position: "", min_kda: "", sort: "newest" });
   const sp = {
     id: null, prof: null, items: [], next: null, more: false, pinItem: null,
     open: new Map(),      // açık kartlar: "grup/maç" → { stat, err, note }
     details: new Map(),   // maç detayı önbelleği: "grup/maç" → GET /profiles/{id}/matches/{g}/{m}
     editing: false, draft: null, pool: null, poolErr: "", busy: false,
+    f: spDefaultFilters(), q: "", total: null, seq: 0, listBusy: false, fErr: "", timer: null,
   };
   const spKey = (g, id) => g + "/" + id;
   const spIsOwn = () => !!(state.me && sp.prof && state.me.profile_id === sp.prof.profile_id);
@@ -5963,9 +6327,11 @@
   });
 
   function spResetFor(id) {
+    clearTimeout(sp.timer);
     Object.assign(sp, {
       id, prof: null, items: [], next: null, more: false, pinItem: null,
       open: new Map(), details: new Map(), editing: false, draft: null, pool: null, poolErr: "",
+      f: spDefaultFilters(), q: "", total: null, seq: sp.seq + 1, listBusy: false, fErr: "", timer: null,
     });
   }
 
@@ -6004,6 +6370,7 @@
       sp.prof = prof;
       sp.items = (page && page.items) || [];
       sp.next = (page && page.next) || null;
+      sp.total = page && typeof page.total === "number" ? page.total : null;
     }
     spRender();
     spLoadPinned();
@@ -6103,7 +6470,7 @@
     const pm = sp.prof && sp.prof.showcase && sp.prof.showcase.pinned_match;
     if (!pm || !sp.pinItem) { box.innerHTML = ""; return; }
     box.innerHTML = `<h4 class="sp-sub">${esc(t("sysprofile.pinned_title"))}</h4>` +
-      `<ul class="sp-list">${spCardHtml(sp.pinItem, "pin")}</ul>`;
+      `<ul class="mr-list">${spCardHtml(sp.pinItem, "pin")}</ul>`;
     spAfterRender(box);
   }
 
@@ -6138,6 +6505,12 @@
       position: me.position, champion: me.champion, items: me.items, stats: me.stats,
       rating_change: hasRc ? { score_before: rc.score_before, score_after: rc.score_after,
         delta: Math.round((rc.score_after - rc.score_before) * 100) / 100 } : null,
+      // Liste öğesindeki "on oyuncu" alanları (§6) detaydan aynı şekilde türetilir.
+      winner_team: m.winner_team,
+      participants: (m.participants || []).map(x => ({
+        player_id: x.player_id, profile_id: x.profile_id == null ? null : x.profile_id,
+        display_name: x.display_name, team: x.team, champion: x.champion, position: x.position,
+      })),
     };
   }
 
@@ -6225,45 +6598,25 @@
     }
   }
 
-  // ── Birleşik maç geçmişi: ince kartlar + kart içinde açılan TAM detay ──
+  // ── Birleşik maç geçmişi: ortak maç satırı (mr-) + satır içinde açılan TAM detay ──
+  // Satırı matchRowHtml çizer (arayüz turu 2026-12-04); pov profil sahibidir.
+  // Liste öğesi katılımcı taşımadığı için oyuncu sütunları ve öldürmeye katılım
+  // burada çizilmez. "Sabitle" düğmesi bilgi sütununa ek olarak girer.
   function spCardHtml(it, where) {
     const key = spKey(it.group, it.match_id);
     const open = sp.open.get(key);
-    const rc = it.rating_change;
-    const delta = rc && typeof rc.delta === "number"
-      ? `<span class="delta ${rc.delta >= 0 ? "up" : "down"}">${fmtDelta(rc.delta)}</span>`
-      : `<span class="delta none">—</span>`;
-    const kda = kdaText(it.stats);
-    const res = it.won
-      ? `<span class="sp-res sp-win">${esc(t("sysprofile.won"))}</span>`
-      : `<span class="sp-res sp-loss">${esc(t("sysprofile.lost"))}</span>`;
-    const rlt = it.status === "roulette" ? `<span class="rlt-badge">${t("roulette.badge")}</span>` : "";
     const pm = spCurrentPin();
     const pinned = !!(pm && pm.group === it.group && pm.match_id === it.match_id);
     const pinBtn = spIsOwn() && where !== "pin"
       ? `<button type="button" class="sp-pin${pinned ? " on" : ""}" data-sp="pin" data-key="${esc(key)}"` +
         ` aria-pressed="${pinned}">${esc(t(pinned ? "sysprofile.unpin_btn" : "sysprofile.pin_btn"))}</button>` : "";
-    const panelId = `sp-d-${where}-${esc(it.group)}-${Number(it.match_id)}`;
-    return `<li class="sp-card${it.won ? " won" : " lost"}${open ? " open" : ""}" data-key="${esc(key)}">
-        <div class="sp-card-top">
-          <button type="button" class="sp-card-toggle" data-sp="toggle" data-key="${esc(key)}"
-                  aria-expanded="${!!open}" aria-controls="${panelId}">
-            ${res}${rlt}
-            <span class="sp-card-grp">${esc(it.group_label || it.group)}</span>
-            <span class="sp-card-date">${fmtDate(it.played_at)} · ${fmtDuration(it.duration_s)}</span>
-            <span class="sp-chev" aria-hidden="true">${open ? "▴" : "▾"}</span>
-          </button>
-          ${pinBtn}
-        </div>
-        <div class="sp-card-main" data-sp="toggle" data-key="${esc(key)}">
-          ${mcRoleHtml(it.position)}
-          ${mbSideHtml({ champion: it.champion, items: it.items }, "blue")}
-          ${kda ? `<span class="mc-kda">${kda}</span>` : ""}
-          ${delta}
-        </div>
-        <div class="sp-detail" id="${panelId}"${open ? "" : " hidden"}>${open ? spDetailHtml(it, open) : ""}</div>
-      </li>`;
+    return matchRowHtml(mrFromProfileItem(it, sp.prof ? sp.prof.profile_id : null), {
+      open: !!open, panelId: `sp-d-${where}-${it.group}-${Number(it.match_id)}`,
+      detailHtml: open ? spDetailHtml(it, open) : "", extraHtml: pinBtn,
+      names: "profile", isMe: spIsMeProfile,
+    });
   }
+  const spIsMeProfile = (pid) => !!(state.me && state.me.profile_id != null && Number(pid) === Number(state.me.profile_id));
 
   function spDetailHtml(it, o) {
     const m = sp.details.get(spKey(it.group, it.match_id));
@@ -6282,15 +6635,316 @@
     }
   }
 
-  function spHistoryHtml() {
+  // Liste gövdesi (#sp-hlist): süzgeç değişince YALNIZ bu kısım yeniden çizilir;
+  // süzgeç çubuğu yerinde kalır (odak ve yazılan metin kaybolmaz).
+  function spListHtml() {
     const list = sp.items.length
-      ? `<ul class="sp-list">${sp.items.map(it => spCardHtml(it, "list")).join("")}</ul>`
-      : `<p class="ps-empty">${esc(t("sysprofile.history_empty"))}</p>`;
+      ? `<ul class="mr-list">${sp.items.map(it => spCardHtml(it, "list")).join("")}</ul>`
+      : spFiltersActive()
+        ? `<div class="spf-empty"><p class="ps-empty">${esc(t("sysprofile.f_empty"))}</p>` +
+          `<button type="button" class="cp-btn" data-spf="clear">${esc(t("sysprofile.f_clear"))}</button></div>`
+        : `<p class="ps-empty">${esc(t("sysprofile.history_empty"))}</p>`;
     const more = sp.next
-      ? `<button type="button" class="cp-btn sp-more" data-sp="more"${sp.more ? " disabled" : ""}>` +
+      ? `<button type="button" class="cp-btn sp-more" data-sp="more"${sp.more || sp.listBusy ? " disabled" : ""}>` +
         `${esc(t(sp.more ? "common.loading" : "sysprofile.more_btn"))}</button>` : "";
+    return list + more;
+  }
+
+  function spHistoryHtml() {
     return `<section class="k2-sec" id="sp-history"><div class="k2-sec-hd"><h3>${esc(t("sysprofile.history_title"))}</h3>` +
-      `<span class="k2-note">${esc(t("sysprofile.history_note"))}</span></div>${list}${more}</section>`;
+      `<span class="k2-note">${esc(t("sysprofile.history_note"))}</span></div>${spFilterBarHtml()}` +
+      `<div id="sp-hlist"${sp.listBusy ? ' class="spf-busy" aria-busy="true"' : ""}>${spListHtml()}</div></section>`;
+  }
+
+  // ── Süzgeç çubuğu (madde 6; auth_contract §6 "Süzme ve sıralama") ──
+  // Süzme/sıralama SUNUCUDADIR: değişiklik → liste baştan çekilir (imleç
+  // sıfırlanır). Çubuk her değişimde YENİDEN KURULMAZ (Meta süzgeç çubuğundaki
+  // ders): yalnız aria-pressed / görünürlük / metinler güncellenir (spSyncBar).
+  // Sıralama değeri → sözlük anahtarı (anahtarlar düz yazılır: i18n testleri onları arar).
+  const SP_SORT_KEYS = {
+    newest: "sysprofile.sort_newest", oldest: "sysprofile.sort_oldest",
+    kda_desc: "sysprofile.sort_kda_desc", kda_asc: "sysprofile.sort_kda_asc",
+    duration_desc: "sysprofile.sort_duration_desc", duration_asc: "sysprofile.sort_duration_asc",
+  };
+  const SP_SORTS = Object.keys(SP_SORT_KEYS);
+  const SP_DEBOUNCE_MS = 300;
+  const spFiltersActive = () => !!(sp.f.champion || sp.f.result || sp.f.position || sp.f.min_kda);
+
+  // KDA eşiği: boş = süzgeç yok; 0–99, ondalıklı (virgül de kabul). Geçersizse
+  // null + hata — istek ATILMAZ.
+  function spKdaValue(raw) {
+    const s = String(raw || "").trim().replace(",", ".");
+    if (!s) return { v: "" };
+    if (!/^\d{1,2}(\.\d+)?$/.test(s)) return { err: true };
+    const n = Number(s);
+    return n >= 0 && n <= 99 ? { v: String(n) } : { err: true };
+  }
+
+  // Sorgu eki: yalnız etkin süzgeçler (+ varsayılan dışı sıralama). Boş ek =
+  // parametresiz istek (contract: davranış BİREBİR eskisi).
+  function spQuery(f) {
+    const q = [];
+    if (f.champion) q.push("champion=" + encodeURIComponent(f.champion));
+    if (f.result) q.push("result=" + encodeURIComponent(f.result));
+    if (f.position) q.push("position=" + encodeURIComponent(f.position));
+    if (f.min_kda) q.push("min_kda=" + encodeURIComponent(f.min_kda));
+    if (f.sort && f.sort !== "newest") q.push("sort=" + encodeURIComponent(f.sort));
+    return q.length ? "&" + q.join("&") : "";
+  }
+
+  function spFilterBarHtml() {
+    const f = sp.f;
+    const seg = (kind, val, inner, label, cls) =>
+      `<button type="button" class="spf-btn${cls ? " " + cls : ""}${f[kind] === val ? " on" : ""}" data-spf="${kind}"` +
+      ` data-v="${esc(val)}" aria-pressed="${f[kind] === val}"${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ""}>${inner}</button>`;
+    const results = [["", "sysprofile.f_all"], ["win", "mr.win"], ["loss", "mr.loss"]]
+      .map(([v, k]) => seg("result", v, esc(t(k)), "", "")).join("");
+    const roles = seg("position", "", esc(t("sysprofile.f_all")), "", "spf-all") +
+      ROLES.map(r => seg("position", r, posIconHtml(r, roleAbbr(r), "spf-ico"), roleName(r), "spf-role")).join("");
+    const sorts = SP_SORTS.map(s =>
+      `<option value="${s}"${f.sort === s ? " selected" : ""}>${esc(t(SP_SORT_KEYS[s]))}</option>`).join("");
+    return `<div class="spf" id="sp-filters" role="search" aria-label="${esc(t("sysprofile.f_aria"))}">
+        <div class="spf-row">
+          <div class="spf-field spf-champ">
+            <label class="spf-lbl" for="spf-champ">${esc(t("sysprofile.f_champion"))}</label>
+            <span class="spf-search">
+              <input type="text" id="spf-champ" class="mo-input spf-input" autocomplete="off" spellcheck="false"
+                     value="${esc(f.champion)}" placeholder="${esc(t("sysprofile.f_champion_ph"))}"
+                     role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="spf-sug">
+              <ul id="spf-sug" class="mo-search-list spf-sug" role="listbox" hidden></ul>
+            </span>
+          </div>
+          <div class="spf-field spf-kda">
+            <label class="spf-lbl" for="spf-kda">${esc(t("sysprofile.f_kda"))}</label>
+            <input type="text" id="spf-kda" class="mo-input spf-input" inputmode="decimal" autocomplete="off"
+                   value="${esc(f.min_kda)}" placeholder="${esc(t("sysprofile.f_kda_ph"))}">
+          </div>
+          <div class="spf-field spf-sort">
+            <label class="spf-lbl" for="spf-sort">${esc(t("sysprofile.f_sort"))}</label>
+            <select id="spf-sort" class="mo-input spf-input">${sorts}</select>
+          </div>
+        </div>
+        <div class="spf-row">
+          <div class="spf-seg spf-res" role="group" aria-label="${esc(t("sysprofile.f_result"))}">${results}</div>
+          <div class="spf-seg spf-pos" role="group" aria-label="${esc(t("sysprofile.f_position"))}">${roles}</div>
+        </div>
+        <div class="spf-foot">
+          <span class="spf-total" role="status">${sp.total == null ? "" : esc(t("common.n_matches", { n: sp.total }))}</span>
+          <span class="spf-err" role="alert">${esc(sp.fErr)}</span>
+          <button type="button" class="cp-btn spf-clear" data-spf="clear"${spFiltersActive() ? "" : " hidden"}>${esc(t("sysprofile.f_clear"))}</button>
+        </div>
+      </div>`;
+  }
+
+  // Çubuğun durumunu yeniden kurmadan günceller.
+  function spSyncBar() {
+    const bar = $("#sp-filters");
+    if (!bar) return;
+    bar.querySelectorAll(".spf-btn").forEach(b => {
+      const on = sp.f[b.dataset.spf] === b.dataset.v;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    bar.querySelector(".spf-clear").hidden = !spFiltersActive();
+    bar.querySelector(".spf-total").textContent = sp.total == null ? "" : t("common.n_matches", { n: sp.total });
+    bar.querySelector(".spf-err").textContent = sp.fErr;
+  }
+
+  function spRenderList() {
+    const box = $("#sp-hlist");
+    if (!box) return;
+    closeBuildTip();
+    box.classList.toggle("spf-busy", sp.listBusy);
+    if (sp.listBusy) box.setAttribute("aria-busy", "true"); else box.removeAttribute("aria-busy");
+    box.innerHTML = spListHtml();
+    spAfterRender(box);
+  }
+
+  // Süzgeç/sıralama değişti → liste BAŞTAN çekilir. seq yarış korumasıdır:
+  // yalnız SON isteğin yanıtı çizilir; yoldaki "Daha fazla" da düşer.
+  async function spRefetch() {
+    clearTimeout(sp.timer);
+    sp.timer = null;
+    const kda = spKdaValue(sp.f.min_kda);
+    if (kda.err) { sp.fErr = t("sysprofile.f_kda_invalid"); spSyncBar(); return; }
+    const id = sp.id;
+    const seq = ++sp.seq;
+    const q = spQuery(Object.assign({}, sp.f, { min_kda: kda.v }));
+    sp.fErr = "";
+    sp.more = false;
+    sp.listBusy = true;
+    spSyncBar();
+    spRenderList();
+    let page;
+    try {
+      page = await api(`/profiles/${id}/matches?limit=${SP_PAGE}${q}`);
+    } catch (e) {
+      if (seq !== sp.seq || sp.id !== id) return;
+      // 422 (geçersiz değer / imleç uyuşmazlığı): kısa hata çubukta, liste BOZULMAZ
+      // (son başarılı sorgunun listesi ve imleci aynen kalır).
+      sp.listBusy = false;
+      sp.fErr = e.status === 422 ? t("sysprofile.f_invalid") : e.message;
+      if (currentView === "sysprofile") { spSyncBar(); spRenderList(); }
+      return;
+    }
+    if (seq !== sp.seq || sp.id !== id) return;
+    sp.items = (page && page.items) || [];
+    sp.next = (page && page.next) || null;
+    sp.total = page && typeof page.total === "number" ? page.total : null;
+    sp.q = q;
+    sp.listBusy = false;
+    if (currentView === "sysprofile") { spSyncBar(); spRenderList(); }
+  }
+
+  // Yazı girişleri bekletilir; düğme/seçim anında uygulanır.
+  function spApplySoon() {
+    clearTimeout(sp.timer);
+    sp.timer = setTimeout(spRefetch, SP_DEBOUNCE_MS);
+  }
+
+  function spClearFilters() {
+    sp.f = Object.assign(spDefaultFilters(), { sort: sp.f.sort });
+    const bar = $("#sp-filters");
+    if (bar) {
+      bar.querySelector("#spf-champ").value = "";
+      bar.querySelector("#spf-kda").value = "";
+      spCloseSug();
+    }
+    spRefetch();
+  }
+
+  // ── Şampiyon girişi: Eşleşme ekranındaki arama kutusu kalıbı (moBindSearch) ──
+  // Ad kaynağı Data Dragon şampiyon sözlüğüdür (yeni veri ucu YOK). Sözlük
+  // yoksa giriş serbest metindir. Yarım yazılmış ad istek DOĞURMAZ (sunucu tam
+  // ad eşler → boş liste yanıltırdı): yalnız boş metin ya da bilinen bir ad
+  // bekletilerek uygulanır; Enter / seçim / odaktan çıkış metni uygular.
+  let spSugActive = -1;
+  const spChampNames = () => (DD.champs ? Object.keys(DD.champs).sort((a, b) => a.localeCompare(b, "en")) : []);
+  function spCanonChamp(text) {
+    const q = String(text || "").trim();
+    if (!q) return "";
+    const ln = q.toLowerCase();
+    return spChampNames().find(n => n.toLowerCase() === ln) || q;
+  }
+  function spCloseSug() {
+    const list = $("#spf-sug");
+    const input = $("#spf-champ");
+    if (list) { list.hidden = true; list.innerHTML = ""; }
+    if (input) input.setAttribute("aria-expanded", "false");
+    spSugActive = -1;
+  }
+  function spOpenSug() {
+    const input = $("#spf-champ");
+    const list = $("#spf-sug");
+    if (!input || !list) return;
+    const q = input.value.trim().toLowerCase();
+    const names = spChampNames();
+    if (!q || !names.length) { spCloseSug(); return; }
+    const starts = [], contains = [];
+    for (const n of names) {
+      const ln = n.toLowerCase();
+      if (ln.startsWith(q)) starts.push(n);
+      else if (ln.indexOf(q) !== -1) contains.push(n);
+      if (starts.length >= 8) break;
+    }
+    const found = starts.concat(contains).slice(0, 8);
+    if (!found.length) { spCloseSug(); return; }
+    list.innerHTML = found.map((n, i) =>
+      `<li role="presentation"><button type="button" class="mo-opt" role="option" id="spf-opt-${i}" tabindex="-1"` +
+      ` data-spf="pick" data-name="${esc(n)}">${moPortHtml(n)}<span>${esc(n)}</span></button></li>`).join("");
+    ddBindImages(list);
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    spSugActive = -1;
+  }
+  function spCommitChamp(text) {
+    const canon = spCanonChamp(text);
+    const input = $("#spf-champ");
+    if (input) input.value = canon;
+    spCloseSug();
+    if (canon === sp.f.champion && !sp.timer) return;
+    sp.f.champion = canon;
+    spSyncBar();
+    spRefetch();
+  }
+
+  // Çubuk olayları kalıcı kutuya TEK KEZ bağlanır (çubuk spRender'da yeniden kurulabilir).
+  $("#sysprofile-body").addEventListener("input", (e) => {
+    if (e.target.id === "spf-champ") {
+      const raw = e.target.value.trim();
+      spOpenSug();
+      const names = spChampNames();
+      const known = !raw || !names.length || names.some(n => n.toLowerCase() === raw.toLowerCase());
+      if (!known) return;   // yarım ad: yalnız öneri listesi
+      sp.f.champion = spCanonChamp(raw);
+      spSyncBar();
+      spApplySoon();
+    } else if (e.target.id === "spf-kda") {
+      sp.f.min_kda = e.target.value.trim();
+      const kda = spKdaValue(sp.f.min_kda);
+      sp.fErr = kda.err ? t("sysprofile.f_kda_invalid") : "";
+      spSyncBar();
+      if (kda.err) { clearTimeout(sp.timer); sp.timer = null; return; }
+      spApplySoon();
+    }
+  });
+  $("#sysprofile-body").addEventListener("change", (e) => {
+    if (e.target.id !== "spf-sort") return;
+    if (SP_SORTS.indexOf(e.target.value) === -1) return;
+    sp.f.sort = e.target.value;
+    spRefetch();
+  });
+  $("#sysprofile-body").addEventListener("keydown", (e) => {
+    if (e.target.id !== "spf-champ") return;
+    const list = $("#spf-sug");
+    const opts = list ? list.querySelectorAll(".mo-opt") : [];
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!list || list.hidden || !opts.length) return;
+      e.preventDefault();
+      spSugActive = e.key === "ArrowDown"
+        ? (spSugActive + 1) % opts.length : (spSugActive - 1 + opts.length) % opts.length;
+      opts.forEach((o, j) => o.classList.toggle("on", j === spSugActive));
+      e.target.setAttribute("aria-activedescendant", opts[spSugActive].id);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (list && !list.hidden && opts.length) spCommitChamp(opts[spSugActive === -1 ? 0 : spSugActive].dataset.name);
+      else spCommitChamp(e.target.value);
+    } else if (e.key === "Escape") {
+      spCloseSug();
+    }
+  });
+  // Öneriye fare basışı odağı girişten ALMAZ (blur'dan önce seçer).
+  $("#sysprofile-body").addEventListener("mousedown", (e) => {
+    const opt = e.target.closest('#spf-sug [data-spf="pick"]');
+    if (!opt) return;
+    e.preventDefault();
+    spCommitChamp(opt.dataset.name);
+  });
+  $("#sysprofile-body").addEventListener("focusout", (e) => {
+    if (e.target.id !== "spf-champ") return;
+    const input = e.target;
+    setTimeout(() => {
+      if (!input.isConnected || document.activeElement === input) return;
+      spCloseSug();
+      if (spCanonChamp(input.value) !== sp.f.champion) spCommitChamp(input.value);
+    }, 120);
+  });
+
+  // Çubuk düğmeleri (sonuç / koridor / temizle). true → olay işlendi.
+  function spFilterClick(e) {
+    const b = e.target.closest("[data-spf]");
+    if (!b) return false;
+    const kind = b.dataset.spf;
+    if (kind === "clear") { spClearFilters(); return true; }
+    if (kind === "pick") return true;   // mousedown işledi
+    if (kind === "result" || kind === "position") {
+      if (sp.f[kind] === b.dataset.v) return true;
+      sp.f[kind] = b.dataset.v;
+      spSyncBar();
+      spRefetch();
+      return true;
+    }
+    return false;
   }
 
   function spAfterRender(root) {
@@ -6314,7 +6968,7 @@
   // Tek kartın yeniden çizimi (aç/kapat, stat sekmesi): liste baştan kurulmaz,
   // klavye odağı kartın başlığına iade edilir.
   function spRerenderCard(key, focusSel) {
-    document.querySelectorAll(`#sysprofile-body .sp-card[data-key="${CSS.escape(key)}"]`).forEach(li => {
+    document.querySelectorAll(`#sysprofile-body .mr-row[data-key="${CSS.escape(key)}"]`).forEach(li => {
       const where = li.closest("#sp-pinned") ? "pin" : "list";
       const it = where === "pin" ? sp.pinItem : sp.items.find(x => spKey(x.group, x.match_id) === key);
       if (!it) return;
@@ -6325,7 +6979,7 @@
       li.replaceWith(fresh);
       spAfterRender(fresh);
       if (hadFocus) {
-        const target = (focusSel && fresh.querySelector(focusSel)) || fresh.querySelector(".sp-card-toggle");
+        const target = (focusSel && fresh.querySelector(focusSel)) || fresh.querySelector(".mr-toggle");
         target.focus({ preventScroll: true });
       }
     });
@@ -6353,28 +7007,31 @@
     if (sp.id === id && sp.open.get(key) === o) spRerenderCard(key);
   }
 
+  // İmleç, ÜRETİLDİĞİ sorguyla (sp.q) gönderilir — çubukta henüz uygulanmamış
+  // bir değer olsa bile eski imleç yeni süzgeçle ASLA eşleşmez. Bu arada süzgeç
+  // değişirse (seq artar) yanıt atılır.
   async function spMore(btn) {
-    if (!sp.next || sp.more) return;
+    if (!sp.next || sp.more || sp.listBusy) return;
     sp.more = true;
     btn.disabled = true;
     btn.textContent = t("common.loading");
     const id = sp.id;
+    const seq = sp.seq;
     try {
-      const page = await api(`/profiles/${id}/matches?limit=${SP_PAGE}&before=${encodeURIComponent(sp.next)}`);
-      if (sp.id !== id) return;
+      const page = await api(`/profiles/${id}/matches?limit=${SP_PAGE}&before=${encodeURIComponent(sp.next)}${sp.q}`);
+      if (sp.id !== id || seq !== sp.seq) return;
       sp.items = sp.items.concat((page && page.items) || []);
       sp.next = (page && page.next) || null;
+      if (page && typeof page.total === "number") sp.total = page.total;
     } catch (e) {
+      if (sp.id !== id || seq !== sp.seq) return;
       toast(e.message);
     } finally {
-      sp.more = false;
+      if (seq === sp.seq) sp.more = false;
     }
-    if (sp.id !== id || currentView !== "sysprofile") return;
-    const sec = $("#sp-history");
-    const tmp = document.createElement("div");
-    tmp.innerHTML = spHistoryHtml();
-    sec.replaceWith(tmp.firstElementChild);
-    spAfterRender($("#sp-history"));
+    if (sp.id !== id || seq !== sp.seq || currentView !== "sysprofile") return;
+    spSyncBar();
+    spRenderList();
   }
 
   // Rozet baloncuğu: grup profilindeki openBadgeTip AYNEN kullanılır. Nadirlik
@@ -6407,10 +7064,19 @@
 
   // ── Olay delegasyonu: kutu kalıcı → dinleyici TEK KEZ ─────────
   $("#sysprofile-body").addEventListener("click", async (e) => {
+    // Süzgeç çubuğu (madde 6) ve boş durumdaki "Temizle".
+    if (spFilterClick(e)) return;
+    // Satırdaki oyuncu adı (on oyuncu, §6) → o hesabın sistem profili.
+    const rowName = e.target.closest('[data-mr="sysprofile"]');
+    if (rowName) {
+      const pid = Number(rowName.dataset.profile);
+      if (pid !== sp.id) openSystemProfile(pid);
+      return;
+    }
     // Açılan detayın içi: stat sekmesi ve oyuncu adı (→ o oyuncunun SİSTEM profili).
-    const statBtn = e.target.closest(".sp-detail .md-statbtn");
+    const statBtn = e.target.closest(".mr-detail .md-statbtn");
     if (statBtn) {
-      const li = statBtn.closest(".sp-card");
+      const li = statBtn.closest(".mr-row");
       const o = sp.open.get(li.dataset.key);
       if (o) {
         o.stat = statBtn.dataset.stat;
@@ -6418,9 +7084,9 @@
       }
       return;
     }
-    const nameBtn = e.target.closest(".sp-detail .md-name-btn");
+    const nameBtn = e.target.closest(".mr-detail .md-name-btn");
     if (nameBtn) {
-      const li = nameBtn.closest(".sp-card");
+      const li = nameBtn.closest(".mr-row");
       if (nameBtn.dataset.profile) { openSystemProfile(Number(nameBtn.dataset.profile)); return; }
       const o = sp.open.get(li.dataset.key);
       if (o) {
@@ -6434,10 +7100,15 @@
       return;
     }
     const btn = e.target.closest("[data-sp]");
-    if (!btn || btn.disabled) return;
+    if (!btn) {
+      // Maç satırı aç/kapa: ok düğmesi ya da satırın düğme dışı bir yeri.
+      const key = mrToggleKey(e);
+      if (key) spToggle(key);
+      return;
+    }
+    if (btn.disabled) return;
     const act = btn.dataset.sp;
-    if (act === "toggle") spToggle(btn.dataset.key);
-    else if (act === "more") spMore(btn);
+    if (act === "more") spMore(btn);
     else if (act === "group") spOpenGroup((sp.prof.groups || [])[Number(btn.dataset.i)]);
     else if (act === "edit") {
       sp.editing = true;
@@ -6482,11 +7153,22 @@
 
   // Grup profilindeki "Sistem profili" düğmesi (§5.3): profile_id null ise
   // görünür ama AÇILMAZ, "henüz kayıt olmadı" uyarısı çıkar.
+  // Madde 5.b (2026-12-04): yazı yerine özgün SİMGE — pirinç çerçeveli altıgen
+  // arma içinde kişi silueti (satır içi SVG, currentColor; oyun varlığı değil).
+  // Erişilebilir ad aria-label + title'da aynen durur (account.sysprofile_btn).
+  const AC_SYSPROF_ICON =
+    `<svg class="ac-sysprof-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">` +
+    `<path d="M12 1.8 20.8 6.9v10.2L12 22.2 3.2 17.1V6.9Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>` +
+    `<path d="M12 4.6 18.4 8.3v7.4L12 19.4 5.6 15.7V8.3Z" fill="currentColor" opacity="0.14"/>` +
+    `<circle cx="12" cy="9.9" r="2.7" fill="currentColor"/>` +
+    `<path d="M7.4 16.6c.8-2.4 2.6-3.6 4.6-3.6s3.8 1.2 4.6 3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>` +
+    `</svg>`;
   function acSysProfileBtnHtml(pid) {
     const has = pid != null;
-    return `<div class="ac-sysprof"><button type="button" class="ac-btn ac-sysprof-btn${has ? "" : " ac-off"}"` +
+    const label = esc(t("account.sysprofile_btn"));
+    return `<div class="ac-sysprof"><button type="button" class="ac-sysprof-btn${has ? "" : " ac-off"}"` +
       (has ? ` data-profile="${Number(pid)}"` : ` aria-disabled="true"`) +
-      `>${esc(t("account.sysprofile_btn"))}</button>` +
+      ` aria-label="${label}" title="${label}">${AC_SYSPROF_ICON}</button>` +
       `<p class="ac-sysprof-note" role="status"></p></div>`;
   }
   function acBindSysProfileBtn(box) {

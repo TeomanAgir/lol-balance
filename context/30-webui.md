@@ -84,3 +84,17 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 - **Görünüm izni:** `showView` başında `viewAllowed()` — bilinmeyen ya da yetkisiz görünüm adı
   varsayılana (Dengele) düşer. Role bağlı yeni sekme buraya ve `acRenderNav`'a eklenir.
 - **Sağlık** yalnız `isGroupAdmin()`; `loadHealth()` admin değilse isteği HİÇ atmaz.
+- **Ortak maç satırı (`mr-`, 2. dilim):** `matchRowHtml(row, ctx)` TEK çizicidir; uç yanıtını satır
+  modeline `mrFromGroupMatch(m, povIds)` (grup maç öğesi) ve `mrFromProfileItem(it, ownerPid)`
+  (sistem profili öğesi) çevirir. Kullanıldığı yerler: Geçmiş, grup içi profil (`#prof-matches`,
+  `GET /players/{id}/matches`), sistem profili geçmişi + sabitlenen maç. Satır, bakış açısı
+  oyuncusunun sonucuna göre renklenir; bakış açısı yoksa skor satırı çizilir. Satır tıklanınca
+  AŞAĞI açılır ve içinde `matchDetailHtml` çizilir (ayrı maç detayı görünümü duruyor ama listeler
+  ona gitmez). YENİ maç listesi = bu bileşen; ayrı kart yazma.
+- **Maç detayında puan değişimi:** `mdDeltaHtml` her oyuncunun K/D/A'sının yanında (bekleyen maçta yok).
+- **Sistem profili süzgeç çubuğu:** süzme/sıralama SUNUCUDADIR (`auth_contract §7` parametreleri);
+  çubuk yeniden kurulmaz (`spSyncBar`), yalnız liste çizilir; imleç üretildiği sorguyla (`sp.q`)
+  gider, yarışta yalnız son istek çizilir (`sp.seq`).
+- **Grup profili banner'ı:** sol = maç + G/M · galibiyet oranı · ortalama KDA; sağ = favori eşya ·
+  favori koridor · favori karakter. "Diğer" bölümü yok. Sistem profili düğmesi simgedir
+  (`aria-label` = `account.sysprofile_btn`).

@@ -88,11 +88,12 @@ def test_only_history_reads_pending_submissions():
 
 
 def test_pending_card_and_detail_show_no_rating_and_no_admin_buttons():
-    hist = fn_body("async function loadMatches()")
-    assert "const deltaHtml = pending ? \"\"" in hist
-    assert "pendBadgeHtml(m.status)" in hist
-    assert "const open = () => (pending ? openPendingDetail(m) : openMatchDetail(m));" in hist
-    det = fn_body("async function openPendingDetail(m)")
+    # arayuz turu 2026-12-04: Gecmis satiri ortak mac satiridir (mr-); bekleyen
+    # satir puan degisimi tasimaz, detayi satir icinde /submissions/{id}'den acar.
+    conv = fn_body("function mrFromGroupMatch(m, povIds)")
+    assert "delta: pending ? null : mrScoreDelta(pov.rating_change)," in conv
+    assert "(r.pending ? pendBadgeHtml(r.status) : \"\")" in fn_body("function matchRowHtml(r, ctx)")
+    det = fn_body("async function mhToggle(key)")
     assert "api(`/submissions/${Number(m.submission_id)}`)" in det
     assert 'd.state === "approved" && d.match_id != null' in det
     for admin_only in ("/approve", "/reject", "cp-sub", "/admin/"):
@@ -194,7 +195,7 @@ def test_new_code_uses_no_native_dialogs():
     for sig in ("function cpSubCardHtml(s, kind)", "function cpSubClick(btn, box)",
                 "function cpSubAction(btn, box, busyKey, run)", "function cpSubSaveRoles(btn, box, id)",
                 "function cpBanReqClick(btn, box)", "function cpBanReqPaneHtml()",
-                "async function openPendingDetail(m)", "function dlRender(slot)",
+                "async function mhToggle(key)", "function dlRender(slot)",
                 "async function loadControl()", "function cpFail(e)"):
         body = strip_js_comments(fn_body(sig))
         for bad in ("confirm(", "alert(", "prompt("):
