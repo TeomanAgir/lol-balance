@@ -29,7 +29,13 @@
 /* display:flex vb. kurallar UA'nın [hidden] stilini ezmesin */
 [hidden] { display: none !important; }
 
-html { -webkit-text-size-adjust: 100%; }
+/* Kaydırma çubuğu yeri HER görünümde ayrılır: kısa görünümlerde (çubuk yok) ile
+   uzun görünümlerde (çubuk var) ortalanmış sayfa sütunu yatay oynamasın.
+   Desteklemeyen tarayıcıda kural yok sayılır (zararsız; yalnız kayma kalır).
+   body.sb-lock (overflow:hidden) çubuğu gizlese de gutter yerinde kalır → çekmece
+   açılıp kapanırken de kayma/çift boşluk yok. Süper yönetici paneli bu dosyayı
+   yükler, aynı kuralı alır. */
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -600,11 +606,13 @@ main { container: main / inline-size; }
   --k2-silver: #cfd8e4;
   --ink: #14100a;
 }
-/* GENİŞLİK: konseptte .hero TAM GENİŞLİK (full-bleed), .hero-in ve .body
-   1240px'e kadar. Profil görünümünde main'in 720px kısıtı kalkar; showView
-   .pa-full'u YALNIZ bu görünümde basar, diğer görünümler etkilenmez. */
-main.pa-full { max-width: none; padding: 0 0 40px; }
-main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
+/* GENİŞLİK (Teoman 2026-12-04, arayüz v2 geri alımı): grup içi profil DİĞER
+   SAYFALARLA AYNI 720px SÜTUNDADIR — Sıralama'dan profile geçince sütunun
+   genişliği ve kenarları değişmez. Konseptin tam genişlik zemin şeridi ve
+   1240px iç kapsayıcıları (eski tam genişlik sınıfı) KALKTI; kaide, sistem
+   profilinin başlığı gibi sütunun içinde durur. Aşağıdaki .k2- kuralları
+   bu sütuna göre yazılmıştır (iki yanlı sahne, tek sütun gövde); profile
+   özgü ek genişlik kuralı YAZILMAZ. */
 
 .k2-lbl {
   font-family: var(--display);
@@ -621,7 +629,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   border-bottom: 1px solid var(--line);
   background: radial-gradient(125% 95% at 50% 0%, #16283a 0%, var(--bg) 70%);
 }
-.k2-hero-in { max-width: 1240px; margin: 0 auto; padding: 26px 20px 0; }
+.k2-hero-in { padding: 22px 16px 0; }
 .k2-cap { text-align: center; }
 .k2-cap .k2-lbl { display: block; margin-bottom: 6px; }
 .k2-cap-nm {
@@ -668,16 +676,22 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 /* Puanın ALTINDA engine/formül satırı YOKTUR (Teoman düzeltmesi 1):
    konseptteki .cap-eng bilinçli olarak taşınmadı. */
 
-/* Göstergeler: kaidenin İKİ YANINDA, aynaya bakan rakam blokları. */
+/* Göstergeler: kaidenin İKİ YANINDA, aynaya bakan rakam blokları.
+   720px SÜTUN DÜZENİ (2026-12-04): konseptin üç sütunlu sahnesi (yan | vitrin
+   | yan) 688px içerikte sığmaz — üç madalyon (116+142+116 + 2×40 boşluk) ile
+   iki 186px'lik yan sütun yan yana binerdi. Bu yüzden vitrin üstte tam satır,
+   iki yan altında İKİ EŞ SÜTUN olarak AYNAYA BAKAR: sol yan sağa, sağ yan sola
+   yaslanır ve ortada ince bir çizgi iki yanı ayırır (kaidenin iki yanı). */
 .k2-stage {
   display: grid;
-  grid-template-columns: minmax(132px, 186px) minmax(0, 1fr) minmax(132px, 186px);
-  gap: 10px 24px;
-  align-items: center;
-  padding: 18px 0 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  padding: 16px 0 18px;
 }
-.k2-nbs { display: grid; min-width: 0; }
-.k2-nbs-l { text-align: right; }
+.k2-stage > .pb-plinth { grid-column: 1 / -1; order: -1; margin-bottom: 18px; }
+.k2-nbs { display: grid; align-content: start; min-width: 0; }
+.k2-nbs-l { text-align: right; padding-right: 24px; border-right: 1px solid var(--line); }
+.k2-nbs-r { padding-left: 24px; }
 .k2-nb { padding: 10px 0; min-width: 0; }
 .k2-nb + .k2-nb { border-top: 1px solid var(--line); }
 .k2-nb .k2-lbl { display: block; font-size: 10px; letter-spacing: 0.13em; margin-bottom: 1px; }
@@ -686,7 +700,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   align-items: baseline;
   gap: 7px;
   font-family: var(--mono);
-  font-size: 27px;
+  font-size: 24px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
@@ -709,7 +723,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 .k2-nb-v .k2-sep { color: var(--line); font-weight: 400; }
 .k2-nb-v .k2-txt {
   font-family: var(--display);
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -727,7 +741,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 .k2-nb-v .k2-txt.k2-fi-nm {
   flex: 1 1 0;
   min-width: 0;
-  font-size: 19px;
+  font-size: 18px;
   text-transform: none;
   letter-spacing: 0.01em;
   overflow: hidden;
@@ -743,19 +757,15 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
               var(--brass) 50%, var(--brass-dim) 78%, transparent);
 }
 
-/* GÖREV 31: kaide sahnesinin dar düzeni main'in GERÇEK genişliğine bağlı
-   (eski eşik viewport 900px'ti; panel akıştayken 960px viewport'ta 760px
-   içerikte geniş sahne madalyonu sağ sütunun üstüne bindiriyordu). */
-@container main (max-width: 880px) {
+/* Sütun 560px'in altına inince (tablet/telefon; main sorgu kapsayıcısı,
+   GÖREV 31) rakamlar ve yanlar arası boşluk bir kademe küçülür. */
+@container main (max-width: 559px) {
   .k2-hero-in { padding: 22px 14px 0; }
-  .k2-stage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; padding: 16px 0 18px; }
-  .pb-plinth { grid-column: 1 / -1; order: -1; margin-bottom: 16px; }
-  .k2-nbs-l { text-align: left; }
-  .k2-nbs-l .k2-nb-v { justify-content: flex-start; }
+  .k2-nbs-l { padding-right: 16px; }
+  .k2-nbs-r { padding-left: 16px; }
   .k2-nb-v { font-size: 22px; }
   .k2-nb-v .k2-txt.k2-fi-nm { font-size: 17px; }
   .k2-nb-v .k2-txt { font-size: 24px; }
-  main.pa-full #view-profile > .back-btn { margin: 12px 0 0 14px; }
 }
 /* Konseptte olmayan tek ek eşik: 420px'de rakam bloğunun alt yazısı
    (k/d/a, "14 maç") sayının ALTINA düşer, yoksa satır taşardı. */
@@ -764,14 +774,19 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   .k2-nb-v small { flex: 1 0 100%; }
 }
 /* Madde 5.a: ≤480px'te iki yan alt alta iner (tek sütun) — favori eşya adı ve
-   "maç + G/M" çifti dar ikinci sütunda sıkışmaz. */
+   "maç + G/M" çifti dar ikinci sütunda sıkışmaz. Tek sütunda ayna biter: iki
+   yan da sola yaslanır, orta çizgi yerine yanlar arasında yatay çizgi olur. */
 @media (max-width: 480px) {
   .k2-stage { grid-template-columns: minmax(0, 1fr); }
-  .k2-nbs-r { border-top: 1px solid var(--line); }
+  .k2-nbs-l { text-align: left; padding-right: 0; border-right: 0; }
+  .k2-nbs-l .k2-nb-v { justify-content: flex-start; }
+  .k2-nbs-r { padding-left: 0; border-top: 1px solid var(--line); }
 }
 
 /* ══════════ gövde ══════════ */
-.k2-body { max-width: 1240px; margin: 0 auto; padding: 24px 20px 70px; }
+/* Gövde main'in 720px sütununu kullanır (yatay dolgu 0: main'in 16px'i yeter);
+   maç geçmişi satırları sistem profilindekiyle AYNI genişlikte durur. */
+.k2-body { padding: 20px 0 40px; }
 .k2-sec { margin-bottom: 26px; }
 .k2-sec-hd {
   display: flex;
@@ -795,7 +810,9 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   .k2-sec-hd { flex-direction: column; align-items: flex-start; gap: 2px; }
   .k2-note { text-align: left; }
 }
-.k2-duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 320px); gap: 18px; }
+/* 720px sütunda rating grafiği tam genişlikte, rol yayları ALTINDA tek satır
+   (yan yana iki kart grafiği ~350px'e sıkıştırıyordu). */
+.k2-duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .k2-duo-solo { grid-template-columns: minmax(0, 1fr); }
 .k2-card {
   background: var(--surface);
@@ -812,14 +829,6 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
-}
-@media (max-width: 900px) {
-  .k2-body { padding: 20px 14px 60px; }
-}
-/* GÖREV 31: iki sütun kararı main'in gerçek genişliğine göre (panel akıştayken
-   viewport 900+ olsa da içerik daha dar olabilir). */
-@container main (max-width: 759px) {
-  .k2-duo { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ── Rol yayları: simge ortada, dolgu yayı çevrede ──
@@ -2036,7 +2045,45 @@ button.hl-role:hover { border-color: var(--brass-dim); }
      bölünüyordu. Rozet de 13px'te kalınca dört rollü şampiyon tek satırda. */
 }
 
-/* ── Maç geçmişi: ortak çipler (maç satırı mr- ve maç detayı kullanır) ── */
+/* ── Maç geçmişi (Geçmiş kartı) ──
+   CHANGE_REQUESTS 2026-12-04 Ek 3: Geçmiş ÖNCEKİ kart tasarımına döndü —
+   ölçüler, renkler, yazı tipleri d836f92'deki kartın aynısı. Eskiden farklar:
+   başlığın tamamı aç/kapa düğmesidir (.match-head bir <button>; eski tarih
+   düğmesinin dokunma hedefi kalıbı başlığa taşındı, yerleşim aynı), kart içinde maç
+   detayı açılır (.mc-detail), K/D/A + puan değişimi sütunları alt alta
+   hizalanır (sabit en + sağa yaslı, tabular-nums). */
+.match-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  min-width: 0;
+  cursor: pointer;
+}
+/* Void kart soluk; açıkken detay soluklaşmasın diye yalnız kartın kendi
+   parçaları (başlık + takımlar) soluk kalır. */
+.match-card.voided:not(.open) { opacity: 0.55; }
+.match-card.voided.open > .match-head,
+.match-card.voided.open > .match-teams { opacity: 0.55; }
+.match-card.open { border-color: var(--brass-dim); }
+.match-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: left;
+  /* GÖREV 31 dokunma hedefi kalıbı (eski tarih düğmesi): dolgu + eşit negatif
+     kenar → kartın yerleşimi değişmez; alt kenar -1px = eski 10px boşluk. */
+  padding: 11px 0;
+  margin: -11px 0 -1px;
+}
+.mh-when { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.match-head:hover .mh-when { color: var(--brass); }
 .win-tag {
   font-family: var(--display);
   font-size: 12px;
@@ -2058,12 +2105,71 @@ button.hl-role:hover { border-color: var(--brass-dim); }
   padding: 3px 10px;
   border-radius: 6px;
 }
+.match-teams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+/* Hijyen: grid çocuklarının varsayılan min-width:auto'su, içindeki .p-who
+   ellipsis kuralını etkisiz bırakıp sütunu içerik genişliğine göre şişirebilir
+   (klasik grid taşkını). min-width:0 sütunun gerçekten daralmasına izin verir;
+   geniş ekranda zaten yer bol olduğundan görünüm değişmez (fix-2c). */
+.match-teams > .team { min-width: 0; }
+.match-teams .team li { font-size: 14px; }
+.team .delta { font-variant-numeric: tabular-nums; font-size: 13px; }
 .delta.up { color: var(--ok); }
 .delta.down { color: var(--red); }
+.delta.none { color: var(--muted); }
+/* ── Geçmiş kartı K/D/A sütunu (GÖREV 19) — "mc-" öneki ──
+   Ad (.p-who, flex:1 + ellipsis) ile delta arasında soluk sayı: adın
+   kırpılması KDA'yı bozamaz. k/d/a'dan biri null ise app.js span'ı HİÇ basmaz.
+   Dar ekranda gizlenir (aşağıdaki 479px kuralı). */
+.team .mc-kda {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Alt alta hiza (Ek 3): K/D/A ve puan değişimi sabit en kutuda sağa yaslı →
+   satırlar arasında rakamlar aynı sütunda biter. Yazı tipi/boyutu değişmez;
+   en, ch cinsinden olduğu için 420px altındaki küçük puntoyla birlikte daralır.
+   7.5ch ≈ "12/10/15", 4.5ch ≈ "−12.3" (fmtDelta tek ondalık). */
+.match-teams .mc-kda { min-width: 7.5ch; text-align: right; }
+.match-teams .delta { flex: 0 0 auto; min-width: 4.5ch; text-align: right; }
+/* Dar ekranda KDA sütunu GİZLENİR (GÖREV 19 kararı: gizleme serbest, taşmayı
+   büyütmek yasak). Eşik 479'dur. */
+@media (max-width: 479px) {
+  .match-teams .mc-kda { display: none; }
+}
+/* ── Maç kartı şampiyon portresi (GÖREV 14 uzantısı) — "mc-" öneki ──
+   Kutunun boyutunu KAPSAYICI verir (dd- sözleşmesi); satır yüksekliğini
+   büyütmemek için 19px'te kalır. champion null → kutu yer kaplar ama görünmez.
+   Boş kutunun sınıfı "mc-none"dur, "empty" DEĞİL: global `.empty` kuralı
+   (padding: 40px 0) satırı 88px'e şişiriyordu. */
+.mc-champ { flex: 0 0 auto; align-self: center; width: 19px; height: 19px; }
+.mc-champ.mc-none { visibility: hidden; }
+/* Kart içinde açılan maç detayı (Ek 3): kartın iç dolgusunu negatif kenarla
+   aşıp kartın tam enine yayılır; alt köşeler kartın iç yarıçapıyla (12 − 1
+   çerçeve = 11px) birleşir. İçerik maç detay ekranının kendisidir (md-/mb-). */
+.mc-detail {
+  margin: 12px -16px -14px;
+  padding: 12px 10px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 11px 11px;
+  background: var(--bg);
+  min-width: 0;
+  cursor: auto;
+}
+@media (max-width: 479px) {
+  .mc-detail { padding: 10px 4px; }
+}
 
 /* ── Maç satırı (arayüz turu 2026-12-04, madde 4) — "mr-" öneki ──
-   Geçmiş + sistem profili birleşik geçmişi (ve sonraki dilimde grup profili)
-   TEK çiziciyi (app.js matchRowHtml) kullanır. Hibrit tasarım: düzen örnek
+   Profillerin maç listeleri (grup içi profil, sistem profili birleşik geçmişi
+   + sabitlenen maç) TEK çiziciyi (app.js matchRowHtml) kullanır; Geçmiş
+   kullanmaz (yukarıdaki kart, Ek 3). Hibrit tasarım: düzen örnek
    maç listesinden (sonuca göre renkli satır · bilgi · portre · K/D/A · eşyalar ·
    istatistik · 2×5 oyuncu · aç/kapa), görsel dil mevcut temadan (koyu yüzey,
    pirinç vurgu, mavi/kırmızı YALNIZ takım/sonuç anlamı). Renkler yeni sabit
@@ -2120,14 +2226,10 @@ button.hl-role:hover { border-color: var(--brass-dim); }
     "info champ kda   stats tog"
     "info items items stats tog";
 }
-/* Bakış açısı oyuncusu yok → orta bölüm skor satırıdır. */
+/* Bakış açısı oyuncusu yok (profillerde olmaz; savunma): orta bölüm boş. */
 .mr-no-pov .mr-main {
-  grid-template-columns: 104px minmax(0, 0.8fr) minmax(0, 1.2fr) 30px;
-  grid-template-areas: "info score players tog";
-}
-.mr-no-pov.mr-no-teams .mr-main {
   grid-template-columns: 104px minmax(0, 1fr) 30px;
-  grid-template-areas: "info score tog";
+  grid-template-areas: "info players tog";
 }
 .mr-main > * { min-width: 0; }
 
@@ -2230,21 +2332,6 @@ button.hl-role:hover { border-color: var(--brass-dim); }
 .mr-st dt { color: var(--muted); flex: 0 0 auto; }
 .mr-st dd { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
-/* Skor satırı (bakış açısı oyuncusu yok) */
-.mr-score { grid-area: score; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.mr-score-n {
-  font-family: var(--display);
-  font-size: 22px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.mr-tk.blue { color: var(--mr-blue-txt); }
-.mr-tk.red { color: var(--mr-red-txt); }
-.mr-score-sep { color: var(--muted); margin: 0 6px; }
-.mr-score .win-tag.blue { color: var(--mr-blue-txt); }
-.mr-score .win-tag.red { color: var(--mr-red-txt); }
-
 /* 2 × 5 oyuncu */
 .mr-players { grid-area: players; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .mr-team { list-style: none; display: grid; gap: 1px; min-width: 0; }
@@ -2301,11 +2388,7 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
       "info champ kda   tog"
       "info items items tog";
   }
-  .mr-no-pov .mr-main,
-  .mr-no-pov.mr-no-teams .mr-main {
-    grid-template-columns: minmax(0, 104px) minmax(0, 1fr) 30px;
-    grid-template-areas: "info score tog";
-  }
+  .mr-no-pov .mr-main { grid-template-columns: minmax(0, 1fr) 30px; grid-template-areas: "info tog"; }
 }
 /* <480px: bilgi + portre + KDA tek satır, eşyalar alt satır (tam genişlik). */
 @media (max-width: 479px) {
@@ -2321,7 +2404,6 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   .mr-champ, .mr-portrait { width: 40px; height: 40px; }
   .mr-kda-n { font-size: 15px; }
   .mr-sl { margin: 0 2px; }
-  .mr-score-n { font-size: 18px; }
   .mr-detail { padding: 10px 4px; }
 }
 /* ── Resmî rol simgesi (GÖREV 15) — ORTAK "pos-ico" öneki ──
@@ -2367,6 +2449,22 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   /* Metin YALNIZ simgeli kutunun içinde gizlenir: kural sınıfa bağlıdır, böylece
      pos-ico düşerse etiket kendiliğinden geri gelir. */
   .pos-ico .pos-ico-txt { display: none; }
+  /* Satırın üstündeyken pirinç: kart zaten tıklanabilir, simge de canlanır. */
+  .match-teams .team li:hover .pos-ico { background-color: var(--brass); }
+}
+/* Dar ekranda Geçmiş kartı satırı ÜÇ sabit parça taşır (rol · portre · delta)
+   ve ada pay kalmaz: rol etiketi min-width'siz ve küçük punto, boşluklar/iç
+   kenar kısılır. */
+@media (max-width: 420px) {
+  /* Teoman kararı (fix-2c): dar ekranda iki takım sütunu yan yana sığmıyor —
+     sütunlar alt alta dizilir; DOM sırası zaten mavi (100) önce. */
+  .match-teams { grid-template-columns: 1fr; }
+  .match-teams .team li { gap: 4px; padding-left: 6px; }
+  .match-teams .pos-tag { min-width: 0; font-size: 10px; letter-spacing: 0; }
+  .match-teams .delta { font-size: 12px; }
+  .match-teams .mc-champ { width: 16px; height: 16px; }
+  /* Simge de portreyle aynı ölçüye iner. */
+  .match-teams .pos-ico { --pos-ico: 16px; }
 }
 /* fix-2: .btn-void kaldırıldı — herkese açık void düğmesi Geçmiş kartından
    çıktı, eylem yalnız Kontrol Paneli'ndedir (.cp-btn.cp-danger).
@@ -2693,24 +2791,84 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
 .dd-ico.champ, .dd-ico.champ .dd-ph, .dd-ico.champ .dd-img { border-radius: 50%; }
 
 /* ── Maç detayı BUILD sekmesi (GÖREV 14) — "mb-" öneki ──
-   Rol-eşleşmeli satır: solda mavi (portre + eşyalar), sağda kırmızı AYNALI
-   (row-reverse → portre dış kenarda, eşyalar içeri doğru dizilir).
+   UI CHANGES v2 madde 2 (Teoman'ın seçtiği "B — İki satır, büyük portre"):
+   koridor satırı = mavi oyuncu · rol simgesi · kırmızı oyuncu (AYNA). Oyuncu
+   hücresi İKİ satırdır: dış kenarda büyük portre, yanında üstte AD · K/D/A ·
+   puan değişimi, altta EŞYALAR. Kırmızı taraf row-reverse ile aynalanır
+   (portre dış kenarda, eşyalar içeri doğru dizilir).
    Eşya sırası HAM sıradır; tek istisna ziynet eşyasıdır (Trinket etiketi):
    o her zaman 7. slota alınır, boş kutular ondan ÖNCE toplanır (bkz. app.js
-   mbOrderItems). Kırmızı taraf aynası row-reverse ile korunur.
-   Slotlar sarar ve --mb-slot ile küçülür → 320px'de yatay taşma yok. */
-.mb-graph { --mb-slot: 26px; --mb-champ: 32px; }
-.mb-sides { display: flex; align-items: flex-start; gap: 10px; }
-.mb-side {
-  flex: 1 1 0;
+   mbOrderItems). Eşya yuvası (--mb-slot) bu turda DEĞİŞMEDİ (build aynı
+   görünürlükte kalır); büyüyen yalnız portre ve ad/K/D/A'dır.
+   Uyum KAPSAYICIYA göredir (aynı detay Geçmiş kartında, profil satırında ve
+   ayrı görünümde farklı genişlikte çizilir): .mb-graph sorgu kabıdır, üç
+   kademe aşağıdaki @container mbgraph bloklarında.
+   Kontrast: ölüm sayısı ve düşüş deltası düz --red ile yüzeyde ~4.3:1 kalıyordu
+   → beyaza açılmış --mb-red-txt (mr- satırındaki --mr-red-txt'in aynı karışımı). */
+.mb-graph {
+  --mb-slot: 26px;
+  --mb-champ: 60px;
+  --mb-big: 18px;
+  --mb-red-txt: color-mix(in srgb, var(--red) 70%, white);
+  container: mbgraph / inline-size;
+}
+.mb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  padding: 12px 0;
+}
+.mb-pl {
+  --mb-ring: color-mix(in srgb, var(--blue) 55%, var(--bg));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.mb-pl.red { --mb-ring: color-mix(in srgb, var(--red) 50%, var(--bg)); flex-direction: row-reverse; }
+/* Hesap sahibi: pirinç çerçeve (adı da .md-name-btn.ac-me ile pirinç) */
+.mb-pl.mb-me { --mb-ring: var(--brass); }
+.mb-pl-body {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 7px;
 }
-.mb-side.red { flex-direction: row-reverse; }
+.mb-pl.red .mb-pl-body { align-items: flex-end; }
+.mb-pl-top {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.mb-pl.red .mb-pl-top { flex-direction: row-reverse; }
+/* Ad: kırpılır (ellipsis, .md-name-btn > .md-name-txt); K/D/A ve delta KIRPILMAZ. */
+.mb-pl-top > .md-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--mb-big);
+  font-weight: 700;
+}
+.mb-kda {
+  flex: none;
+  font-family: var(--display);
+  font-size: var(--mb-big);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text);
+}
+.mb-sl { color: var(--muted); font-weight: 400; margin: 0 0.25em; }
+.mb-d { color: var(--mb-red-txt); }
+.mb-pl-top > .md-delta { flex: none; font-size: 12px; }
+.mb-graph .delta.down { color: var(--mb-red-txt); }
 .mb-items { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 3px; }
-.mb-side.red .mb-items { flex-direction: row-reverse; }
+.mb-pl .mb-items { flex: 0 1 auto; max-width: 100%; }
+.mb-pl.red .mb-items { flex-direction: row-reverse; }
 /* Slot HER KOŞULDA --mb-slot kenarlı bir karedir; kutu ölçüsü burada kilitlenir:
    padding/border sıfırlanır ve box-sizing: border-box ile kenarlık ölçünün İÇİNE
    alınır (boş slotun 1px kesik çizgisi kareyi büyütmez), align-self: flex-start
@@ -2728,7 +2886,15 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   width: var(--mb-slot);
   height: var(--mb-slot);
 }
-.mb-champ { width: var(--mb-champ); height: var(--mb-champ); }
+/* Büyük portre: takım renginde 2px çerçeve (hesap sahibinde pirinç). Kenarlık
+   border-box ile ölçünün İÇİNDEDİR — portre --mb-champ'tan büyümez. */
+.mb-pl > .mb-champ {
+  width: var(--mb-champ);
+  height: var(--mb-champ);
+  align-self: center;
+  border: 2px solid var(--mb-ring);
+  border-radius: 50%;
+}
 /* Boş slot: envanterde o yer boş (items = [] ya da 7'den az eşya).
    Sınıf ".mb-empty"dir, ".empty" DEĞİL: global `.empty` (ortalı boş-durum
    paragrafı) `padding: 40px 0` ile slotu 26x26 yerine 26x82 çiziyor, eksik
@@ -2782,7 +2948,7 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   .md-val { font-size: 11px; }
   .md-name { font-size: 12px; }
   .md-team-val { font-size: 19px; }
-  .mb-graph { --mb-slot: 23px; --mb-champ: 28px; }
+  .mb-graph { --mb-slot: 23px; }
 }
 /* 320px: TOPLAM sayıları ve etiketleri küçülür → yatay taşma olmaz */
 @media (max-width: 380px) {
@@ -2792,10 +2958,35 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   .md-team-vals { gap: 8px; }
   .md-team-val { font-size: 16px; }
   .md-team-val small { font-size: 8.5px; letter-spacing: 0.08em; }
-  .mb-graph { --mb-slot: 20px; --mb-champ: 26px; }
-  .mb-sides { gap: 6px; }
-  .mb-side { gap: 4px; }
+  .mb-graph { --mb-slot: 20px; }
   .mb-tip { max-width: 160px; }
+}
+/* BUILD satırı — KAPSAYICI kademeleri (.mb-graph içerik genişliği; eşya yuvası
+   yukarıdaki viewport kurallarıyla bugünküyle aynı kalır):
+   ≥760px  geniş: portre 60px, ad/K/D/A 18px, rol sütunu 64px (maket ölçüleri)
+   520–759 orta : portre 48px, ad/K/D/A 16px, rol sütunu 40px
+   <520px  dar  : portre 40px, ad/K/D/A 15px, ad ile K/D/A SARAR (alt alta),
+                  eşyalar sarar, rol sütunu 28px
+   <300px  (320px viewport): portre hücrenin ÜSTÜNE çıkar → K/D/A gövdeye sığar.
+   Her kademede iki yan sütun minmax(0, 1fr): yatay taşma yok. */
+@container mbgraph (max-width: 759px) {
+  .mb-row { --mb-champ: 48px; --mb-big: 16px; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); }
+  .mb-pl { gap: 10px; }
+  .mb-pl-top { gap: 8px; }
+  .mb-pl-body { gap: 6px; }
+}
+@container mbgraph (max-width: 519px) {
+  .mb-row { --mb-champ: 40px; --mb-big: 15px; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); column-gap: 4px; }
+  .mb-pl { gap: 6px; }
+  .mb-pl-top { flex-wrap: wrap; row-gap: 2px; column-gap: 6px; }
+  .mb-pl-top > .md-name { max-width: 100%; }
+  .mb-pl-body { gap: 5px; }
+}
+@container mbgraph (max-width: 299px) {
+  .mb-pl, .mb-pl.red { flex-direction: column; align-items: flex-start; }
+  .mb-pl.red { align-items: flex-end; }
+  .mb-pl > .mb-champ { align-self: auto; }
+  .mb-pl-body { width: 100%; }
 }
 
 /* ── Collector sağlığı (GÖREV 13; GÖREV 20 ile kendi sekmesine taşındı) —
@@ -3459,7 +3650,7 @@ main.pa-wide { max-width: 1080px; }
 .rlt-item-name { overflow-wrap: anywhere; }
 .rlt-mission { margin-top: 10px; font-size: 13px; color: var(--muted); }
 
-/* RULET rozeti: maç satırı çipi + maç detayı başlığı (win-tag ölçüleri). */
+/* RULET rozeti: Geçmiş kartı başlığı + maç satırı çipi + maç detayı başlığı (win-tag ölçüleri). */
 .rlt-badge {
   font-family: var(--display);
   font-size: 12px;
@@ -3471,6 +3662,8 @@ main.pa-wide { max-width: 1080px; }
   background: color-mix(in srgb, var(--brass) 20%, transparent);
   color: var(--brass);
 }
+/* Geçmiş kartı başlığındaki rozet grubu; dar ekranda sarar (taşma yok). */
+.mh-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 /* Maç detayı: rulet görev bölümü */
 .rlt-sec { margin-top: 22px; }
@@ -4088,6 +4281,7 @@ main.pa-wide { max-width: 1080px; }
 .board tr.ac-me td { background: color-mix(in srgb, var(--brass) 6%, transparent); }
 .board tr.ac-me td:first-child { box-shadow: inset 3px 0 0 var(--brass); }
 .player-card.ac-me { box-shadow: inset 3px 0 0 var(--brass-dim); }
+.team li.ac-me,
 .mr-pl.ac-me {
   background: color-mix(in srgb, var(--brass) 7%, transparent);
   box-shadow: inset 2px 0 0 var(--brass);
@@ -4280,6 +4474,9 @@ main.pa-wide { max-width: 1080px; }
 }
 #view-sysprofile .k2-hero-in { padding: 22px 16px 0; }
 #view-sysprofile .k2-body { padding: 20px 0 40px; }
+/* Sistem profilinin üç rakamı 22px'te kalır (grup profilinin 720 sütun düzeni
+   .k2-nb-v'yi 24px'e aldığında burası değişmesin diye). */
+#view-sysprofile .k2-nb-v { font-size: 22px; }
 .sp-nbs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -4481,6 +4678,7 @@ select.spf-input { cursor: pointer; }
   white-space: nowrap;
 }
 .pend-badge.rejected { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.match-card.pending { border-style: dashed; border-color: var(--brass-dim); }
 /* Yeni açılacak oyuncu işareti (profil bağlantısı yok) */
 .md-new-tag {
   font-family: var(--display);

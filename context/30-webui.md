@@ -98,3 +98,22 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 - **Grup profili banner'ı:** sol = maç + G/M · galibiyet oranı · ortalama KDA; sağ = favori eşya ·
   favori koridor · favori karakter. "Diğer" bölümü yok. Sistem profili düğmesi simgedir
   (`aria-label` = `account.sysprofile_btn`).
+
+## Arayüz v2 (2026-12-04 — `UI CHANGES v2` + Geçmiş revizyonu; CHANGE_REQUESTS aynı tarih Ek 3-5)
+- **Sayfa genişliği:** `main` 720px (Yönetim `pa-wide` 1080px). 1080 standardı denendi ve Teoman
+  tarafından GERİ ALINDI (CHANGE_REQUESTS 2026-12-04 Ek 6): yeni görünüm 720 sütuna göre
+  tasarlanır, sayfayı genişletme önerme. Grup içi profil de 720 sütundadır: `pa-full` sınıfı ve
+  1240px'lik `k2-` genişlikleri KALKTI (yukarıdaki `main.pa-full` ifadeleri geçersiz); banner sütunun
+  içindedir, sahne = üstte üç madalyon + altta karşılıklı iki istatistik yanı, rating grafiği tam
+  genişlik + altında rol ratingleri. `html` üzerinde `scrollbar-gutter: stable` sayfalar arası
+  kaymayı önler — kaldırma.
+- **Geçmiş kartı ESKİ tasarımdır** (`.match-card`, `mhCardHtml`, iki takım sütunu; kişisel sonuç
+  rengi YOK). `mr-` satırı yalnız profillerde. Kart başlığı `<button aria-expanded>`; detay kart
+  içinde açılır (`.mc-detail`). Yukarıdaki "Ortak maç satırı ... Geçmiş" ifadesi bu maddeyle
+  geçersizdir.
+- **Geçmiş sayfalıdır:** `GET /matches?paged=1&limit=20&include_pending=1` → `{items, next}`;
+  "Daha fazla" `before=next` ile SONA ekler (`mhMore`, `mhPg.seq`); ikinci sayfada
+  `include_pending` gönderilmez. Yönetim çıplak `limit=200` biçimini kullanmaya devam eder.
+- **Build sekmesi satırı ("B" tasarımı):** `mbPlayerHtml` — büyük portre + üstte ad/K-D-A/delta,
+  altta eşyalar; `.mb-graph` sorgu kapsayıcısıdır (≥760 / 520–759 / <520 / <300px kademeleri).
+  Diğer sekmeler `mdRowHtml` ile aynen.

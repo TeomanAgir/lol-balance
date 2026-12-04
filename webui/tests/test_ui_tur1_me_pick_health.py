@@ -91,8 +91,9 @@ def test_pick_view_is_gone_everywhere():
     for d in (TR, EN):
         left = [k for k in d if k.startswith("pick.") or k == "common.tab_pick"]
         assert not left, left
-    # pa- stilleri: yalniz Yonetim/profil genislik siniflari kaldi
-    assert set(re.findall(r"\.pa-[a-z-]+", CSS)) == {".pa-full", ".pa-wide"}
+    # pa- stilleri: yalniz Yonetim genislik sinifi kaldi (profilin pa-full'u
+    # 2026-12-04'te kalkti — profil de 720px sutunda)
+    assert set(re.findall(r"\.pa-[a-z-]+", CSS)) == {".pa-wide"}
     # advisor.js: yalniz Eslesme'nin kullandigi saf yardimcilar
     assert "window.PickAdvisor = { tierIndex, counterRecords, reverseCounterRecords };" in ADVISOR
     assert "function analyze(" not in ADVISOR and "function buildGroupIndex(" not in ADVISOR

@@ -172,7 +172,8 @@ def test_own_rows_are_marked_in_board_roster_matches_and_detail():
     assert 'card.classList.toggle("ac-me", isMe(p.id));' in APP
     assert 'btn.closest("tr").classList.add("ac-me");' in APP
     assert "const me = p.id != null && meFn(p.id);" in fn_body("function mrPlayersHtml(r, c)")
-    assert "isMe, names: \"player\"," in fn_body("function mhRowHtml(m)")
+    assert "isMe, names: \"player\"," in fn_body("function pmRowHtml(m)")
+    assert "const me = isMe(p.player_id);" in fn_body("function mcTeamHtml(m, team)")
     assert 'const mine = mdCtx ? pid != null && pid === mdCtx.me : isMe(id);' in fn_body("function mdNameHtml(side, id, inner)")
     assert "state.myPlayerIds = new Set(groups" in APP
     for sel in (".board tr.ac-me", ".player-card.ac-me", ".mr-pl.ac-me", ".md-name-btn.ac-me", ".ac-me-tag"):

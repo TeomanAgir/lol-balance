@@ -718,14 +718,17 @@ def test_concept_measurements_are_copied_verbatim():
     checks = [
         # kaide
         (r"\.k2-hero \{[^}]*radial-gradient\(125% 95% at 50% 0%, #16283a 0%, var\(--bg\) 70%\)", "hero gradient"),
-        (r"\.k2-hero-in \{[^}]*max-width: 1240px[^}]*padding: 26px 20px 0", "hero-in"),
+        # [2026-12-04] hero-in / govde / sahne / ikili: 720px sutun duzeni
+        # (konseptin 1240px ve uc sutunlu sahnesi geri alindi; ayrinti
+        # test_profile_sits_in_the_720_column).
+        (r"\.k2-hero-in \{[^}]*padding: 22px 16px 0", "hero-in"),
         (r"\.k2-cap-nm \{[^}]*clamp\(30px, 6vw, 52px\)", "ad puntosu"),
         (r"\.k2-cap-sc b \{[^}]*clamp\(34px, 7vw, 50px\)", "puan puntosu"),
-        (r"\.k2-stage \{[^}]*minmax\(132px, 186px\) minmax\(0, 1fr\) minmax\(132px, 186px\)", "sahne izgarasi"),
-        (r"\.k2-nb-v \{[^}]*font-size: 27px", "rakam puntosu"),
+        (r"\.k2-stage \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)", "sahne izgarasi"),
+        (r"\.k2-nb-v \{[^}]*font-size: 24px", "rakam puntosu"),
         # govde
-        (r"\.k2-body \{[^}]*max-width: 1240px[^}]*padding: 24px 20px 70px", "govde"),
-        (r"\.k2-duo \{[^}]*minmax\(0, 1fr\) minmax\(220px, 320px\)", "ikili izgara"),
+        (r"\.k2-body \{[^}]*padding: 20px 0 40px", "govde"),
+        (r"\.k2-duo \{[^}]*grid-template-columns: minmax\(0, 1fr\);", "ikili izgara (tek sutun)"),
         # rol yaylari
         (r"\.k2-gauges \{[^}]*minmax\(84px, 1fr\)", "yay izgarasi"),
         (r"\.k2-gg-w \{[^}]*clamp\(62px, 18vw, 78px\)", "yay capi"),
@@ -758,13 +761,53 @@ def test_medal_is_an_octagon_plate_not_a_rounded_card():
     assert "border: 0" in card.group(1) and "background: none" in card.group(1)
 
 
-def test_profile_view_is_full_width():
-    """Konseptte hero full-bleed, icerik 1240px. Kisit YALNIZ profilde kalkar."""
+def _rule_bodies(css, selector):
+    """Bir secicinin (tek basina yazildigi) TUM kural govdeleri — media /
+    container bloklari icindekiler dahil."""
+    return re.findall(r"(?:^|[\s}])" + re.escape(selector) + r" \{([^}]*)\}", css, re.M)
+
+
+def test_profile_sits_in_the_720_column():
+    """[Teoman 2026-12-04] Grup ici profil diger sayfalarla AYNI 720px sutunda:
+    tam genislik istisnasi (pa-full) kalkti; ic kapsayicilar main'in sutununu
+    kullanir, 720'den buyuk piksel max-width tasimaz."""
     text, css = app_text(), css_text()
-    assert '$("#main").classList.toggle("pa-full", name === "profile");' in text
-    assert re.search(r"main\.pa-full \{[^}]*max-width: none", css)
-    # Global main kurali bozulmamis olmali.
+    assert "pa-full" not in css
+    assert 'classList.toggle("pa-full"' not in text
+    for sel in (".k2-hero-in", ".k2-body"):
+        bodies = _rule_bodies(css, sel)
+        assert bodies, f"{sel} kurali yok"
+        for body in bodies:
+            for px in re.findall(r"max-width:\s*(\d+)px", body):
+                assert int(px) <= 720, f"{sel} sutunu asiyor: max-width {px}px"
+            assert "max-width: none" not in body
+    # Sahne: vitrin ustte tam satir, iki yan altta aynaya bakan iki sutun.
+    assert re.search(r"\.k2-stage > \.pb-plinth \{[^}]*grid-column: 1 / -1;[^}]*order: -1;", css)
+    assert re.search(r"\n\.k2-nbs-l \{[^}]*text-align: right;[^}]*border-right: 1px solid var\(--line\);", css)
+    # <=480px: tek sutun, ayna biter (sol yan sola yaslanir, orta cizgi kalkar).
+    narrow = css[css.index("@media (max-width: 480px) {\n  .k2-stage"):]
+    narrow = narrow[:narrow.index("\n}\n")]
+    assert "grid-template-columns: minmax(0, 1fr);" in narrow
+    assert ".k2-nbs-l { text-align: left; padding-right: 0; border-right: 0; }" in narrow
+    assert ".k2-nbs-l .k2-nb-v { justify-content: flex-start; }" in narrow
+    # Eski 1240px duzeninin olu sorgulari kalmadi.
+    assert "@container main (max-width: 880px)" not in css
+    assert "@container main (max-width: 759px)" not in css
+
+
+def test_page_widths_unchanged_main_720_management_1080():
+    """Diger sayfalarin genisligi DEGISMEDI: main 720, Yonetim (pa-wide) 1080."""
+    text, css = app_text(), css_text()
     assert re.search(r"^main \{[^}]*max-width: 720px", css, re.M)
+    assert re.search(r"^main\.pa-wide \{ max-width: 1080px; \}", css, re.M)
+    assert '$("#main").classList.toggle("pa-wide", name === "control");' in text
+    assert "--page-w" not in css
+
+
+def test_scrollbar_gutter_is_reserved():
+    """Kaydirma cubugu yeri hep ayrilir — sayfalar arasi 8px yatay kayma olmaz."""
+    css = css_text()
+    assert re.search(r"^html \{[^}]*scrollbar-gutter: stable;", css, re.M)
 
 
 def test_tier_label_is_calm_text_not_a_pill():

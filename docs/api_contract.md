@@ -566,6 +566,13 @@ GET  /matches?limit=20             → son maçlar, katılımcılar ve rating de
                                      (`limit` 1..200; Kontrol Paneli "tüm maçlar" için
                                      üst sınırı kullanır — maç sayısı 200'ü aşarsa
                                      sayfalama AYRI karardır, fix-3)
+GET  /matches?paged=1&limit=20[&before=<imleç>][&include_pending=1]
+                                   → 200 {"items": [...], "next": "<imleç>"|null}
+                                     SAYFALI biçim (Geçmiş ekranı, Teoman 2026-12-04: "neden az
+                                     maç gösteriliyor" — ekran yalnız son 20 maçı çekiyordu).
+                                     `paged` verilmezse yanıt yukarıdaki ÇIPLAK liste olarak
+                                     kalır (eski collector'lar ve Yönetim bu biçimi kullanır).
+                                     Kurallar aşağıda "Sayfalı maç listesi".
 GET  /matches/{id}                 → tek maç; liste elemanıyla birebir aynı şekil,
                                      bilinmeyen id → 404 (GÖREV 10: profil grafiğinden
                                      maç detayına atlama)
@@ -610,6 +617,20 @@ PUT  /matches/{id}/positions       → katılımcı rollerini günceller (GÖREV
   7'den uzun/int-olmayan dizi → `422`; bilinmeyen maç → `404`.
 - Yanıt: `{"updated": 2}`. Rating'e etkisi yoktur, hiçbir replay tetiklenmez;
   ham `ingest_events` değişmez (güncellenen yalnız `match_participants.items_json`).
+
+**Sayfalı maç listesi (`GET /matches?paged=1`, Teoman 2026-12-04):**
+- Öğe şekli `GET /matches` liste öğesiyle BİREBİR aynıdır; sıra `played_at` azalan, eşitlikte
+  `id` azalan. `void` maçlar bugünkü gibi listede yer alır (Geçmiş onları soluk gösterir).
+- `limit` 1–50 (varsayılan 20; dışı `422`). `before` opak imleçtir (bir önceki yanıtın `next`
+  değeri aynen); bozuk imleç `422`. `paged` yalnız `1`/`true` kabul eder; `before` tek başına
+  (`paged` olmadan) `422`.
+- `next`: bu sayfadan sonra daha eski MAÇ varsa imleç, yoksa `null`. İmleç yalnız maçlar
+  üzerinden ilerler (`played_at` + `id`).
+- `include_pending=1`: onay bekleyen gönderimler YALNIZ ilk sayfada (`before` yokken) döner —
+  HEPSİ (sayfa `limit`'ine sayılmazlar; en çok 50), o sayfanın maçlarıyla `played_at` sırasına
+  harmanlanmış olarak (aynı `played_at`'te bekleyen önce). `before` verilmişken bekleyen
+  gönderim dönmez. Böylece eski tarihli bir bekleyen gönderim sayfalar arasında kaybolmaz.
+- Yetki ve diğer kurallar çıplak biçimle aynıdır. Salt okunur.
 
 **Oyuncunun maç geçmişi (arayüz turu, Teoman 2026-12-04 — grup içi profilde maç geçmişi):**
 ```
