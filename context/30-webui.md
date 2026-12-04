@@ -92,9 +92,19 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
   AŞAĞI açılır ve içinde `matchDetailHtml` çizilir (ayrı maç detayı görünümü duruyor ama listeler
   ona gitmez). YENİ maç listesi = bu bileşen; ayrı kart yazma.
 - **Maç detayında puan değişimi:** `mdDeltaHtml` her oyuncunun K/D/A'sının yanında (bekleyen maçta yok).
-- **Sistem profili süzgeç çubuğu:** süzme/sıralama SUNUCUDADIR (`auth_contract §7` parametreleri);
-  çubuk yeniden kurulmaz (`spSyncBar`), yalnız liste çizilir; imleç üretildiği sorguyla (`sp.q`)
-  gider, yarışta yalnız son istek çizilir (`sp.seq`).
+- **Maç geçmişi süzgeç penceresi (`mf-`, 2026-12-05 — eski her zaman açık `spf` kutusu KALKTI):**
+  TEK bileşen, iki yerde: sistem profili (`spMf`, durum `sp`) ve grup içi profil (`pmMf`, durum
+  `pm`); `mfCreate({px, root, st, refetch})`. Bölüm başlığında toplam + "Filtreler" düğmesi
+  (`mfHeadHtml`), altında etkin seçim etiketleri (`mfChipsHtml`; × tek seçimi kaldırır; seçim yoksa
+  satır yer kaplamaz), pencere ≥640px düğmeye bağlı açılır kutu, <640px alttan açılan sayfa
+  (karartma + `body.mf-lock`). Seçimler ANINDA uygulanır; "N maçı göster" / Esc / dışarı tıklama /
+  kapat yalnız pencereyi kapatır. Süzme/sıralama SUNUCUDADIR (`auth_contract §6`, api_contract
+  "Oyuncunun maç geçmişi"). Başlık/pencere yeniden KURULMAZ (`mfSync` günceller), yalnız liste
+  çizilir (`#sp-hlist`, `#pm-hlist`); imleç üretildiği sorguyla (`sp.q` / `pm.q`) gider, yarışta
+  yalnız son istek çizilir (`seq`). Kimlikler örnek önekli (`spf-…` / `pmf-…`): iki profil gövdesi
+  aynı anda DOM'da olabilir. Metinler ortak: `sysprofile.f_*` / `sysprofile.sort_*`. "Temizle"
+  sıralamayı silmez; düğmedeki sayı sıralama etiketini de sayar. Yeni maç listesine süzgeç
+  gerekiyorsa bu bileşeni tak, ikinci panel yazma.
 - **Grup profili başlığı:** aşağıdaki "Profil kalıbı" bölümüne bak (eski aynalı iki sütunlu banner
   KALKTI). Sistem profili düğmesi simgedir (`aria-label` = `account.sysprofile_btn`); kayıtsız oyuncuda
   uyarı `toast(..., "warn")` ile verilir (başlığa yazı basılmaz — ad sıkışıyordu).
