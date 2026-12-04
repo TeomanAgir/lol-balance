@@ -22,7 +22,8 @@ from ..schemas import (
 )
 from ..services import audit
 from ..services.badges import player_badges
-from ..services.match_cursor import decode_match_cursor, encode_match_cursor
+from ..services import match_history as mh
+from ..services.match_cursor import encode_match_cursor
 from ..services.membership import profile_ids
 from ..services.player_stats import player_stats
 from ..services.rank_delta import leaderboard_order, rank_deltas
@@ -39,7 +40,7 @@ from ..services.role_ratings import (
     role_perf_averages,
 )
 
-from .matches import _serialize_match
+from .matches import _MATCH_COLUMNS, _serialize_match
 
 router = APIRouter()
 
@@ -173,45 +174,79 @@ def player_profile_stats(
     return {**stats, "profile_id": profile_ids(conn, settings).get(player_id)}
 
 
+# Süzme + sıralama (api_contract §2 "Oyuncunun maç geçmişi" → "Süzme ve sıralama",
+# Teoman 2026-12-05): kuralların TEK tanımı `services/match_history.py` (sistem
+# profili geçmişiyle ortak). Bu uçta eşitlik kırılımı played_at azalan + maç id
+# azalandır — parametresiz sıranın ve eski imlecin ([played_at, match_id]) aynısı.
+_HISTORY_TIEBREAK = (
+    mh.SortKey("m.played_at", True, "str"),
+    mh.SortKey("m.id", True, "int"),
+)
+_HISTORY_SORT_KEYS = mh.build_sort_keys(_HISTORY_TIEBREAK)
+# `_serialize_match` `dict(match)` yayar: sayfa satırındaki sıra anahtarı
+# sütunları (k0, k1, ...) öğeye sızmasın diye yalnız maç sütunları aktarılır.
+_MATCH_FIELDS = tuple(c.strip() for c in _MATCH_COLUMNS.split(","))
+
+
 @router.get("/players/{player_id}/matches")
 def player_matches(
     player_id: int,
     limit: int = Query(default=20, ge=1, le=50),
     before: Optional[str] = Query(default=None, max_length=512),
+    champion: Optional[str] = Query(default=None, min_length=1, max_length=64),
+    result: Optional[mh.HistoryResult] = Query(default=None),
+    position: Optional[mh.HistoryPosition] = Query(default=None),
+    min_kda: Optional[float] = Query(default=None, ge=0),
+    sort: mh.HistorySort = Query(default="newest"),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """Oyuncunun maç geçmişi (api_contract §2 "Oyuncunun maç geçmişi").
 
     Yalnız `valid` + `roulette` maçlar (void ve onay bekleyenler girmez);
-    `played_at` azalan, eşitlikte `id` azalan. Öğe şekli `GET /matches` ile
-    aynı yardımcıdan (`_serialize_match`) gelir. Salt okunur.
+    varsayılan sıra `played_at` azalan, eşitlikte `id` azalan. Süzgeçler
+    oyuncunun O MAÇTAKİ satırına uygulanır (bir oyuncu bir maçta en çok bir
+    kez yer alır). Öğe şekli `GET /matches` ile aynı yardımcıdan
+    (`_serialize_match`) gelir. Sorgular: bir sayım + bir sayfa + bugünkü
+    serileştirme. Salt okunur.
     """
-    cursor = decode_match_cursor(before) if before else None
+    mh.check_min_kda(min_kda)
+    filters = mh.HistoryFilters(champion, result, position, min_kda)
+    specs = _HISTORY_SORT_KEYS[sort]
+    cursor = mh.decode_cursor(before, sort, filters, specs) if before else None
     if conn.execute("SELECT 1 FROM players WHERE id = ?", (player_id,)).fetchone() is None:
         raise HTTPException(404, detail=f"Oyuncu bulunamadı: {player_id}.")
-    cond, params = "", []
-    if cursor is not None:
-        cond = "AND (m.played_at < ? OR (m.played_at = ? AND m.id < ?)) "
-        params = [cursor[0], cursor[0], cursor[1]]
+    where, where_params = filters.sql()
+    scope = ("FROM matches m JOIN match_participants mp"
+             " ON mp.match_id = m.id AND mp.player_id = ?"
+             f" WHERE m.status IN ('valid', 'roulette'){where}")
+    total = conn.execute(f"SELECT COUNT(*) {scope}",
+                         (player_id, *where_params)).fetchone()[0]
+    cond, cursor_params = ("1", []) if cursor is None else mh.after_sql(specs, cursor)
     rows = conn.execute(
         "SELECT m.id, m.source_game_id, m.played_at, m.duration_s,"
-        " m.winner_team, m.status "
-        "FROM matches m WHERE m.status IN ('valid', 'roulette') "
-        "AND EXISTS (SELECT 1 FROM match_participants mp"
-        " WHERE mp.match_id = m.id AND mp.player_id = ?) "
-        f"{cond}ORDER BY m.played_at DESC, m.id DESC LIMIT ?",
-        (player_id, *params, limit + 1),
+        f" m.winner_team, m.status{mh.key_columns(specs)} "
+        f"{scope} AND ({cond}) ORDER BY {mh.order_by(specs)} LIMIT ?",
+        (player_id, *where_params, *cursor_params, limit + 1),
     ).fetchall()
     page = rows[:limit]
+    if len(rows) <= limit:
+        next_cursor = None
+    elif mh.is_legacy(sort, filters):
+        # Parametresiz çağrı: eski imleç biçimi aynen (geriye uyum).
+        next_cursor = encode_match_cursor(page[-1]["played_at"], page[-1]["id"])
+    else:
+        next_cursor = mh.encode_cursor(sort, filters, mh.row_key(specs, page[-1]))
     # profile_id eşlemesi istek başına BİR kez çözülür (GET /matches ile aynı desen).
     profiles = profile_ids(conn, settings)
     return {
         "items": [
-            _serialize_match(conn, m, settings.engine_version, profiles) for m in page
+            _serialize_match(conn, {f: m[f] for f in _MATCH_FIELDS},
+                             settings.engine_version, profiles)
+            for m in page
         ],
-        "next": (encode_match_cursor(page[-1]["played_at"], page[-1]["id"])
-                 if len(rows) > limit else None),
+        "next": next_cursor,
+        "total": total,
     }
 
 

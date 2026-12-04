@@ -53,7 +53,7 @@ def test_item_shape_equals_matches_list_item(client):
     mine = client.get(URL.format(1))
     assert mine.status_code == 200
     body = mine.json()
-    assert set(body) == {"items", "next"} and body["next"] is None
+    assert set(body) == {"items", "next", "total"} and body["next"] is None
     listed = {m["id"]: m for m in client.get("/api/v1/matches?limit=200").json()}
     assert len(body["items"]) == 2
     for item in body["items"]:
@@ -183,7 +183,7 @@ def test_player_without_matches_empty(client, db):
                      " VALUES ('lonely', 'Lonely', 'Lonely#FAKE')")
     pid = conn.execute("SELECT id FROM players WHERE puuid = 'lonely'").fetchone()[0]
     conn.close()
-    assert client.get(URL.format(pid)).json() == {"items": [], "next": None}
+    assert client.get(URL.format(pid)).json() == {"items": [], "next": None, "total": 0}
 
 
 # ── yetki + çoklu grup yalıtımı ────────────────────────────────────────────
