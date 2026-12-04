@@ -17,6 +17,7 @@ ACCOUNT_SUSPENDED = "account_suspended"    # 403 — giriş: hesap askıya alın
 NOT_GROUP_MEMBER = "not_group_member"      # 403 — oturum var, grubun üyesi değil
 NOT_GROUP_ADMIN = "not_group_admin"        # 403 — grup admini rolü gerekli (§3)
 KEY_CLOSED = "key_closed"                  # 401 — grupta API anahtarı kapalı (§5)
+DEVICE_SCOPE = "device_scope"              # 403 — cihaz oturumu bu uçta geçerli değil (auth_contract §3)
 
 
 class CodedHTTPException(HTTPException):

@@ -10,7 +10,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import make_payload
+from conftest import make_payload, web_session_headers
 
 HEARTBEAT = "/api/v1/health/heartbeat"
 COLLECTORS = "/api/v1/health/collectors"
@@ -238,15 +238,15 @@ def _roles(client):
     assert r.status_code == 201, r.text
     control = get_settings().control_db_path
     member_id = install_session(control, MEMBER_TOKEN, sysadmin=False,
-                                puuids=("puuid-01",))
+                                puuids=("puuid-01",), kind="web")
     gadmin_id = install_session(control, GADMIN_TOKEN, sysadmin=False,
-                                puuids=("puuid-02",))
+                                puuids=("puuid-02",), kind="web")
     r = client.put(f"/api/v1/sys/groups/main/admins/{gadmin_id}")
     assert r.status_code == 204, r.text
     client.post(HEARTBEAT, json={"client_id": "Ali-PC"})
     return (
-        {"Authorization": f"Bearer {MEMBER_TOKEN}", "X-Group": "main"},
-        {"Authorization": f"Bearer {GADMIN_TOKEN}", "X-Group": "main"},
+        {**web_session_headers(MEMBER_TOKEN), "X-Group": "main"},
+        {**web_session_headers(GADMIN_TOKEN), "X-Group": "main"},
         member_id,
     )
 

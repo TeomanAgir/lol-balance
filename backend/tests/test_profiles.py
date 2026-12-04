@@ -11,6 +11,7 @@ from conftest import (
     SYSADMIN_TOKEN,
     install_session,
     make_role_payload,
+    web_session_headers,
 )
 
 B_KEY = "prof-b-test-key"
@@ -18,9 +19,9 @@ B_ADMIN = "prof-b-admin-key"
 OWNER_TOKEN = "pytest-owner-device-token"
 VIEWER_TOKEN = "pytest-viewer-device-token"
 
-SYS = {"Authorization": f"Bearer {SYSADMIN_TOKEN}"}
-OWNER = {"Authorization": f"Bearer {OWNER_TOKEN}"}
-VIEWER = {"Authorization": f"Bearer {VIEWER_TOKEN}"}
+SYS = web_session_headers(SYSADMIN_TOKEN)
+OWNER = web_session_headers(OWNER_TOKEN)
+VIEWER = web_session_headers(VIEWER_TOKEN)
 A_SYS = {**SYS, "X-Group": "main", "X-Admin-Key": ADMIN_KEY}
 B_SYS = {**SYS, "X-Group": "b", "X-Admin-Key": B_ADMIN}
 
@@ -83,7 +84,7 @@ def env(monkeypatch, tmp_path):
 
     with _app(monkeypatch, tmp_path) as c:
         control = get_settings().control_db_path
-        install_session(control, SYSADMIN_TOKEN)
+        install_session(control, SYSADMIN_TOKEN, kind="web")
         ids = {}
         ids["A1"] = _ingest(c, API_KEY, make_role_payload("A-1", "2026-08-11T20:00:00Z"))
         ids["A2"] = _ingest(c, API_KEY, make_role_payload("A-2", "2026-08-12T20:00:00Z",
@@ -104,9 +105,10 @@ def env(monkeypatch, tmp_path):
         assert c.post("/api/v1/admin/replay", headers=A_SYS).status_code == 200
         c.owner_id = install_session(control, OWNER_TOKEN, sysadmin=False,
                                      puuids=(OWNER_MAIN_PUUID, OWNER_B_PUUID),
-                                     email="sahip@example.test")
+                                     email="sahip@example.test", kind="web")
         c.viewer_id = install_session(control, VIEWER_TOKEN, sysadmin=False,
-                                      puuids=("kimsenin-puuidi",), email="izleyen@example.test")
+                                      puuids=("kimsenin-puuidi",), email="izleyen@example.test",
+                                      kind="web")
         c.ids = ids
         c.tmp = tmp_path
         yield c
@@ -206,7 +208,7 @@ def test_totals_are_rating_free_sums(env):
 def test_sysadmin_without_players_has_no_group_cards(env):
     from app.config import get_settings
 
-    sys_id = install_session(get_settings().control_db_path, SYSADMIN_TOKEN)
+    sys_id = install_session(get_settings().control_db_path, SYSADMIN_TOKEN, kind="web")
     prof = _profile(env, sys_id)
     assert prof["groups"] == [] and prof["display_name"] is None
     assert prof["totals"]["matches_played"] == 0

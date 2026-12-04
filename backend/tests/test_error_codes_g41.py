@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from acct_helpers import (API_KEY, G2_KEY, PW, XRW, account_app, accept, bootstrap_sysadmin,
                           data_dir, invite_token, make_invite, second_client)
-from conftest import install_session, make_role_payload
+from conftest import install_session, make_role_payload, web_session_headers
 from test_submissions import seed
 
 pytestmark = pytest.mark.raw_ingest
@@ -28,12 +28,12 @@ def env(monkeypatch, tmp_path):
         seed(c, g2, key=G2_KEY, group_db=data_dir(tmp_path) / "group_g2.db")
         c.sys_id = bootstrap_sysadmin(c)
         c.member_id = install_session(data_dir(tmp_path) / "control.db", MEMBER,
-                                      sysadmin=False, puuids=("puuid-01",))
+                                      sysadmin=False, puuids=("puuid-01",), kind="web")
         yield c
 
 
 def member(group="main"):
-    return {"Authorization": f"Bearer {MEMBER}", "X-Group": group}
+    return {**web_session_headers(MEMBER), "X-Group": group}
 
 
 def assert_coded(r, status, code, detail):

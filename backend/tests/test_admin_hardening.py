@@ -19,7 +19,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 from conftest import (API_KEY, POSITIONS, install_session, make_role_payload,
-                      make_roster_payload, session_headers)
+                      make_roster_payload, session_headers, web_session_headers)
 
 # ASCII olmayan (Türkçe karakterli) anahtar — contract'taki kilitlenme senaryosu.
 NON_ASCII_ADMIN_KEY = "şifreğüç-123"
@@ -59,8 +59,8 @@ def _member_headers() -> dict:
     from app.config import get_settings
 
     install_session(get_settings().control_db_path, MEMBER_TOKEN, sysadmin=False,
-                    puuids=("puuid-01",))
-    return {"Authorization": f"Bearer {MEMBER_TOKEN}", "X-Group": "main"}
+                    puuids=("puuid-01",), kind="web")
+    return {**web_session_headers(MEMBER_TOKEN), "X-Group": "main"}
 
 
 def _ingest(client, game_id: str, played_at: str = "2026-08-11T20:00:00Z") -> int:
@@ -197,7 +197,7 @@ def test_new_admin_endpoints_work_for_admin(client, db):
 
 def test_api_key_layer_still_applies_on_new_admin_endpoints(client):
     """Oturum olmadan 401 (403 değil). GÖREV 39: alttaki katman oturumdur."""
-    client.headers.pop("Authorization")
+    client.headers.pop("Cookie")
     r = client.post("/api/v1/players", json={"display_name": "X"})
     assert r.status_code == 401
 

@@ -16,9 +16,12 @@ from conftest import (
     ADMIN_KEY,  # GÖREV 41: env'de tanımlı kalır ama okunmaz
     API_KEY,
     SYSADMIN_TOKEN,
+    add_session,
+    bearer_headers,
     install_session,
     make_payload,
     make_role_payload,
+    web_session_headers,
 )
 
 B_KEY = "grp-b-test-key"
@@ -26,9 +29,15 @@ B_ADMIN = "grp-b-admin-test-key"
 MEMBER_TOKEN = "pytest-member-device-token"   # yalnız ana grupta oyuncusu olan hesap
 OUTSIDER_TOKEN = "pytest-outsider-device-token"  # hiçbir grupta oyuncusu yok
 
-SYS = {"Authorization": f"Bearer {SYSADMIN_TOKEN}"}
-MEMBER = {"Authorization": f"Bearer {MEMBER_TOKEN}"}
-OUTSIDER = {"Authorization": f"Bearer {OUTSIDER_TOKEN}"}
+MEMBER_DEVICE_TOKEN = "pytest-member-collector-token"  # aynı üye hesabının cihaz oturumu
+
+# 2026-12-05 (auth_contract §3 "Cihaz oturumunun kapsamı"): grup uçları WEB
+# oturumuyla (çerez + X-Requested-With) çağrılır; cihaz oturumu yalnız
+# collector'ın altı ucunda geçerlidir (MEMBER_DEVICE).
+SYS = web_session_headers(SYSADMIN_TOKEN)
+MEMBER = web_session_headers(MEMBER_TOKEN)
+OUTSIDER = web_session_headers(OUTSIDER_TOKEN)
+MEMBER_DEVICE = bearer_headers(MEMBER_DEVICE_TOKEN)
 
 
 @contextmanager
@@ -84,11 +93,12 @@ def env(monkeypatch, tmp_path):
         assert c.post("/api/v1/ingest/match", json=_b_payload(),
                       headers={"X-API-Key": B_KEY}).status_code == 201
         control = get_settings().control_db_path
-        c.sys_id = install_session(control, SYSADMIN_TOKEN)
+        c.sys_id = install_session(control, SYSADMIN_TOKEN, kind="web")
         c.member_id = install_session(control, MEMBER_TOKEN, sysadmin=False,
-                                      puuids=("puuid-01",))
+                                      puuids=("puuid-01",), kind="web")
+        add_session(control, c.member_id, MEMBER_DEVICE_TOKEN)
         c.outsider_id = install_session(control, OUTSIDER_TOKEN, sysadmin=False,
-                                        puuids=("baska-bir-puuid",))
+                                        puuids=("baska-bir-puuid",), kind="web")
         c.tmp = tmp_path
         yield c
 
@@ -225,9 +235,20 @@ def test_collector_endpoints_also_work_with_session(env, method, path, body):
     assert r.status_code < 400, (path, r.status_code, r.text)
 
 
+@pytest.mark.parametrize("method,path,body", COLLECTOR_CALLS)
+def test_collector_endpoints_with_device_session(env, method, path, body):
+    """Cihaz oturumu: `GET /matches` collector'ın olağan akışında yok, kapsam
+    dışıdır (auth_contract §3) → 403 device_scope; diğerleri bugünkü gibi."""
+    r = env.request(method, path, json=body, headers={**MEMBER_DEVICE, "X-Group": "main"})
+    if path.endswith("/matches"):
+        assert r.status_code == 403 and r.json()["code"] == "device_scope", r.text
+    else:
+        assert r.status_code < 400, (path, r.status_code, r.text)
+
+
 def test_collector_ingest_with_device_session(env):
     r = env.post("/api/v1/ingest/match", json=make_role_payload("A-dev"),
-                 headers={**MEMBER, "X-Group": "main"})
+                 headers={**MEMBER_DEVICE, "X-Group": "main"})
     assert r.status_code == 201
 
 

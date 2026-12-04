@@ -25,8 +25,10 @@ from typing import TYPE_CHECKING, Iterator, Optional
 
 from fastapi import Depends, HTTPException, Request, Response
 
+from . import errors
 from .config import Settings, get_settings
 from .db import CONTROL_MIGRATIONS_DIR, connect, run_migrations
+from .errors import CodedHTTPException
 from .services import accounts
 from .services.mailer import Mailer, SmtpMailer
 
@@ -145,6 +147,51 @@ def clear_session_cookie(response: Response) -> None:
                            samesite="lax")
 
 
+# ── Cihaz oturumunun kapsamı (auth_contract §3, 2026-12-05) ──────────────
+# Cihaz (Bearer) oturumu YALNIZ bu (metot, rota şablonu) çiftlerinde geçerlidir;
+# diğer her uçta 403 `device_scope` — varsayılan-ret: listeye yazılmamış uç
+# (bugün var olan ya da ileride eklenecek) cihaz oturumuna kapalıdır. Şablon
+# `/api/v1` öneki OLMADAN yazılır (deps.API_KEY_ROUTES ile aynı kalıp).
+# Denetimin TEK noktası `optional_session`dır; oturumu hiç çözmeyen uçlar için
+# uygulama seviyesindeki `device_scope_guard` aynı yolu çağırır (main.py).
+API_PREFIX = "/api/v1"
+DEVICE_SCOPE_ROUTES = frozenset({
+    ("POST", "/ingest/match"),
+    ("POST", "/health/heartbeat"),
+    ("GET", "/players"),
+    ("GET", "/auth/me"),
+    ("GET", "/auth/sessions"),
+    ("DELETE", "/auth/sessions/{session_id}"),
+})
+DEVICE_SCOPE_DETAIL = ("Cihaz (collector) oturumu bu uçta geçerli değil; "
+                       "bu işlem için web arayüzünden giriş yapın.")
+
+# İstek içinde çözülmüş oturumun saklandığı scope anahtarı: oturum bir istekte
+# BİR kez çözülür (guard + dependency önbelleği aynı sonucu paylaşır).
+_SCOPE_KEY = "lol_balance.auth_session"
+_UNSET = object()
+
+
+def route_template(request: Request) -> Optional[str]:
+    """Eşleşen rotanın şablonu, `/api/v1` öneki atılmış; rota yoksa None."""
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    if not isinstance(path, str):
+        return None
+    if path.startswith(API_PREFIX + "/"):
+        path = path[len(API_PREFIX):]
+    return path
+
+
+def device_scope_allows(request: Request) -> bool:
+    path = route_template(request)
+    return path is not None and (request.method, path) in DEVICE_SCOPE_ROUTES
+
+
+def device_scope_error() -> CodedHTTPException:
+    return CodedHTTPException(403, DEVICE_SCOPE_DETAIL, errors.DEVICE_SCOPE)
+
+
 def _bearer_token(request: Request) -> Optional[str]:
     header = request.headers.get("authorization")
     if not header:
@@ -154,6 +201,11 @@ def _bearer_token(request: Request) -> Optional[str]:
         return None
     value = value.strip()
     return value or None
+
+
+def has_bearer(request: Request) -> bool:
+    """İstek `Authorization: Bearer <değer>` taşıyor mu (cihaz oturumu yolu)."""
+    return _bearer_token(request) is not None
 
 
 # ── Oturum çözümü ──────────────────────────────────────────────────────────
@@ -169,7 +221,38 @@ def optional_session(
     GET dışı istekte X-Requested-With yoksa 403. Geçerli oturumun süresi uzatılır
     (web: çerez de yeniden yazılır). Kimlik bilgisi taşımayan istek control.db'yi
     HİÇ açmaz (collector'ın X-API-Key istekleri dosya oluşturmaz).
+
+    Cihaz oturumunun kapsamı (auth_contract §3): geçerli cihaz oturumu,
+    eşleşen uç `DEVICE_SCOPE_ROUTES`'ta değilse 403 `device_scope` alır — rol,
+    üyelik ve gövde doğrulamasından önce. Geçersiz token kapsam denetimine
+    ulaşmaz (oturum yok → uçların bugünkü 401'i). Sonuç istek başına bir kez
+    hesaplanır ve scope'ta saklanır.
     """
+    cached = request.scope.get(_SCOPE_KEY, _UNSET)
+    if cached is not _UNSET:
+        return cached
+    session = _resolve_session(request, response, settings)
+    if session is not None and session.kind == "device" and not device_scope_allows(request):
+        raise device_scope_error()
+    request.scope[_SCOPE_KEY] = session
+    return session
+
+
+def device_scope_guard(
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Uygulama seviyesinde HER uca bağlanan dependency (main.py): Bearer
+    taşıyan istekte oturumu `optional_session` ile çözer, böylece oturumu hiç
+    çözmeyen uçlar da (ör. `POST /auth/login`) cihaz kapsamına girer. Bearer
+    taşımayan istekte hiçbir şey yapmaz (çerez/anahtar yolu değişmez)."""
+    if has_bearer(request):
+        optional_session(request, response, settings)
+
+
+def _resolve_session(request: Request, response: Response,
+                     settings: Settings) -> Optional[AuthSession]:
     bearer = _bearer_token(request)
     if bearer is not None:
         token, kind, via_cookie = bearer, "device", False

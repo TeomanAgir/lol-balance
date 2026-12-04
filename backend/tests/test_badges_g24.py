@@ -1132,7 +1132,7 @@ def test_badge_catalog_holders_match_the_per_player_endpoint(client, ids, db):
 
 
 def test_badge_catalog_requires_api_key(client):
-    client.headers.pop("Authorization")  # GÖREV 39: kimlik = oturum
+    client.headers.pop("Cookie")  # GÖREV 39: kimlik = oturum
     assert client.get("/api/v1/badges").status_code == 401
 
 
