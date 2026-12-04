@@ -129,6 +129,21 @@ CREATE TABLE profile_showcase (
 - **Cihaz token'ı (collector):** `Authorization: Bearer <token>`. Ömür 180 gün, kullanıldıkça
   uzar (mutlak ömrü YOKTUR — collector tarafına bu aşamada dokunulmadı); hesap sayfasından
   cihaz cihaz iptal edilir. Collector şifreyi SAKLAMAZ.
+- **Cihaz oturumunun kapsamı (Teoman, 2026-12-05 — "collector yalnız maç göndersin"):** cihaz
+  (Bearer) oturumu YALNIZ şu uçlarda geçerlidir:
+  `POST /ingest/match` · `POST /health/heartbeat` · `GET /players` · `GET /auth/me` ·
+  `GET /auth/sessions` · `DELETE /auth/sessions/{id}`.
+  - Bunların dışındaki HER uçta cihaz oturumu `403` + `code: "device_scope"` alır — hesabın rolü
+    ne olursa olsun (süper yönetici ve grup admini uçları dahil). Yetki denetimlerinden ÖNCE
+    uygulanır: kapsam dışı uçta 404/422/403-rol yerine hep bu yanıt döner.
+  - Kural varsayılan-reddir: yeni eklenen bir uç bu listeye yazılmadıkça cihaz oturumuna kapalıdır.
+  - `GET /auth/sessions` cihaz oturumuna yalnız KENDİ oturum kaydını döner (tek öğeli liste,
+    `current: true`); `DELETE /auth/sessions/{id}` cihaz oturumuyla yalnız kendi oturumunu siler
+    (başka `id` → `403 device_scope`). Böylece collector'ın "çıkış yap" akışı aynen çalışır.
+  - Listedeki uçlarda davranış DEĞİŞMEZ (üyelik, "gönderen maçta olmalı", engeller aynen).
+  - Web (çerez) oturumu ve API anahtarı yolu bu kuraldan etkilenmez.
+  - Sonuç: collector'ın komut satırındaki `backfill-positions` / `backfill-items` araçları
+    (grup admini uçları) artık çalışmaz; rol düzeltme web arayüzünden yapılır.
 - **Hız sınırı:** giriş, cihaz girişi, davet önizleme ve kabulü, sıfırlama isteği, sıfırlama,
   şifre değiştirme ve hesap silme — başarısız denemede ~250 ms sabit gecikme; IP başına
   60 sn'de 10 başarısız denemeden sonra 429 + `Retry-After`. Başarılı deneme sayacı SIFIRLAMAZ
