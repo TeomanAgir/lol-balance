@@ -1,6 +1,6 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-04 gece (orkestratör, arayüz v2 PR #104 bekliyor)
+Son güncelleme: 2026-12-04 akşam (orkestratör, "profil kalıbı" PR'ı bekliyor)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-04) — ARAYÜZ TURU
 Backend sağlamlaştırması bitti; Teoman kökteki `UI CHANGES` listesiyle (7 madde) arayüz turunu
@@ -15,7 +15,19 @@ açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum
    tabanlı). i18n_contract §1/§3 o dalda revize edildi (dil sorulmaz).
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
 
-## 2026-12-04 (gece): arayüz v2 — PR #104 bekliyor (branch `feat/gecmis-eski-kart`)
+## 2026-12-04 (akşam): "profil kalıbı" — dört ekran, PR bekliyor (branch `feat/profil-kalibi-dort-ekran`)
+- #104 main'de. Gece 20 temalı taslak üretildi, Teoman tamamını reddetti; "mevcut tasarımı baz alarak
+  iyileştir" dedi. Grup profili gerçek kod kopyası üstünde yeniden düzenlendi, öncesi/sonrası sunuldu,
+  KABUL edildi; aynı kalıp sistem profili, Enler, Sıralama'ya uygulandı, o da kabul edildi.
+  Kararlar: CHANGE_REQUESTS 2026-12-04 "Profil kalıbı". Harita: `30-webui.md` "Profil kalıbı".
+- Doğrulama: webui 355 (taban 293); depodaki kodun mock görüntüsü onaylanan görüntülerle karşılaştırıldı
+  (Enler, Sıralama, sistem profili bayt bayt aynı; grup profilinde yalnız rozet bağlantılarının noktalı
+  alt çizgisinde belli belirsiz fark). Backend/collector/rating'e dokunulmadı, o testler koşulmadı.
+  Gerçek backend'e karşı tarayıcı denemesi YAPILMADI.
+- Sıradaki aday (Teoman açarsa): aynı kalıbın Geçmiş, maç detayı, Dengele ve öteki görünümlere yayılması;
+  yazı tipleri hâlâ yalnız bu dört görünümde.
+
+## 2026-12-04 (gece): arayüz v2 — PR #104 MERGE EDİLDİ (branch `feat/gecmis-eski-kart`)
 - Önceki PR'lar main'de ve canlıda: #98/#99→#101 (arayüz turu 1-2), #100 (collector Client
   tasarımı), #102+#103 (3 adımlı kurulum, DPI, kendi kendini güncelleme). `v0.5.0` etiketi HENÜZ
   atılmadı (site indirmesi v0.4.0 veriyor); etiket Teoman'ın adımı.
