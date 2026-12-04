@@ -102,8 +102,11 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
 ## Arayüz v2 (2026-12-04 — `UI CHANGES v2` + Geçmiş revizyonu; CHANGE_REQUESTS aynı tarih Ek 3-5)
 - **Sayfa genişliği:** `main` 720px (Yönetim `pa-wide` 1080px). 1080 standardı denendi ve Teoman
   tarafından GERİ ALINDI (CHANGE_REQUESTS 2026-12-04 Ek 6): yeni görünüm 720 sütuna göre
-  tasarlanır, sayfayı genişletme önerme. Grup içi profil de 720 sütundadır. `html` üzerinde
-  `scrollbar-gutter: stable` sayfalar arası kaymayı önler — kaldırma.
+  tasarlanır, sayfayı genişletme önerme. Grup içi profil de 720 sütundadır: `pa-full` sınıfı ve
+  1240px'lik `k2-` genişlikleri KALKTI (yukarıdaki `main.pa-full` ifadeleri geçersiz); banner sütunun
+  içindedir, sahne = üstte üç madalyon + altta karşılıklı iki istatistik yanı, rating grafiği tam
+  genişlik + altında rol ratingleri. `html` üzerinde `scrollbar-gutter: stable` sayfalar arası
+  kaymayı önler — kaldırma.
 - **Geçmiş kartı ESKİ tasarımdır** (`.match-card`, `mhCardHtml`, iki takım sütunu; kişisel sonuç
   rengi YOK). `mr-` satırı yalnız profillerde. Kart başlığı `<button aria-expanded>`; detay kart
   içinde açılır (`.mc-detail`). Yukarıdaki "Ortak maç satırı ... Geçmiş" ifadesi bu maddeyle

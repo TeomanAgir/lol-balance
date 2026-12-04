@@ -1,6 +1,6 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-04 (orkestratör, arayüz turu 1. dilim PR'da; collector tarama düzeltmesi canlıda, PR #97)
+Son güncelleme: 2026-12-04 gece (orkestratör, arayüz v2 PR #104 bekliyor)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-04) — ARAYÜZ TURU
 Backend sağlamlaştırması bitti; Teoman kökteki `UI CHANGES` listesiyle (7 madde) arayüz turunu
@@ -14,6 +14,22 @@ açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum
    tek sayfa kurulum formu, dil düğmesi ayrı dalda yazıldı (`feat/collector-arayuz`, main
    tabanlı). i18n_contract §1/§3 o dalda revize edildi (dil sorulmaz).
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
+
+## 2026-12-04 (gece): arayüz v2 — PR #104 bekliyor (branch `feat/gecmis-eski-kart`)
+- Önceki PR'lar main'de ve canlıda: #98/#99→#101 (arayüz turu 1-2), #100 (collector Client
+  tasarımı), #102+#103 (3 adımlı kurulum, DPI, kendi kendini güncelleme). `v0.5.0` etiketi HENÜZ
+  atılmadı (site indirmesi v0.4.0 veriyor); etiket Teoman'ın adımı.
+- PR #104: Geçmiş ÖNCEKİ kart tasarımına döndü (satır içi açılma kaldı) · `GET /matches?paged=1`
+  + "Daha fazla" · Build sekmesi "B" tasarımı · grup içi profil 720 sütuna indi · kaydırma çubuğu
+  kayması düzeltildi. 1080px genişlik standardı denendi, Teoman beğenmedi, GERİ ALINDI.
+- Orkestratör doğrulaması: webui 293, backend 1034; mock ile tarayıcıda bütün görünümlerin
+  sütun kenarları aynı (profil dahil), 320–1440px'te taşma yok, Geçmiş kartı / "Daha fazla" /
+  Build satırı / profil görüldü. Gerçek backend'e karşı tarayıcı denemesi YAPILMADI (yerel DB'de
+  sayfalamayı gösterecek kadar maç yok).
+- Teoman: "bu tasarımları komple değiştirmemiz gerekecek bir ara; o zaman düzgünce derin çalışma
+  yapacağız." → parça parça görsel cila önerme; görsel değişikliği canlıdan ÖNCE göster, onay al.
+- Açık: `collectorimg.png` (kökte, izlenmiyor; Collector eşyası görseli — logo isteği, karar yok),
+  `signature` (imza koşulları notu; imza işi backlog), 28 Kasım Panthers maçı hâlâ sitede yok.
 
 ## 2026-12-04: arayüz turu 2. dilim — YAZILDI, PR #99 bekliyor (branch `feat/ui-tur-2`)
 - Ortak maç satırı `mr-` (ayrıntı `context/30-webui.md`), Geçmiş satır içi açılmaya geçti.
