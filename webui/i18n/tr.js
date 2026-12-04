@@ -297,6 +297,7 @@ window.I18N_DICTS.tr = {
   "faq.err_shape": "assets/faq/index.json beklenen şemada değil.",
   "matches.hint": "En yeni maçlar. Onay bekleyen maçlar da burada görünür; yönetici onaylayınca rating'e işlenir. Yanlış rolleri grup yöneticisi Yönetim sekmesinden düzeltir.",
   "matches.empty": "Henüz kayıtlı maç yok.",
+  "matches.more": "Daha fazla",
   "matches.win_blue": "Mavi kazandı",
   "matches.win_red": "Kırmızı kazandı",
   "matches.void_badge": "void",

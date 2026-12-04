@@ -79,7 +79,7 @@ def test_tabs_and_default_is_approval_with_counter():
 def test_only_history_reads_pending_submissions():
     assert APP_CODE.count("include_pending") == 1
     hist = fn_body("async function loadMatches()")
-    assert 'api("/matches?limit=20&include_pending=1")' in hist
+    assert "api(`/matches?paged=1&limit=${MH_PAGE}&include_pending=1`)" in hist
     assert "state.matches = list.filter(m => m.id != null);" in hist
     # diger liste cagrilari (profil endeksi, Yonetim) parametresiz kalir
     for call in re.findall(r'api\("/matches\?[^"]*"\)', APP_CODE):

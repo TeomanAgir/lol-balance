@@ -295,6 +295,7 @@ window.I18N_DICTS.en = {
   "faq.err_shape": "assets/faq/index.json does not match the expected schema.",
   "matches.hint": "The latest matches. Matches waiting for approval are shown here too; they count for ratings once an admin approves them. Wrong roles are fixed by a group admin in the Management tab.",
   "matches.empty": "No matches recorded yet.",
+  "matches.more": "Load more",
   "matches.win_blue": "Blue won",
   "matches.win_red": "Red won",
   "matches.void_badge": "void",

@@ -178,6 +178,7 @@ def test_history_opens_inline_and_pending_uses_submission():
     # backend sirasi korunur: liste yeniden SIRALANMAZ
     load = fn_body("async function loadMatches()")
     assert ".sort(" not in load and "mh.list = list;" in load
+    assert ".sort(" not in fn_body("async function mhMore()")
 
 
 def test_sysprofile_keeps_pin_more_and_toggle():

@@ -3755,6 +3755,10 @@
   // aynı düğmeyi çalıştırır (mhToggleKey). Açık kartlar yeniden çizimde (dil
   // değişimi, profilden geri dönüş) korunur.
   const mh = { list: [], open: new Map() };
+  // Sayfalama durumu: next = sonraki sayfa imleci, more = "Daha fazla" isteği
+  // sürüyor (çift tıklama koruması), seq = yarış koruması (yeni yükleme eskiyi geçersiz kılar).
+  const MH_PAGE = 20;
+  const mhPg = { next: null, more: false, seq: 0 };
 
   // Kart satırındaki şampiyon portresi (GÖREV 14 uzantısı): kartlar arasında
   // gezerken aranan maç yüzlerden tanınsın diye adın ÖNÜNE küçük portre girer.
@@ -3832,13 +3836,60 @@
     // GÖREV 41 (admin_contract §4.6): Geçmiş BEKLEYEN gönderimleri de gösterir
     // (id null, status "pending", submission_id). Yalnız burada — diğer maç
     // listesi çağrıları include_pending KULLANMAZ. Sıra backend'indir.
-    const list = await api("/matches?limit=20&include_pending=1");
+    // Sayfalı biçim (api_contract §3, Teoman 2026-12-04): {items, next}. Her
+    // yükleme İLK sayfadan başlar; devamı "Daha fazla" (mhMore) ile gelir.
+    const seq = ++mhPg.seq;
+    Object.assign(mhPg, { next: null, more: false });
+    const page = await api(`/matches?paged=1&limit=${MH_PAGE}&include_pending=1`);
+    if (seq !== mhPg.seq) return;   // daha yeni bir yükleme başladı
+    const list = (page && page.items) || [];
+    mhPg.next = (page && page.next) || null;
     // GÖREV 10: profil grafiğinden detaya atlarken önbellek — yalnız işlenmiş maçlar.
     state.matches = list.filter(m => m.id != null);
     mh.list = list;
     const keys = new Set(list.map(mrKeyOf));
     for (const k of [...mh.open.keys()]) if (!keys.has(k)) mh.open.delete(k);
     mhRender();
+  }
+
+  // "Daha fazla": sonraki sayfa listenin SONUNA eklenir (baştan çizilmez → açık
+  // kartlar ve stat seçimleri korunur). include_pending GÖNDERİLMEZ (bekleyenler
+  // yalnız ilk sayfada). Hata listeyi bozmaz; düğme yeniden denenebilir.
+  const mhMoreHtml = () => mhPg.next
+    ? `<button type="button" class="cp-btn pm-more" data-mh="more"${mhPg.more ? " disabled" : ""}>` +
+      `${esc(t(mhPg.more ? "common.loading" : "matches.more"))}</button>` : "";
+
+  function mhRenderMore() {
+    const w = $("#match-more");
+    if (w) w.innerHTML = mh.list.length ? mhMoreHtml() : "";
+  }
+
+  async function mhMore() {
+    if (!mhPg.next || mhPg.more) return;
+    const seq = mhPg.seq;
+    mhPg.more = true;
+    mhRenderMore();
+    try {
+      const page = await api(`/matches?paged=1&limit=${MH_PAGE}&before=${encodeURIComponent(mhPg.next)}`);
+      if (seq !== mhPg.seq) return;
+      const items = (page && page.items) || [];
+      mh.list = mh.list.concat(items);
+      state.matches = state.matches.concat(items.filter(m => m.id != null));
+      mhPg.next = (page && page.next) || null;
+      const box = $("#match-list");
+      if (box && currentView === "matches") {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = items.map(mhCardHtml).join("");
+        mhAfterRender(tmp);
+        box.append(...tmp.children);
+      }
+    } catch (e) {
+      if (seq !== mhPg.seq) return;
+      toast(e.message);
+    } finally {
+      if (seq === mhPg.seq) mhPg.more = false;
+    }
+    if (seq === mhPg.seq && currentView === "matches") mhRenderMore();
   }
 
   function mhDetailHtml(m, o) {
@@ -3860,6 +3911,7 @@
       ? mh.list.map(mhCardHtml).join("")
       : `<p class='empty'>${t("matches.empty")}</p>`;
     mhAfterRender(box);
+    mhRenderMore();
   }
 
   // Tek kartın yeniden çizimi: liste baştan kurulmaz, klavye odağı karta iade edilir.
@@ -3920,6 +3972,10 @@
     const card = e.target.closest(".match-card");
     return card ? card.dataset.key : null;
   }
+
+  $("#match-more").addEventListener("click", (e) => {
+    if (e.target.closest('[data-mh="more"]')) mhMore();
+  });
 
   // Olay delegasyonu: #match-list kalıcıdır → dinleyici TEK KEZ bağlanır.
   $("#match-list").addEventListener("click", (e) => {

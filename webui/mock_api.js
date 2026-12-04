@@ -2478,6 +2478,42 @@
 
     // GÖREV 41 (§4.4): include_pending=1 → bekleyen gönderimler played_at
     // sırasına harmanlanır (aynı anda bekleyen önce). Parametresiz yanıt aynı.
+    // SAYFALI biçim (api_contract §3 "Sayfalı maç listesi", Teoman 2026-12-04):
+    // ?paged=1&limit=1–50[&before=<imleç>][&include_pending=1] → {items, next}.
+    // Bekleyenler YALNIZ ilk sayfada, hepsi, limit'e sayılmadan. Mock'ta 20'den
+    // çok maç yoksa "Daha fazla" denensin diye mevcut maçlardan türetilmiş
+    // (deterministik) eski maçlar SANAL eklenir — yalnız bu biçimde görünür.
+    const pagedM = method === "GET" && path.match(/^\/matches\?(.*)$/);
+    if (pagedM && /(^|&)paged=(1|true)(&|$)/.test(pagedM[1])) {
+      const q = new URLSearchParams(pagedM[1]);
+      const limit = q.get("limit") == null ? 20 : Number(q.get("limit"));
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) return err(422, "limit 1–50 olmalı.");
+      let start = 0;
+      if (q.get("before") != null) {
+        const mm = /^p(\d+)$/.exec(String(q.get("before")));
+        if (!mm) return err(422, "Geçersiz imleç.");
+        start = Number(mm[1]);
+      }
+      const all = matches.slice();
+      const oldest = Math.min(...matches.map(m => Date.parse(m.played_at)));
+      for (let i = 0; all.length < 47 && matches.length; i++) {
+        const src = matches[i % matches.length];
+        all.push(Object.assign({}, src, {
+          id: 5000 + i, source_game_id: "mock-old-" + i,
+          played_at: new Date(oldest - (i + 1) * 86400000).toISOString().replace(".000Z", "Z"),
+        }));
+      }
+      all.sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at) || b.id - a.id);
+      let items = all.slice(start, start + limit).map(m => matchWithProfiles(group, m));
+      if (start === 0 && q.get("before") == null && /^(1|true)$/.test(q.get("include_pending") || "")) {
+        const pend = mockSubs.filter(x => x.state === "pending").map(subRender);
+        items = pend.concat(items).sort((a, b) => Date.parse(b.played_at) - Date.parse(a.played_at)
+          || (a.id == null ? -1 : 0) - (b.id == null ? -1 : 0));
+      }
+      return json({ items, next: start + limit < all.length ? "p" + (start + limit) : null });
+    }
+    if (pagedM && /(^|&)before=/.test(pagedM[1])) return err(422, "before yalnız paged=1 ile kullanılır.");
+
     if (method === "GET" && path.startsWith("/matches")) {
       const list = matches.map(m => matchWithProfiles(group, m));
       if (!/[?&]include_pending=(1|true)(&|$)/.test(path)) return json(list);
