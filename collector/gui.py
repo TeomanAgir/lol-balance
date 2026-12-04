@@ -43,6 +43,7 @@ from typing import Any, Callable, Optional, Sequence
 
 from . import __version__
 from . import account as account_mod
+from . import dpi
 from . import gui_model as model
 from . import history
 from .account import (
@@ -342,7 +343,8 @@ class CollectorApp:
 
         # --- görünüm durumu ---
         self.page = model.PAGE_HOME
-        self.setup_mode = model.SETUP_SETTINGS
+        #: Adımlı kurulumun kipi + etkin adımı (değerler widget'larda; `gui_model.SetupFlow`).
+        self.flow = model.SetupFlow()
         self.form_errors: dict[str, str] = {}
         self.form_warnings: dict[str, str] = {}
         self.form_message = ""
@@ -357,10 +359,17 @@ class CollectorApp:
 
         self.root = root if root is not None else tk.Tk()
         self.root.title(msg("gui.title", version=__version__))
-        self.root.geometry("{}x{}".format(*gui_theme.WINDOW_SIZE))
-        self.root.minsize(*gui_theme.MIN_SIZE)
+        # DPI: ölçek kökten BİR KEZ okunur; bütün piksel ölçüleri `gui_theme.px` ile çarpılır.
+        # Pencere ekrandan büyük açılmaz (ölçeklenmiş hedef ile kullanılabilir alanın küçüğü).
+        factor = gui_theme.install_scale(self.root)
+        size, minimum = gui_theme.window_geometry(factor, dpi.work_area() or self._screen_area())
+        self.root.geometry("{}x{}".format(*size))
+        self.root.minsize(*minimum)
         self.root.configure(bg=gui_theme.BG)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        # Enter = kurulumda İleri / bitir (yalnız ana pencerenin widget'larında; seçici
+        # penceresi ayrı bir Toplevel olduğu için etkilenmez)
+        self.root.bind("<Return>", self.on_setup_enter)
         self.fonts = gui_theme.Fonts(self.root)
         self.container: Any = None
         self._build()
@@ -368,6 +377,20 @@ class CollectorApp:
         self.log_handler = QueueLogHandler(self.log_queue)
         logging.getLogger().addHandler(self.log_handler)
         self.render()
+
+    def _screen_area(self) -> Optional[tuple[int, int]]:
+        """Windows dışı yedek: ekran boyutu (görev çubuğu payı düşülerek)."""
+        from . import gui_theme
+
+        try:
+            return (int(self.root.winfo_screenwidth()),
+                    int(self.root.winfo_screenheight()) - gui_theme.px(48))
+        except Exception:  # noqa: BLE001
+            return None
+
+    @property
+    def setup_mode(self) -> str:
+        return self.flow.mode
 
     # ------------------------------------------------------------------ #
     # Kurulum / yeniden kurulum (dil değişince)
@@ -394,7 +417,8 @@ class CollectorApp:
         }
 
     def _rebuild(self) -> None:
-        """Bütün metinleri yeni dilde yeniden kurar; log ve form içeriği korunur."""
+        """Bütün metinleri yeni dilde yeniden kurar; log, girilen değerler (şifre dahil — yalnız
+        bu yerel değişkende, bellekte) ve kurulumun etkin adımı (`self.flow`) korunur."""
         try:
             log_content = self.log_text.get("1.0", "end-1c")
             form = self.setup_view.values()
@@ -414,8 +438,8 @@ class CollectorApp:
             self.log_text.configure(state="disabled")
             self.log_text.see("end")
         for name, value in form.items():
-            if name != model.FIELD_PASSWORD:
-                self.setup_view.set_value(name, value)
+            self.setup_view.set_value(name, value)
+        form = {}
         if self.page == model.PAGE_SETUP and not form.get(model.FIELD_LOL_DIR):
             self.form_warnings[model.FIELD_LOL_DIR] = msg("gui.setup.lol_not_found")
         self.render()
@@ -468,7 +492,7 @@ class CollectorApp:
 
     def key_setup_enabled(self) -> bool:
         return (self.base_config is not None and self.state.active in (None, JOB_SETTINGS)
-                and self.setup_mode != model.SETUP_RELOGIN and not self._login_busy)
+                and self.setup_mode == model.SETUP_SETTINGS and not self._login_busy)
 
     def history_path(self) -> Path:
         base = self.base_config
@@ -569,37 +593,101 @@ class CollectorApp:
         self._rebuild()
 
     def on_settings(self) -> None:
-        """Üst çubuktaki Ayarlar: iş koşarken kilitli."""
+        """Üst çubuktaki Ayarlar: iş koşarken kilitli; akış dolu alanlarla 1. adımdan açılır."""
         if not self.settings_enabled():
             return
-        self.open_setup()
+        self.open_setup(explicit=True)
 
     def on_settings_from_status(self) -> None:
-        """Durum başlığındaki düğme: oturum düşmüşken iş koşsa da yeniden giriş açılır."""
-        if self.state.busy and self.expired:
+        """Durum başlığındaki düğme. Oturum düşmüşse "Yeniden giriş yap" doğrudan 3. adımı
+        (yalnız hesap alanları) açar — iş koşarken de. Diğer durumlarda (ayar/giriş yok) akış
+        kendiliğinden doğru adımda açılır."""
+        if self.expired:
             self.open_setup(relogin=True)
         elif not self.state.busy:
             self.open_setup()
 
-    def open_setup(self, *, relogin: bool = False) -> bool:
+    def open_setup(self, *, relogin: bool = False, explicit: bool = False) -> bool:
+        """Adımlı kurulumu açar. `explicit` = Ayarlar düğmesi (1. adımdan); değilse ayar varken
+        doğrudan hesap adımı (bkz. `gui_model.start_step`)."""
         if self.page == model.PAGE_SETUP:
             return False
         if relogin:
             if not (self.signed_in and self.expired):
                 return False
-            self.setup_mode = model.SETUP_RELOGIN
+            mode = model.SETUP_RELOGIN
         else:
             if not self.state.can_start(JOB_SETTINGS):
                 return False
             self.state.start(JOB_SETTINGS)
-            self.setup_mode = model.setup_mode_for(configured=self.base_config is not None,
-                                                   busy=False)
+            mode = model.setup_mode_for(configured=self.base_config is not None, busy=False)
+        self.flow = model.SetupFlow.open(mode, explicit=explicit)
         self.form_errors, self.form_warnings = {}, {}
         self.form_message = ""
         self._fill_setup_form()
         self.page = model.PAGE_SETUP
         self.render()
+        self._focus_step()
         return True
+
+    def _focus_step(self) -> None:
+        try:
+            self.setup_view.focus_step()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # --- adımlar arası gezinme ---
+
+    def _signed_backend(self) -> Optional[str]:
+        return (self.session.backend_url or None) if self.signed_in else None
+
+    def on_setup_primary(self) -> None:
+        """Alttaki ana düğme: son adımda bitir, öncekilerde İleri."""
+        if self.flow.is_last:
+            self.on_setup_save()
+        else:
+            self.on_setup_next()
+
+    def on_setup_enter(self, _event: Any = None) -> None:
+        if self.page == model.PAGE_SETUP and not self._login_busy:
+            self.on_setup_primary()
+
+    def on_setup_next(self) -> bool:
+        """İleri: YALNIZ etkin adımın doğrulaması; hata varsa alanın altında yazar ve adım
+        değişmez. Girilen değerler widget'larda kalır (geri dönünce kaybolmaz)."""
+        if self._login_busy or self.page != model.PAGE_SETUP or self.flow.is_last:
+            return False
+        step = self.flow.step
+        result = model.validate_step(step, self.setup_view.values(),
+                                     need_login=self.needs_login(),
+                                     signed_in_backend=self._signed_backend())
+        fields = model.STEP_FIELDS[step]
+        self.form_errors = dict(result.errors)
+        self.form_warnings = {k: v for k, v in self.form_warnings.items() if k not in fields}
+        self.form_warnings.update(result.warnings)
+        self.form_message = ""
+        if result.errors:
+            self.render()
+            return False
+        self.flow.advance()
+        self.render()
+        self._focus_step()
+        return True
+
+    def on_setup_back(self) -> None:
+        if self._login_busy or not self.flow.back():
+            return
+        self.form_errors, self.form_message = {}, ""
+        self.render()
+        self._focus_step()
+
+    def on_setup_step(self, step: int) -> None:
+        """İlerleme çubuğunda tamamlanmış bölmeye tıklama (ileri adıma gidilemez)."""
+        if self._login_busy or not self.flow.go_to(step):
+            return
+        self.form_errors, self.form_message = {}, ""
+        self.render()
+        self._focus_step()
 
     def close_setup(self) -> None:
         if self.page != model.PAGE_SETUP:
@@ -666,14 +754,16 @@ class CollectorApp:
         self.form_errors.pop(model.FIELD_LOL_DIR, None)
         self.form_warnings.pop(model.FIELD_LOL_DIR, None)
         if checked.error:
-            self.form_errors[model.FIELD_LOL_DIR] = msg(checked.error, path=checked.path)
+            self.form_errors[model.FIELD_LOL_DIR] = msg(checked.error,
+                                                        path=checked.path).strip()
         elif checked.warning:
             self.form_warnings[model.FIELD_LOL_DIR] = msg("gui.setup.lol_no_marker")
         self.render()
 
     def on_setup_save(self) -> None:
-        """KAYDET (VE GİRİŞ YAP): doğrula → `.env` yaz (wizard.save_settings, CLI ile ortak) →
-        gerekiyorsa arka planda giriş. Şifre alanı HEMEN temizlenir, şifre log'a yazılmaz."""
+        """Son adımın bitir düğmesi (GİRİŞ YAP VE BİTİR / KAYDET / GİRİŞ YAP): bütün adımları
+        doğrula (hatalı adım varsa ona dönülür) → `.env` yaz (wizard.save_settings, CLI ile
+        ortak) → gerekiyorsa arka planda giriş. Şifre alanı HEMEN temizlenir, log'a yazılmaz."""
         if self._login_busy or self.page != model.PAGE_SETUP:
             return
         values = self.setup_view.values()
@@ -681,9 +771,8 @@ class CollectorApp:
         self.setup_view.clear_password()
         need_login = self.needs_login()
         relogin = self.setup_mode == model.SETUP_RELOGIN
-        signed_backend = (self.session.backend_url or None) if self.signed_in else None
         result = model.validate_setup_form(values, need_login=need_login,
-                                           signed_in_backend=signed_backend)
+                                           signed_in_backend=self._signed_backend())
         errors = result.errors
         if relogin:
             errors = {k: v for k, v in errors.items() if k in model.relogin_only_fields()}
@@ -691,6 +780,9 @@ class CollectorApp:
         self.form_warnings = {} if relogin else result.warnings
         self.form_message = ""
         if errors:
+            invalid = model.first_invalid_step(errors)
+            if invalid is not None and invalid != self.flow.step:
+                self.flow.step = invalid  # hatalı adım gösterilir (ileri atlama yok: < bitiş)
             self.render()
             return
         if not relogin:
@@ -1356,12 +1448,13 @@ class CollectorApp:
         dialog = tk.Toplevel(self.root, bg=theme.BG)
         dialog.title(msg("gui.first_setup.title"))
         dialog.transient(self.root)
-        dialog.minsize(680, 400)
-        tk.Label(dialog, text=heading, anchor="w", justify="left", padx=16, pady=12,
-                 wraplength=720, bg=theme.BG, fg=theme.TEXT, font=fonts.body).pack(fill="x")
+        dialog.minsize(theme.px(680), theme.px(400))
+        tk.Label(dialog, text=heading, anchor="w", justify="left", padx=theme.px(16),
+                 pady=theme.px(12), wraplength=theme.px(720), bg=theme.BG, fg=theme.TEXT,
+                 font=fonts.body).pack(fill="x")
 
         scroll = theme.Scrollable(dialog, bg=theme.BG)
-        scroll.outer.pack(fill="both", expand=True, padx=16)
+        scroll.outer.pack(fill="both", expand=True, padx=theme.px(16))
         # İşaret durumu Python listesinde tutulur — `tkinter.BooleanVar` YOK: Variable'ın
         # `__del__`'i Tcl'e dokunur ve iş parçacığında çöp toplanırsa süreci düşürür.
         ticks: list[bool] = [False] * len(candidates)  # varsayılan: hiçbiri işaretli DEĞİL
@@ -1373,13 +1466,13 @@ class CollectorApp:
         for index, candidate in enumerate(candidates):
             box = tk.Checkbutton(
                 scroll.inner, text=format_setup_row(candidate), anchor="w",
-                justify="left", wraplength=700, bg=theme.BG, fg=theme.TEXT,
+                justify="left", wraplength=theme.px(700), bg=theme.BG, fg=theme.TEXT,
                 activebackground=theme.BG, activeforeground=theme.TEXT,
                 selectcolor=theme.SURFACE_2, font=fonts.body, highlightthickness=0,
                 command=lambda i=index: toggle(i),
             )
             box.deselect()
-            box.pack(fill="x", anchor="w", pady=1)
+            box.pack(fill="x", anchor="w", pady=theme.px(1))
             boxes.append(box)
 
         def set_all(value: bool) -> None:
@@ -1407,17 +1500,17 @@ class CollectorApp:
                 job, make_work(chosen), on_done=lambda stats: self.append_log(done(stats))
             )
 
-        buttons = tk.Frame(dialog, padx=16, pady=12, bg=theme.BG)
+        buttons = tk.Frame(dialog, padx=theme.px(16), pady=theme.px(12), bg=theme.BG)
         buttons.pack(fill="x")
         theme.flat_button(buttons, msg("gui.first_setup.select_all"), lambda: set_all(True),
-                          fonts, bg=theme.BG, pady=6).pack(side="left", padx=(0, 8))
+                          fonts, bg=theme.BG, pady=6).pack(side="left", padx=(0, theme.px(8)))
         theme.flat_button(buttons, msg("gui.first_setup.select_none"), lambda: set_all(False),
                           fonts, bg=theme.BG, pady=6).pack(side="left")
         theme.flat_button(buttons, msg("gui.first_setup.cancel"), cancel, fonts,
                           variant=theme.VARIANT_GHOST, bg=theme.BG, pady=6).pack(side="right")
         theme.flat_button(buttons, msg("gui.first_setup.send"), send, fonts,
                           variant=theme.VARIANT_PRIMARY, bg=theme.BG, pady=6
-                          ).pack(side="right", padx=(0, 8))
+                          ).pack(side="right", padx=(0, theme.px(8)))
         dialog.protocol("WM_DELETE_WINDOW", cancel)
         try:
             dialog.grab_set()  # liste açıkken ana pencerede başka iş başlatılmasın
@@ -1512,7 +1605,11 @@ def _collect_on_main_thread() -> None:
 
 
 def run_gui() -> int:
-    """Argümansız çalıştırmanın giriş noktası. tkinter yoksa `tkinter_available` False'tur."""
+    """Argümansız çalıştırmanın giriş noktası. tkinter yoksa `tkinter_available` False'tur.
+
+    Süreç Tk kökü kurulmadan ÖNCE DPI-farkında yapılır (yoksa Windows %125+ ölçekte pencereyi
+    bit eşlem olarak büyütür → bulanık yazı). Her hata yutulur; Windows dışında no-op."""
+    dpi.enable_dpi_awareness()
     app = CollectorApp()
     app.run()
     return 0

@@ -365,7 +365,8 @@ def validate_setup_form(
     result = FormResult()
     lol = check_lol_dir(values.get(FIELD_LOL_DIR))
     if lol.error:
-        result.errors[FIELD_LOL_DIR] = msg(lol.error, path=lol.path)
+        # CLI metni girintilidir; alanın altında girintisiz gösterilir
+        result.errors[FIELD_LOL_DIR] = msg(lol.error, path=lol.path).strip()
     else:
         result.cleaned[FIELD_LOL_DIR] = str(lol.path)
         if lol.warning:
@@ -390,3 +391,174 @@ def validate_setup_form(
 def relogin_only_fields() -> Sequence[str]:
     """`SETUP_RELOGIN` kipinde düzenlenebilir alanlar (iş koşarken ayarlar kilitli)."""
     return (FIELD_EMAIL, FIELD_PASSWORD)
+
+
+# --- adımlı kurulum (Teoman, 2026-12-04: tek sayfa form → 3 adım + ilerleme çubuğu) ---------- #
+
+STEP_LOL_DIR = 0
+STEP_DEVICE = 1
+STEP_ACCOUNT = 2
+STEPS = (STEP_LOL_DIR, STEP_DEVICE, STEP_ACCOUNT)
+#: Adımın i18n adı: `gui.step.<ad>` (başlık) ve `gui.setup.intro.<ad>` (açıklama).
+STEP_NAMES = {STEP_LOL_DIR: "lol_dir", STEP_DEVICE: "device", STEP_ACCOUNT: "account"}
+#: Her adımın alanları (doğrulama hatası yalnız o adımın alanlarından okunur).
+STEP_FIELDS = {
+    STEP_LOL_DIR: (FIELD_LOL_DIR,),
+    STEP_DEVICE: (FIELD_CLIENT_ID, FIELD_BACKEND),
+    STEP_ACCOUNT: (FIELD_EMAIL, FIELD_PASSWORD),
+}
+
+#: İlerleme çubuğu bölme durumları.
+STATE_DONE = "done"
+STATE_ACTIVE = "active"
+STATE_TODO = "todo"
+
+
+def step_title(step: int) -> str:
+    return {
+        STEP_LOL_DIR: msg("gui.step.lol_dir"),
+        STEP_DEVICE: msg("gui.step.device"),
+        STEP_ACCOUNT: msg("gui.step.account"),
+    }[step]
+
+
+def step_counter(step: int) -> str:
+    """`Adım 2 / 3`."""
+    return msg("gui.step.counter", n=step + 1, total=len(STEPS))
+
+
+def start_step(mode: str, *, explicit: bool) -> int:
+    """Akışın açıldığı adım.
+
+    - İlk açılış (ayar yok) ve Ayarlar düğmesi (`explicit`) → 1. adım.
+    - Ayar var ama giriş yok (açılışta/çıkışta kendiliğinden) → doğrudan 3. adım (1-2 tamamlanmış
+      görünür, geri dönülebilir).
+    - Yeniden giriş (oturum düştü) → 3. adım, yalnız hesap alanları.
+    """
+    if mode == SETUP_RELOGIN:
+        return STEP_ACCOUNT
+    if mode == SETUP_FIRST or explicit:
+        return STEP_LOL_DIR
+    return STEP_ACCOUNT
+
+
+@dataclass(frozen=True)
+class StepState:
+    step: int
+    number: int  # 1-tabanlı
+    title: str
+    state: str  # STATE_DONE / STATE_ACTIVE / STATE_TODO
+    clickable: bool
+
+
+def step_states(current: int, *, mode: str) -> list[StepState]:
+    """İlerleme çubuğunun bölmeleri: öncekiler tamamlanmış (tıklanınca o adıma dönülür), şimdiki
+    etkin, sonrakiler soluk ve TIKLANAMAZ. Yeniden giriş kipinde geri dönülmez (ayarlar kilitli)."""
+    states = []
+    for step in STEPS:
+        if step < current:
+            state = STATE_DONE
+        elif step == current:
+            state = STATE_ACTIVE
+        else:
+            state = STATE_TODO
+        states.append(StepState(
+            step=step, number=step + 1, title=display_upper(step_title(step)), state=state,
+            clickable=state == STATE_DONE and mode != SETUP_RELOGIN,
+        ))
+    return states
+
+
+@dataclass(frozen=True)
+class StepButtons:
+    back: bool
+    next: bool
+    #: Son adımın bitir düğmesi metninin anahtarı (son adım değilse None).
+    finish_key: Optional[str]
+    cancel: bool
+
+
+def finish_key(mode: str, *, need_login: bool) -> str:
+    if mode == SETUP_RELOGIN:
+        return "gui.setup.login"
+    return "gui.setup.finish_login" if need_login else "gui.setup.save"
+
+
+@dataclass
+class SetupFlow:
+    """Adımlı kurulumun durumu (alan DEĞERLERİ widget'larda durur; burada yalnız kip + adım)."""
+
+    mode: str = SETUP_SETTINGS
+    step: int = STEP_LOL_DIR
+
+    @classmethod
+    def open(cls, mode: str, *, explicit: bool) -> "SetupFlow":
+        return cls(mode=mode, step=start_step(mode, explicit=explicit))
+
+    @property
+    def is_last(self) -> bool:
+        return self.step == STEPS[-1]
+
+    def can_go_to(self, step: int) -> bool:
+        """Yalnız tamamlanmış (önceki) adıma dönülür; yeniden giriş kipinde hiç."""
+        return self.mode != SETUP_RELOGIN and step in STEPS and step < self.step
+
+    def go_to(self, step: int) -> bool:
+        if not self.can_go_to(step):
+            return False
+        self.step = step
+        return True
+
+    def back(self) -> bool:
+        return self.go_to(self.step - 1)
+
+    def advance(self) -> bool:
+        if self.is_last:
+            return False
+        self.step += 1
+        return True
+
+    def editable_fields(self) -> Sequence[str]:
+        return relogin_only_fields() if self.mode == SETUP_RELOGIN else FORM_FIELDS
+
+    def buttons(self, *, need_login: bool) -> StepButtons:
+        return StepButtons(
+            back=self.can_go_to(self.step - 1),
+            next=not self.is_last,
+            finish_key=finish_key(self.mode, need_login=need_login) if self.is_last else None,
+            cancel=self.mode != SETUP_FIRST,
+        )
+
+    def states(self) -> list[StepState]:
+        return step_states(self.step, mode=self.mode)
+
+
+def step_result(result: FormResult, step: int) -> FormResult:
+    """Tüm-form sonucunu tek adımın alanlarına süzer (`cleaned` olduğu gibi kalır)."""
+    fields = STEP_FIELDS[step]
+    return FormResult(
+        errors={k: v for k, v in result.errors.items() if k in fields},
+        warnings={k: v for k, v in result.warnings.items() if k in fields},
+        cleaned=dict(result.cleaned),
+    )
+
+
+def validate_step(
+    step: int,
+    values: dict[str, str],
+    *,
+    need_login: bool,
+    signed_in_backend: Optional[str] = None,
+) -> FormResult:
+    """İleri'ye basınca YALNIZ o adımın doğrulaması (kurallar `validate_setup_form`'la aynı)."""
+    whole = validate_setup_form(values, need_login=need_login,
+                                signed_in_backend=signed_in_backend)
+    return step_result(whole, step)
+
+
+def first_invalid_step(errors: dict[str, str]) -> Optional[int]:
+    """Bitirirken hatalı alanı olan ilk adım (hepsi geçerliyse None)."""
+    for step in STEPS:
+        if any(name in errors for name in STEP_FIELDS[step]):
+            return step
+    return None

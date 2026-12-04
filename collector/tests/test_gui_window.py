@@ -1,8 +1,8 @@
 """UI CHANGES madde 7 — yenilenen pencere: saf görünüm mantığı (`gui_model`, ekransız) +
 gerçek pencere akışları (ekran yoksa atlanır).
 
-Kapsam: dil varsayılanı/geçişi/kalıcılığı · kurulum formu doğrulama/kaydetme · ilk açılış →
-kurulum sayfası → ana sayfa · Ayarlar aç/kapa ve iş koşarken kilit · oturum düşünce yeniden
+Kapsam: dil varsayılanı/geçişi/kalıcılığı · kurulum doğrulama/kaydetme · ilk açılış →
+3 adımlı kurulum → ana sayfa · Ayarlar aç/kapa ve iş koşarken kilit · oturum düşünce yeniden
 giriş · durum çipleri · maç kartları · grup listesi · bağlantı satırları.
 """
 
@@ -287,34 +287,79 @@ def _close(app):
 needs_tk = pytest.mark.skipif(not gui.tkinter_available(), reason="tkinter kurulu değil")
 
 
+def _fits_without_scrolling(app) -> bool:
+    """Etkin adım varsayılan pencere boyutunda kaydırmasız sığar mı? (kurulumda sağ panel yok;
+    gövde = pencere yüksekliği − üst çubuk.)"""
+    from collector import gui_theme
+
+    app.root.update_idletasks()
+    (width, height), _ = gui_theme.window_geometry(gui_theme.get_scale(), None)
+    room = height - gui_theme.px(gui_theme.TOPBAR_H) - gui_theme.px(1)
+    page = app.setup_view.frame
+    return page.winfo_reqheight() <= room and page.winfo_reqwidth() <= width
+
+
 @needs_tk
-def test_first_open_goes_setup_then_home(monkeypatch, tmp_path, _isolated_app_dir):
-    """Ayar ve giriş yok → kurulum sayfası (Vazgeç yok, işler kilitli) → KAYDET VE GİRİŞ YAP →
-    `.env` yazılır (dil dahil) → arka planda giriş → ANA SAYFA."""
+def test_first_open_walks_the_three_steps_then_home(monkeypatch, tmp_path, _isolated_app_dir):
+    """Ayar ve giriş yok → 1. adım (Vazgeç/Geri yok, işler kilitli) → her İleri yalnız o adımı
+    doğrular → değerler adımlar arasında korunur → GİRİŞ YAP VE BİTİR → `.env` yazılır (dil
+    dahil) → arka planda giriş → ANA SAYFA."""
     lol = _lol(tmp_path)
     app, store, _ = _window(monkeypatch, tmp_path)
     try:
         app.bootstrap()
+        form = app.setup_view
         assert app.page == model.PAGE_SETUP and app.setup_mode == model.SETUP_FIRST
-        assert not app.setup_view.cancel.winfo_manager()  # ilk açılışta Vazgeç yok
+        assert app.flow.step == model.STEP_LOL_DIR
+        assert form.counter["text"] == "ADIM 1 / 3"
+        assert not form.cancel.winfo_manager()  # ilk açılışta Vazgeç yok
+        assert not form.back.winfo_manager()  # 1. adımda Geri yok
+        assert form.primary["text"].startswith("İLERİ")
         assert app.buttons[gui.JOB_LIVE]["state"] == "disabled"
         assert app.buttons[gui.JOB_SETTINGS]["state"] == "disabled"
         assert model.FIELD_LOL_DIR in app.form_warnings  # klasör bulunamadı uyarısı
+        assert _fits_without_scrolling(app)
         app.on_tab(model.PAGE_LOG)
         assert app.page == model.PAGE_SETUP  # sekmeler kurulumda kapalı
 
-        form = app.setup_view
-        app.on_setup_save()  # boş form: hatalar alanların altında
-        assert set(app.form_errors) >= {model.FIELD_LOL_DIR, model.FIELD_EMAIL,
-                                        model.FIELD_PASSWORD}
+        app.on_setup_primary()  # boş klasör: hata alanın altında, adım değişmez
+        assert app.flow.step == model.STEP_LOL_DIR
+        assert set(app.form_errors) == {model.FIELD_LOL_DIR}  # yalnız BU adımın alanı
+        assert form.errors[model.FIELD_LOL_DIR]["text"]
+
+        form.set_value(model.FIELD_LOL_DIR, str(lol))
+        app.on_setup_enter()  # Enter = İleri
+        assert app.flow.step == model.STEP_DEVICE and app.form_errors == {}
+        assert form.back.winfo_manager() and form.counter["text"] == "ADIM 2 / 3"
+        assert not form.key_row.winfo_manager()  # anahtarla kurulum yalnız Ayarlar kipinde
+        assert _fits_without_scrolling(app)
+        form.set_value(model.FIELD_CLIENT_ID, "masaustu")
+        assert app.on_setup_next() and app.flow.step == model.STEP_ACCOUNT
+        assert form.primary["text"] == "GİRİŞ YAP VE BİTİR"
+        assert _fits_without_scrolling(app)
+
+        app.on_setup_primary()  # boş hesap alanları: hatalar alanların altında
+        assert app.flow.step == model.STEP_ACCOUNT
+        assert set(app.form_errors) == {model.FIELD_EMAIL, model.FIELD_PASSWORD}
         assert form.errors[model.FIELD_EMAIL]["text"] == "E-postanı gir."
         assert not (_isolated_app_dir / ".env").exists()
 
-        form.set_value(model.FIELD_LOL_DIR, str(lol))
-        form.set_value(model.FIELD_CLIENT_ID, "masaustu")
+        # tamamlanmış adıma dönülür, değerler korunur; ileri adıma atlanmaz
+        app.on_setup_step(model.STEP_LOL_DIR)
+        assert app.flow.step == model.STEP_LOL_DIR
+        assert form.values()[model.FIELD_LOL_DIR] == str(lol)
+        app.on_setup_step(model.STEP_ACCOUNT)
+        assert app.flow.step == model.STEP_LOL_DIR
+        app.on_setup_next()
+        app.on_setup_back()
+        assert app.flow.step == model.STEP_LOL_DIR
+        app.on_setup_next()
+        app.on_setup_next()
+        assert form.values()[model.FIELD_CLIENT_ID] == "masaustu"
+
         form.set_value(model.FIELD_EMAIL, EMAIL)
         form.set_value(model.FIELD_PASSWORD, PASSWORD)
-        app.on_setup_save()
+        app.on_setup_primary()
         assert form.values()[model.FIELD_PASSWORD] == ""
         env = _load_env_file(_isolated_app_dir / ".env")
         assert env["LOL_DIR"] == str(lol) and env["CLIENT_ID"] == "masaustu"
@@ -337,12 +382,14 @@ def test_wrong_password_is_shown_on_the_page(monkeypatch, tmp_path):
         app.bootstrap()
         assert app.setup_view.values()[model.FIELD_LOL_DIR] == str(lol)  # otomatik bulundu
         assert model.FIELD_LOL_DIR not in app.form_warnings
+        assert app.on_setup_next() and app.on_setup_next()
         app.setup_view.set_value(model.FIELD_EMAIL, EMAIL)
         app.setup_view.set_value(model.FIELD_PASSWORD, "yanlis")
-        app.on_setup_save()
+        app.on_setup_primary()
         _drain(app, lambda: not app.login_busy)
         i18n.set_language("tr")
         assert app.page == model.PAGE_SETUP and "hatalı" in app.form_message
+        assert app.flow.step == model.STEP_ACCOUNT  # hesap adımında kalır
         assert app.setup_view.form_error["text"] == app.form_message
         assert not store.exists()
     finally:
@@ -369,22 +416,43 @@ def test_settings_open_close_and_lock(monkeypatch, tmp_path, config):
     try:
         assert app.page == model.PAGE_HOME and app.signed_in
         assert app.settings_enabled()
-        app.on_settings()
+        app.on_settings()  # Ayarlar: dolu alanlarla 1. adımdan
+        view = app.setup_view
         assert app.page == model.PAGE_SETUP and app.setup_mode == model.SETUP_SETTINGS
+        assert app.flow.step == model.STEP_LOL_DIR
+        assert view.values()[model.FIELD_LOL_DIR] == str(config.lol_dir)
         assert app.state.active == gui.JOB_SETTINGS
         assert app.buttons[gui.JOB_BACKFILL]["state"] == "disabled"
-        assert not app.needs_login()  # giriş varken şifre istenmez
-        assert not app.setup_view.login_fields.winfo_manager()
-        assert "Ali" in app.setup_view.signed_in_label["text"]
-        assert app.setup_view.cancel.winfo_manager()
-        app.setup_view.set_value(model.FIELD_CLIENT_ID, "degisti")
+        assert view.cancel.winfo_manager()  # her adımda Vazgeç
+        assert app.on_setup_next()
+        assert view.key_row.winfo_manager() and app.key_setup_enabled()  # Gelişmiş'te
+        assert _fits_without_scrolling(app)
+        view.set_value(model.FIELD_BACKEND, "https://baska.test")  # giriş varken değişmez
+        assert not app.on_setup_next() and app.flow.step == model.STEP_DEVICE
+        assert view.errors[model.FIELD_BACKEND].winfo_manager()  # hata alanın altında
+        assert _fits_without_scrolling(app)
+        view.set_value(model.FIELD_BACKEND, str(config.backend_url))
+        app.form_errors = {}
+        app.render()
+        assert not view.errors[model.FIELD_BACKEND].winfo_manager()
+        view.set_value(model.FIELD_CLIENT_ID, "degisti")
+        assert view.cancel.winfo_manager()
         app.on_setup_cancel()  # Vazgeç: değişiklik yazılmaz
         assert app.page == model.PAGE_HOME and app.state.active is None
         assert not Path(gui.app_dir() / ".env").exists()
 
         app.on_settings()
+        assert app.flow.step == model.STEP_LOL_DIR
+        app.on_setup_next()
         app.setup_view.set_value(model.FIELD_CLIENT_ID, "yeni-ad")
-        app.on_setup_save()  # Kaydet: yazar, ana sayfaya döner
+        app.on_setup_next()
+        assert app.flow.step == model.STEP_ACCOUNT
+        assert not app.needs_login()  # giriş varken şifre istenmez
+        assert not app.setup_view.login_fields.winfo_manager()
+        assert "Ali" in app.setup_view.signed_in_label["text"]
+        assert app.setup_view.primary["text"] == "KAYDET"
+        assert _fits_without_scrolling(app)
+        app.on_setup_primary()  # Kaydet: yazar, ana sayfaya döner
         assert app.page == model.PAGE_HOME and app.state.active is None
         assert _load_env_file(gui.app_dir() / ".env")["CLIENT_ID"] == "yeni-ad"
 
@@ -414,6 +482,11 @@ def test_expired_session_relogin_while_live_keeps_the_job(monkeypatch, tmp_path,
         assert app.status_action_enabled() and not app.settings_enabled()
         app.on_settings_from_status()
         assert app.page == model.PAGE_SETUP and app.setup_mode == model.SETUP_RELOGIN
+        assert app.flow.step == model.STEP_ACCOUNT  # doğrudan 3. adım
+        assert not app.setup_view.back.winfo_manager()  # geri dönülmez (ayarlar kilitli)
+        app.on_setup_step(model.STEP_LOL_DIR)
+        assert app.flow.step == model.STEP_ACCOUNT
+        assert app.setup_view.primary["text"] == "GİRİŞ YAP"
         assert app.state.active == gui.JOB_LIVE  # canlı iş sürüyor
         entries = app.setup_view.entries
         assert str(entries[model.FIELD_LOL_DIR]["state"]) == "disabled"
@@ -460,13 +533,21 @@ def test_language_chosen_before_setup_is_saved_with_the_form(monkeypatch, tmp_pa
     try:
         app.bootstrap()
         app.setup_view.set_value(model.FIELD_LOL_DIR, str(lol))
-        app.on_toggle_language()  # .env yok: bellekte; form değerleri korunur
+        assert app.on_setup_next()
+        app.setup_view.set_value(model.FIELD_CLIENT_ID, "masa")
+        app.on_toggle_language()  # .env yok: bellekte; adım + girilen değerler korunur
         assert i18n.get_language() == "en"
+        assert app.flow.step == model.STEP_DEVICE
         assert app.setup_view.values()[model.FIELD_LOL_DIR] == str(lol)
+        assert app.setup_view.values()[model.FIELD_CLIENT_ID] == "masa"
+        assert app.setup_view.counter["text"] == "STEP 2 / 3"
+        assert app.setup_view.heading["text"] == "DEVICE"
         assert app.page == model.PAGE_SETUP
+        assert app.on_setup_next()
         app.setup_view.set_value(model.FIELD_EMAIL, EMAIL)
         app.setup_view.set_value(model.FIELD_PASSWORD, PASSWORD)
-        app.on_setup_save()
+        assert app.setup_view.primary["text"] == "SIGN IN AND FINISH"
+        app.on_setup_primary()
         assert _load_env_file(_isolated_app_dir / ".env")["LANGUAGE"] == "en"
         _drain(app, lambda: app.signed_in)
     finally:
@@ -547,6 +628,8 @@ def test_logout_returns_to_the_setup_page(monkeypatch, tmp_path, config):
         _drain(app, lambda: app.page == model.PAGE_SETUP)
         assert not app.signed_in and not store.exists()
         assert app.needs_login() and app.setup_view.login_fields.winfo_manager()
+        # ayar var, giriş yok: doğrudan hesap adımı (1-2 tamamlanmış, geri dönülebilir)
+        assert app.flow.step == model.STEP_ACCOUNT and app.setup_view.back.winfo_manager()
     finally:
         _close(app)
 

@@ -222,9 +222,20 @@ MESSAGES: dict[str, dict[str, str]] = {
         # -- setup page (UI CHANGES 7.b) --
         "gui.setup.title_first": "First-time setup",
         "gui.setup.title_relogin": "Sign in again",
-        "gui.setup.intro_first": "Check the LoL folder, then sign in with your site account. "
-                                 "No API key is needed.",
-        "gui.setup.intro": "Change the settings and save. Your password is never saved.",
+        "gui.step.lol_dir": "LoL folder",
+        "gui.step.device": "Device",
+        "gui.step.account": "Account",
+        "gui.step.counter": "Step {n} / {total}",
+        "gui.setup.intro.lol_dir": "The collector reads your matches from the LoL client. The "
+                                   "folder was searched automatically - if it is wrong, choose "
+                                   "it with Browse.",
+        "gui.setup.intro.device": "A name for this computer, so you can recognise it. Change "
+                                  "the server address only if you were told to.",
+        "gui.setup.intro.signed_in": "This computer is linked to your account. To use another "
+                                     "account, sign out first.",
+        "gui.setup.next": "Next",
+        "gui.setup.back": "Back",
+        "gui.setup.finish_login": "Sign in and finish",
         "gui.setup.intro_relogin": "Your sign-in is no longer valid. Sign in again - the running "
                                    "job keeps going and sends the waiting matches.",
         "gui.setup.lol_dir": "LoL folder",
@@ -235,10 +246,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                                    "LeagueClient.exe / lockfile). It is saved anyway.",
         "gui.setup.client_id": "Device name",
         "gui.setup.client_id_hint": "Shown on your account page and the collector status page.",
-        "gui.setup.account": "Account",
         "gui.setup.password_hint": "Not shown, not saved.",
         "gui.setup.signed_in": "Signed in: {name} ({email})",
-        "gui.setup.save_login": "Save and sign in",
         "gui.setup.save": "Save",
         "gui.setup.login": "Sign in",
         "gui.setup.cancel": "Cancel",
@@ -668,9 +677,19 @@ MESSAGES: dict[str, dict[str, str]] = {
         # -- kurulum sayfası (UI CHANGES 7.b) --
         "gui.setup.title_first": "İlk kurulum",
         "gui.setup.title_relogin": "Yeniden giriş",
-        "gui.setup.intro_first": "LoL klasörünü kontrol et, sonra site hesabınla giriş yap. API "
-                                 "anahtarı gerekmez.",
-        "gui.setup.intro": "Ayarları değiştirip kaydet. Şifren hiçbir zaman saklanmaz.",
+        "gui.step.lol_dir": "LoL klasörü",
+        "gui.step.device": "Cihaz",
+        "gui.step.account": "Hesap",
+        "gui.step.counter": "Adım {n} / {total}",
+        "gui.setup.intro.lol_dir": "Collector maçlarını LoL client'ından okur. Klasör otomatik "
+                                   "arandı — yanlışsa Gözat ile seç.",
+        "gui.setup.intro.device": "Bu bilgisayarı tanıyabilmen için bir ad. Sunucu adresini "
+                                  "yalnız sana söylendiyse değiştir.",
+        "gui.setup.intro.signed_in": "Bu bilgisayar hesabına bağlı. Başka bir hesapla girmek için "
+                                     "önce çıkış yap.",
+        "gui.setup.next": "İleri",
+        "gui.setup.back": "Geri",
+        "gui.setup.finish_login": "Giriş yap ve bitir",
         "gui.setup.intro_relogin": "Girişin artık geçerli değil. Yeniden giriş yap — çalışan iş "
                                    "sürer ve bekleyen maçları gönderir.",
         "gui.setup.lol_dir": "LoL klasörü",
@@ -681,10 +700,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                                    "lockfile yok). Yine de kaydedilir.",
         "gui.setup.client_id": "Cihaz adı",
         "gui.setup.client_id_hint": "Hesap sayfanda ve collector durum sayfasında görünür.",
-        "gui.setup.account": "Hesap",
         "gui.setup.password_hint": "Görünmez, saklanmaz.",
         "gui.setup.signed_in": "Giriş yapıldı: {name} ({email})",
-        "gui.setup.save_login": "Kaydet ve giriş yap",
         "gui.setup.save": "Kaydet",
         "gui.setup.login": "Giriş yap",
         "gui.setup.cancel": "Vazgeç",

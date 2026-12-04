@@ -8,9 +8,13 @@ hedef maketin birebir pikseli değil, düzeni + renk dili + hiyerarşisidir.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Optional, Sequence
 
+from .dpi import scale_from_dpi
 from .gui_model import (
+    STATE_ACTIVE,
+    STATE_DONE,
     TONE_BLUE,
     TONE_BRASS,
     TONE_GREEN,
@@ -18,6 +22,7 @@ from .gui_model import (
     TONE_RED,
     TONE_TEXT,
     CardView,
+    StepState,
 )
 
 #: Site paleti (webui ile aynı).
@@ -61,7 +66,8 @@ HEAD_FAMILIES = ("Bahnschrift", "Arial Narrow")
 BODY_FAMILIES = ("Segoe UI",)
 MONO_FAMILIES = ("Cascadia Mono", "Consolas", "Courier New")
 
-#: Pencere ölçüleri (maket 960×600).
+#: Pencere ölçüleri — TASARIM pikselleri (96 dpi = Windows %100; maket 960×600). Ekrana
+#: giden her piksel ölçüsü `px()` ile ölçeklenir; burada ham değer tutulur.
 WINDOW_SIZE = (960, 600)
 MIN_SIZE = (900, 560)
 TOPBAR_H = 76
@@ -69,6 +75,77 @@ LIVE_W = 232
 ASIDE_W = 264
 CARD_H = 62
 CARD_NOTCH = 14
+STEPBAR_H = 52
+STEP_GAP = 30
+STEP_NOTCH = 10
+#: Pencere başlık çubuğu + çerçeve payı (kullanılabilir alandan düşülür).
+WINDOW_CHROME = (16, 40)
+
+# --------------------------------------------------------------------------- #
+# DPI ölçeği (2026-12-04 bulanıklık düzeltmesi)
+# --------------------------------------------------------------------------- #
+#
+# Süreç DPI-farkındadır (`dpi.enable_dpi_awareness`, Tk kökünden önce). Yazı tipleri PUNTO
+# cinsindendir — Tk onları kendisi ölçekler. Piksel cinsinden her ölçü (pencere, Canvas
+# çizimleri, dolgu/aralık, çerçeve kalınlığı, sabit genişlik) TEK katsayıyla çarpılır:
+# `scale = dpi / 96`, kökten bir kez okunur (`install_scale`). %100/%125/%150/%200'de düzen
+# aynı oranda kalır.
+
+_scale = 1.0
+
+
+def scaled(value: float, factor: float) -> int:
+    """`value × factor`, yarım yukarı yuvarlanır; pozitif ölçü 0'a düşmez (1 px çizgi kaybolmaz).
+    Saf — tkinter'sız test edilir."""
+    if value == 0:
+        return 0
+    result = int(math.floor(abs(value) * factor + 0.5))
+    result = max(1, result)
+    return result if value > 0 else -result
+
+
+def set_scale(factor: float) -> float:
+    global _scale
+    _scale = max(1.0, float(factor))
+    return _scale
+
+
+def get_scale() -> float:
+    return _scale
+
+
+def px(value: float) -> int:
+    """Tasarım pikselini (96 dpi) ekrandaki piksele çevirir."""
+    return scaled(value, _scale)
+
+
+def pxf(value: float) -> float:
+    """Kesirli Canvas ölçüleri (çizgi kalınlığı) için."""
+    return value * _scale
+
+
+def install_scale(root: Any) -> float:
+    """Ölçeği kökün gerçek dpi'sından okur ve kurar (`winfo_fpixels('1i')` = dpi)."""
+    try:
+        dpi = root.winfo_fpixels("1i")
+    except Exception:  # noqa: BLE001
+        dpi = None
+    return set_scale(scale_from_dpi(dpi))
+
+
+def window_geometry(
+    factor: float, available: Optional[tuple[int, int]]
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """`(başlangıç boyutu, en küçük boyut)`: ölçeklenmiş hedef ile ekranın kullanılabilir
+    alanının (başlık çubuğu payı düşülerek) küçüğü — pencere ekrandan büyük açılmaz. Saf."""
+    width, height = (scaled(v, factor) for v in WINDOW_SIZE)
+    min_w, min_h = (scaled(v, factor) for v in MIN_SIZE)
+    if available:
+        room_w = max(1, available[0] - scaled(WINDOW_CHROME[0], factor))
+        room_h = max(1, available[1] - scaled(WINDOW_CHROME[1], factor))
+        width, height = min(width, room_w), min(height, room_h)
+        min_w, min_h = min(min_w, width), min(min_h, height)
+    return (width, height), (min_w, min_h)
 
 
 def pick_family(available: Sequence[str], preferred: Sequence[str], fallback: str) -> str:
@@ -138,7 +215,8 @@ def flat_button(
     font: Any = None,
 ) -> Any:
     """Düz düğme (tk.Label): 1 px çerçeve, üstüne gelince pirinç çerçeve. `state="disabled"`
-    iken tıklama YOK SAYILIR (Label tıklamayı kendisi engellemez)."""
+    iken tıklama YOK SAYILIR (Label tıklamayı kendisi engellemez). `padx`/`pady` tasarım
+    pikselidir (ölçeklenir)."""
     import tkinter as tk
 
     parent_bg = bg or SURFACE
@@ -150,8 +228,9 @@ def flat_button(
         colors = dict(bg=SURFACE_2, fg=TEXT, border=LINE, hover=BRASS_DARK)
     label = tk.Label(
         parent, text=text, bg=colors["bg"], fg=colors["fg"], font=font or fonts.button,
-        padx=padx, pady=pady, cursor="hand2", disabledforeground=DIM,
-        highlightthickness=1, highlightbackground=colors["border"], highlightcolor=colors["border"],
+        padx=px(padx), pady=px(pady), cursor="hand2", disabledforeground=DIM,
+        highlightthickness=px(1), highlightbackground=colors["border"],
+        highlightcolor=colors["border"],
     )
 
     def enabled() -> bool:
@@ -190,7 +269,7 @@ class LiveButton:
 
         self.fonts = fonts
         self.command = command
-        self.canvas = tk.Canvas(parent, width=LIVE_W, height=TOPBAR_H, bg=SURFACE,
+        self.canvas = tk.Canvas(parent, width=px(LIVE_W), height=px(TOPBAR_H), bg=SURFACE,
                                 highlightthickness=0, bd=0, cursor="hand2")
         self.canvas.bind("<Button-1>", self._click)
         self.text = ""
@@ -212,26 +291,30 @@ class LiveButton:
         self.text, self.running, self.enabled = text, running, enabled
         c = self.canvas
         c.delete("all")
-        w, h, slant = LIVE_W, TOPBAR_H, 30
+        w, h, slant = px(LIVE_W), px(TOPBAR_H), px(30)
+        b = px(1)
         points = (0, 0, w, 0, w - slant, h, 0, h)
         if running:
             # durdur hâli: çerçeveli (zemin yüzey), pirinç metin
-            c.create_polygon(1, 1, w - 1, 1, w - slant - 1, h - 1, 1, h - 1,
-                             fill=SURFACE_2, outline=BRASS if enabled else BRASS_DARK, width=2)
+            c.create_polygon(b, b, w - b, b, w - slant - b, h - b, b, h - b,
+                             fill=SURFACE_2, outline=BRASS if enabled else BRASS_DARK,
+                             width=px(2))
             fg = BRASS if enabled else BRASS_DARK
         else:
             c.create_polygon(*points, fill=BRASS if enabled else BRASS_DARK, outline="")
             fg = BG if enabled else SURFACE_2
         text_w = self.fonts.live.measure(text)
-        icon = 16
-        total = icon + 10 + text_w
-        x0 = max(12, (w - slant + 4 - total) // 2)
+        icon, space = px(16), px(10)
+        total = icon + space + text_w
+        x0 = max(px(12), (w - slant + px(4) - total) // 2)
         cy = h // 2
         if running:
-            c.create_rectangle(x0, cy - 7, x0 + 14, cy + 7, fill=fg, outline="")
+            c.create_rectangle(x0, cy - px(7), x0 + px(14), cy + px(7), fill=fg, outline="")
         else:
-            c.create_polygon(x0, cy - 9, x0 + 15, cy, x0, cy + 9, fill=fg, outline="")
-        c.create_text(x0 + icon + 10, cy, text=text, anchor="w", fill=fg, font=self.fonts.live)
+            c.create_polygon(x0, cy - px(9), x0 + px(15), cy, x0, cy + px(9), fill=fg,
+                             outline="")
+        c.create_text(x0 + icon + space, cy, text=text, anchor="w", fill=fg,
+                      font=self.fonts.live)
         c.configure(cursor="hand2" if enabled else "arrow")
 
 
@@ -245,8 +328,9 @@ class IconButton:
         self.fonts = fonts
         self.command = command
         self.kind = kind
-        self.width = width
-        self.canvas = tk.Canvas(parent, width=width, height=44, bg=SURFACE,
+        self.width = px(width)  # `width` tasarım pikseli
+        self.height = px(44)
+        self.canvas = tk.Canvas(parent, width=self.width, height=self.height, bg=SURFACE,
                                 highlightthickness=0, bd=0, cursor="hand2")
         self.canvas.bind("<Button-1>", self._click)
         self.canvas.bind("<Enter>", lambda _e: self._hover(True))
@@ -276,23 +360,27 @@ class IconButton:
         c.delete("all")
         border = BRASS_DARK if (self._hovered and enabled) else LINE
         fg = TEXT if enabled else DIM
-        c.create_rectangle(0, 0, self.width - 1, 43, outline=border, fill=SURFACE)
+        b = px(1)
+        c.create_rectangle(0, 0, self.width - b, self.height - b, outline=border, fill=SURFACE,
+                           width=b)
+        cy = self.height // 2
         if self.kind == "lang":
             # küre simgesi + dil kodu
-            cx, cy, r = 20, 22, 8
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=fg, width=1.5)
-            c.create_line(cx - r, cy, cx + r, cy, fill=fg, width=1.2)
-            c.create_oval(cx - 3, cy - r, cx + 3, cy + r, outline=fg, width=1.2)
-            c.create_text(cx + r + 7, cy, text=label, anchor="w", fill=fg, font=self.fonts.lang)
+            cx, r = px(20), px(8)
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=fg, width=pxf(1.5))
+            c.create_line(cx - r, cy, cx + r, cy, fill=fg, width=pxf(1.2))
+            c.create_oval(cx - px(3), cy - r, cx + px(3), cy + r, outline=fg, width=pxf(1.2))
+            c.create_text(cx + r + px(7), cy, text=label, anchor="w", fill=fg,
+                          font=self.fonts.lang)
         else:
             # ayar (sürgü) simgesi
-            cx, cy = self.width // 2, 22
-            c.create_line(cx - 8, cy - 5, cx + 2, cy - 5, fill=fg, width=1.6)
-            c.create_line(cx + 6, cy - 5, cx + 8, cy - 5, fill=fg, width=1.6)
-            c.create_oval(cx + 1, cy - 8, cx + 7, cy - 2, outline=fg, width=1.6)
-            c.create_line(cx - 8, cy + 5, cx - 4, cy + 5, fill=fg, width=1.6)
-            c.create_line(cx + 2, cy + 5, cx + 8, cy + 5, fill=fg, width=1.6)
-            c.create_oval(cx - 5, cy + 2, cx + 1, cy + 8, outline=fg, width=1.6)
+            cx, w = self.width // 2, pxf(1.6)
+            c.create_line(cx - px(8), cy - px(5), cx + px(2), cy - px(5), fill=fg, width=w)
+            c.create_line(cx + px(6), cy - px(5), cx + px(8), cy - px(5), fill=fg, width=w)
+            c.create_oval(cx + px(1), cy - px(8), cx + px(7), cy - px(2), outline=fg, width=w)
+            c.create_line(cx - px(8), cy + px(5), cx - px(4), cy + px(5), fill=fg, width=w)
+            c.create_line(cx + px(2), cy + px(5), cx + px(8), cy + px(5), fill=fg, width=w)
+            c.create_oval(cx - px(5), cy + px(2), cx + px(1), cy + px(8), outline=fg, width=w)
         c.configure(cursor="hand2" if enabled else "arrow")
 
 
@@ -305,30 +393,32 @@ def draw_card(canvas: Any, view: CardView, width: int, fonts: Fonts, *, bg: str 
     """Kartı `canvas` üzerine (yeniden) çizer: sonuç + süre·zaman | başlık + grup | çip."""
     c = canvas
     c.delete("all")
-    w = max(320, int(width))
-    h = CARD_H
-    n = CARD_NOTCH
+    w = max(px(320), int(width))
+    h = px(CARD_H)
+    n = px(CARD_NOTCH)
+    b = px(1)
     c.configure(bg=bg)
-    c.create_polygon(0, 0, w - n - 1, 0, w - 1, n, w - 1, h - 1, 0, h - 1,
-                     fill=SURFACE, outline=LINE)
-    left = 16
-    c.create_text(left, 21, text=view.result, anchor="w", fill=TONE_FG[view.result_tone],
+    c.create_polygon(0, 0, w - n - b, 0, w - b, n, w - b, h - b, 0, h - b,
+                     fill=SURFACE, outline=LINE, width=b)
+    left = px(16)
+    top_y, bottom_y = px(21), px(42)
+    c.create_text(left, top_y, text=view.result, anchor="w", fill=TONE_FG[view.result_tone],
                   font=fonts.result)
-    c.create_text(left, 42, text=view.meta, anchor="w", fill=MUTED, font=fonts.small)
+    c.create_text(left, bottom_y, text=view.meta, anchor="w", fill=MUTED, font=fonts.small)
     # çip (sağda)
-    chip_w = fonts.chip.measure(view.chip) + 20
-    chip_x1 = w - 16
+    chip_w = fonts.chip.measure(view.chip) + px(20)
+    chip_x1 = w - px(16)
     chip_x0 = chip_x1 - chip_w
-    c.create_rectangle(chip_x0, h // 2 - 12, chip_x1, h // 2 + 12,
-                       outline=TONE_BORDER[view.chip_tone], fill=SURFACE)
+    c.create_rectangle(chip_x0, h // 2 - px(12), chip_x1, h // 2 + px(12),
+                       outline=TONE_BORDER[view.chip_tone], fill=SURFACE, width=b)
     c.create_text((chip_x0 + chip_x1) // 2, h // 2, text=view.chip,
                   fill=TONE_FG[view.chip_tone], font=fonts.chip)
     # orta sütun (başlık + grup), çipe değmeden kırpılır
-    mid = left + 120
-    room = max(40, chip_x0 - 16 - mid)
-    c.create_text(mid, 21, text=elide(view.title, fonts.body_bold, room), anchor="w",
+    mid = left + px(120)
+    room = max(px(40), chip_x0 - px(16) - mid)
+    c.create_text(mid, top_y, text=elide(view.title, fonts.body_bold, room), anchor="w",
                   fill=TEXT, font=fonts.body_bold)
-    c.create_text(mid, 42, text=elide(view.group, fonts.small, room), anchor="w",
+    c.create_text(mid, bottom_y, text=elide(view.group, fonts.small, room), anchor="w",
                   fill=MUTED, font=fonts.small)
 
 
@@ -339,6 +429,122 @@ def elide(text: str, font: Any, width: int) -> str:
     while text and font.measure(text + "…") > width:
         text = text[:-1]
     return text + "…"
+
+
+# --------------------------------------------------------------------------- #
+# Kurulum ilerleme çubuğu (3 bölme; 2026-12-04 adımlı kurulum)
+# --------------------------------------------------------------------------- #
+
+
+def step_segments(width: int, count: int, gap: int) -> list[tuple[int, int]]:
+    """Bölmelerin `(x0, x1)` aralıkları: eşit genişlik, aralarda `gap` (bağlantı çizgisi). Saf."""
+    if count <= 0:
+        return []
+    usable = max(count, int(width) - gap * (count - 1))
+    each = usable / count
+    segments = []
+    for index in range(count):
+        x0 = int(round(index * (each + gap)))
+        x1 = int(round(index * (each + gap) + each))
+        segments.append((x0, x1))
+    return segments
+
+
+def segment_at(x: float, segments: Sequence[tuple[int, int]]) -> Optional[int]:
+    """`x` hangi bölmenin üzerinde? (aralıktaysa None.) Saf."""
+    for index, (x0, x1) in enumerate(segments):
+        if x0 <= x <= x1:
+            return index
+    return None
+
+
+class StepBar:
+    """Üç bölmeli ilerleme çubuğu (Canvas). Tamamlanan bölme pirinç dolu + onay işareti, etkin
+    bölme pirinç çerçeveli, sıradaki soluk; bölmeler arası ince çizgi tamamlandıkça pirinçleşir.
+    Tamamlanmış bölmeye tıklamak `on_pick(step)` çağırır (ileri bölme tıklanamaz)."""
+
+    def __init__(self, parent: Any, fonts: Fonts, on_pick: Callable[[int], None], *, bg: str):
+        import tkinter as tk
+
+        self.fonts = fonts
+        self.on_pick = on_pick
+        self.bg = bg
+        self.states: list[StepState] = []
+        self.canvas = tk.Canvas(parent, height=px(STEPBAR_H), bg=bg, highlightthickness=0,
+                                bd=0)
+        self.canvas.bind("<Configure>", lambda _e: self._redraw())
+        self.canvas.bind("<Button-1>", self._click)
+        self.canvas.bind("<Motion>", self._motion)
+
+    def _segments(self) -> list[tuple[int, int]]:
+        width = max(1, self.canvas.winfo_width())
+        return step_segments(width, len(self.states), px(STEP_GAP))
+
+    def _target(self, x: float) -> Optional[StepState]:
+        index = segment_at(x, self._segments())
+        if index is None or index >= len(self.states):
+            return None
+        state = self.states[index]
+        return state if state.clickable else None
+
+    def _click(self, event: Any) -> None:
+        state = self._target(event.x)
+        if state is not None:
+            self.on_pick(state.step)
+
+    def _motion(self, event: Any) -> None:
+        self.canvas.configure(cursor="hand2" if self._target(event.x) is not None else "")
+
+    def draw(self, states: Sequence[StepState]) -> None:
+        self.states = list(states)
+        self._redraw()
+
+    def _redraw(self) -> None:
+        c = self.canvas
+        c.delete("all")
+        if not self.states:
+            return
+        h = px(STEPBAR_H)
+        b = px(1)
+        n = px(STEP_NOTCH)
+        cy = h // 2
+        segments = self._segments()
+        # bağlantı çizgileri (bölmelerin arkasında)
+        for index in range(len(segments) - 1):
+            done = self.states[index].state == STATE_DONE
+            x0, x1 = segments[index][1], segments[index + 1][0]
+            c.create_line(x0, cy, x1, cy, fill=BRASS if done else LINE, width=px(2))
+        for (x0, x1), state in zip(segments, self.states):
+            self._segment(c, x0, x1, h, n, b, cy, state)
+
+    def _segment(self, c: Any, x0: int, x1: int, h: int, n: int, b: int, cy: int,
+                 state: StepState) -> None:
+        fonts = self.fonts
+        if state.state == STATE_DONE:
+            fill, outline, width, fg, badge_fg = BRASS, BRASS, b, BG, BG
+        elif state.state == STATE_ACTIVE:
+            fill, outline, width, fg, badge_fg = SURFACE_2, BRASS, px(2), TEXT, BRASS
+        else:
+            fill, outline, width, fg, badge_fg = SURFACE, LINE, b, DIM, DIM
+        inset = width // 2
+        c.create_polygon(x0 + inset, inset, x1 - n - inset, inset, x1 - inset, n,
+                         x1 - inset, h - inset - b, x0 + inset, h - inset - b,
+                         fill=fill, outline=outline, width=width)
+        # numara kutusu / onay işareti
+        size = px(24)
+        bx0 = x0 + px(14)
+        by0 = cy - size // 2
+        if state.state == STATE_DONE:
+            c.create_line(bx0 + px(5), cy, bx0 + px(10), cy + px(5), bx0 + px(19), cy - px(6),
+                          fill=badge_fg, width=pxf(2.4), capstyle="round", joinstyle="round")
+        else:
+            c.create_rectangle(bx0, by0, bx0 + size, by0 + size, outline=badge_fg, width=b)
+            c.create_text(bx0 + size // 2, cy, text=str(state.number), fill=badge_fg,
+                          font=fonts.chip)
+        text_x = bx0 + size + px(12)
+        room = max(px(20), x1 - n - px(8) - text_x)
+        c.create_text(text_x, cy, text=elide(state.title, fonts.tab, room), anchor="w",
+                      fill=fg, font=fonts.tab)
 
 
 # --------------------------------------------------------------------------- #
@@ -359,7 +565,7 @@ def dark_scrollbar(parent: Any, command: Callable[..., Any]) -> Any:
         style.theme_use("clam")
     style.configure(SCROLLBAR_STYLE, background=SURFACE_2, troughcolor=BG, bordercolor=BG,
                     lightcolor=SURFACE_2, darkcolor=SURFACE_2, arrowcolor=MUTED,
-                    gripcount=0, arrowsize=12, relief="flat")
+                    gripcount=0, arrowsize=px(12), relief="flat")
     style.map(SCROLLBAR_STYLE, background=[("active", LINE), ("pressed", BRASS_DARK)])
     return ttk.Scrollbar(parent, orient="vertical", command=command, style=SCROLLBAR_STYLE)
 
