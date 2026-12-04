@@ -315,7 +315,6 @@ window.I18N_DICTS.en = {
   "mr.dmg": "Damage",
   "mr.vision": "Vision",
   "mr.toggle": "Match details",
-  "mr.score_aria": "Total kills: Blue {b}, Red {r}",
   "matchdetail.title": "Match #{id}",
   "matchdetail.no_match": "No match selected.",
   "matchdetail.stat_build": "Build",

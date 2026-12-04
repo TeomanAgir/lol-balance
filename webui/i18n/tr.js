@@ -317,7 +317,6 @@ window.I18N_DICTS.tr = {
   "mr.dmg": "Hasar",
   "mr.vision": "Görüş",
   "mr.toggle": "Maç ayrıntısı",
-  "mr.score_aria": "Toplam öldürme: Mavi {b}, Kırmızı {r}",
   "matchdetail.title": "Maç #{id}",
   "matchdetail.no_match": "Maç seçilmedi.",
   "matchdetail.stat_build": "Build",

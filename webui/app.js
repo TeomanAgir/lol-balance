@@ -1353,7 +1353,7 @@
   // ── 2b) Oyuncu profili (GÖREV 1) ──────────────────────────────
   // Alt sekmelerin dışında bir "detay" görünümü: sıralamadan açılır, geri döner.
   // Geri düğmesi metinleri sözlükten gelir; dil değişince abone yeniden yazar.
-  // "matches" (arayüz turu 2026-12-04): Geçmiş satırındaki ad doğrudan profile gider.
+  // "matches" (arayüz turu 2026-12-04): Geçmiş kartında açılan detaydaki ad doğrudan profile gider.
   const BACK_VIEWS = ["leaderboard", "highlights", "map", "matches", "matchdetail", "sysprofile"];
   const backLabel = (from) =>
     t("common.back_" + (BACK_VIEWS.includes(from) ? from : "leaderboard"));
@@ -3515,7 +3515,7 @@
   });
 
   // ── 3) Maç geçmişi ────────────────────────────────────────────
-  // Ham K/D/A metni (GÖREV 19) — maç detayının beş sekmesi ve maç satırı
+  // Ham K/D/A metni (GÖREV 19) — Geçmiş kartı ve maç detayının beş sekmesi
   // aynı yardımcıyı kullanır. Kural (CHANGE_REQUESTS 2026-08-17): k/d/a'nın
   // ÜÇÜNDEN HERHANGİ BİRİ null ise KDA HİÇ gösterilmez — kısmi değer de "—" de
   // basılmaz (çağıran null'da span'ı atlar). Etiketsiz salt sayıdır ("7/2/9"),
@@ -3531,17 +3531,18 @@
     : `<span class="pend-badge">${esc(t("matches.pending_badge"))}</span>`;
 
   // ── Maç satırı (arayüz turu 2026-12-04, madde 4) — "mr-" öneki ──
-  // Geçmiş, sistem profilinin birleşik geçmişi (ve sonraki dilimde grup içi
-  // oyuncu profili) TEK çiziciyi kullanır: matchRowHtml(row, ctx). Çizici veri
+  // PROFİLLERİN maç listeleri (grup içi profil, sistem profilinin birleşik
+  // geçmişi + sabitlenen maç) TEK çiziciyi kullanır: matchRowHtml(row, ctx).
+  // Geçmiş sayfası bu satırı KULLANMAZ — önceki kart tasarımına döndü
+  // (CHANGE_REQUESTS 2026-12-04 Ek 3; aşağıda "mc-" kartı). Çizici veri
   // kaynağını bilmez; iki uyarlayıcı (mrFromGroupMatch / mrFromProfileItem)
   // uç yanıtını ortak satır modeline çevirir. Model YALNIZ yanıtta olan
   // alanları taşır — olmayan bölüm (ör. profil listesinde katılımcılar) hiç
   // çizilmez, uydurulmaz.
   //
-  // Bakış açısı (pov) oyuncusu satırın rengini ve orta bölümünü belirler:
-  // galibiyet → mavi ton, mağlubiyet → kırmızı ton, pov yoksa nötr. pov yoksa
-  // orta bölüm (portre/KDA/eşya/istatistik) yerine skor satırı çizilir
-  // (iki takımın toplam öldürmesi + kazanan taraf). Bekleyen ve void maç nötrdür.
+  // Bakış açısı (pov) oyuncusu (profil sahibi) satırın rengini ve orta
+  // bölümünü belirler: galibiyet → mavi ton, mağlubiyet → kırmızı ton.
+  // Bekleyen ve void maç nötrdür.
   //
   // Satır modeli:
   //   { key, status, pending, played_at, duration_s, winner_team, groupLabel,
@@ -3566,8 +3567,8 @@
   }
 
   // povIds: bakış açısı adayı player_id'ler (Set ya da tek id). Maçta İLK
-  // eşleşen katılımcı pov olur (Geçmiş: oturum sahibinin o gruptaki oyuncuları;
-  // grup profili: profil sahibi). Eşleşme yoksa pov null.
+  // eşleşen katılımcı pov olur (grup profili: profil sahibi). Eşleşme yoksa
+  // pov null.
   function mrFromGroupMatch(m, povIds) {
     const parts = m.participants || [];
     const ids = povIds == null ? new Set()
@@ -3613,7 +3614,7 @@
         delta: rc && typeof rc.delta === "number" ? rc.delta : null,
       },
       kills: null,
-      // Takım içinde Geçmiş satırıyla AYNI rol sırası (mrFromGroupMatch); sort
+      // Takım içinde grup maç satırıyla AYNI rol sırası (mrFromGroupMatch); sort
       // kararlıdır → rolü null olanlar contract sırasını korur.
       teams: parts ? [100, 200].map(team => parts.filter(p => p.team === team)
         .sort((a, b) => roleOrder(a.position) - roleOrder(b.position))
@@ -3669,21 +3670,6 @@
       `<div class="mr-st"><dt>${esc(t(l))}</dt><dd>${esc(v)}</dd></div>`).join("") + `</dl>`;
   }
 
-  // pov yoksa orta bölüm: iki takımın toplam öldürmesi + kazanan taraf.
-  // Void maçta kazanan yazılmaz (void çipi taşır — eski kart kuralı).
-  function mrScoreHtml(r) {
-    const k = r.kills || {};
-    const v = (n) => (n == null ? "—" : String(n));
-    const win = r.status === "void" ? null
-      : r.winner_team === 100 ? "blue" : r.winner_team === 200 ? "red" : null;
-    return `<div class="mr-score">` +
-      `<span class="mr-score-n" role="img" aria-label="${esc(t("mr.score_aria", { b: v(k[100]), r: v(k[200]) }))}">` +
-      `<span class="mr-tk blue">${v(k[100])}</span><span class="mr-score-sep">:</span>` +
-      `<span class="mr-tk red">${v(k[200])}</span></span>` +
-      (win ? `<span class="win-tag ${win}">${esc(t(win === "blue" ? "matches.win_blue" : "matches.win_red"))}</span>` : "") +
-      `</div>`;
-  }
-
   // İki sütun × 5 oyuncu. pov kalın; hesap sahibi ac-me + ekran okuyucu eki.
   // c.names === "player" → ad, grup oyuncu profiline giden gerçek düğmedir
   // (p.id = player_id). c.names === "profile" → sistem profili satırı: p.id
@@ -3729,7 +3715,9 @@
       `<span class="mr-date">${esc(fmtDate(r.played_at))}</span>` +
       `<span class="mr-dur">${esc(fmtDuration(r.duration_s))}</span>` +
       (chips ? `<span class="mr-chips">${chips}</span>` : "") + (c.extraHtml || "") + `</div>`;
-    const mid = pov ? mrChampHtml(pov) + mrKdaHtml(pov) + mrItemsHtml(pov) + mrStatsHtml(r) : mrScoreHtml(r);
+    // Profillerde pov hep vardır (profil sahibi). Yine de yoksa orta bölüm boş
+    // kalır — skor satırı yedeği Geçmiş'le birlikte kalktı (Ek 3, 2026-12-04).
+    const mid = pov ? mrChampHtml(pov) + mrKdaHtml(pov) + mrItemsHtml(pov) + mrStatsHtml(r) : "";
     const label = t("mr.toggle");
     const pid = String(c.panelId || "mr-d-" + r.key).replace(/[^\w-]/g, "_");
     return `<li class="${cls.join(" ")}" data-key="${esc(r.key)}">` +
@@ -3751,11 +3739,90 @@
     return row ? row.dataset.key : null;
   }
 
-  // ── Geçmiş görünümü: satır listesi + satır içi açılan maç detayı ──
-  // Açık satırlar yeniden çizimde (dil değişimi, profilden geri dönüş) korunur.
-  // Satır başına ayrı stat seçimi (sistem profilindeki desen). Bekleyen maçın
-  // detayı GET /submissions/{id}'den gelir (rating basılmaz, admin düğmesi yok).
+  // ── Geçmiş görünümü: ÖNCEKİ kart tasarımı + kart içinde açılan maç detayı ──
+  // CHANGE_REQUESTS 2026-12-04 Ek 3 (Teoman): Geçmiş, maçta olmayan biri için
+  // de okunur olsun diye GENEL karttır — kişinin sonucuna göre renklenme, skor
+  // satırı, istatistik sütunu, eşya satırı YOK; görünüm d836f92'deki kartın
+  // birebir aynısıdır ("mc-"/"match-" sınıfları). Eskiden üç fark:
+  //   (a) görünür "Sen" yazısı yok — ac-me vurgusu + görsel-gizli acMeSr() eki,
+  //   (b) karta tıklamak ayrı maç detayı görünümüne GİTMEZ; kart aşağı açılır,
+  //       içinde maç detayı çizilir (kart başına ayrı stat seçimi; bekleyen
+  //       maçta GET /submissions/{id}),
+  //   (c) K/D/A ve puan değişimi rakamları alt alta hizalanır (CSS).
+  // Aç/kapa: kart başlığının TAMAMI gerçek <button> (aria-expanded /
+  // aria-controls). Kartta başka etkileşimli öğe yok (ad eskisi gibi düz
+  // metin) → iç içe etkileşim sorunu yok; başlık dışı bir yere tıklamak da
+  // aynı düğmeyi çalıştırır (mhToggleKey). Açık kartlar yeniden çizimde (dil
+  // değişimi, profilden geri dönüş) korunur.
   const mh = { list: [], open: new Map() };
+
+  // Kart satırındaki şampiyon portresi (GÖREV 14 uzantısı): kartlar arasında
+  // gezerken aranan maç yüzlerden tanınsın diye adın ÖNÜNE küçük portre girer.
+  // champion null (manuel giriş) ise görünmez bir kutu çizilir: satır yüksekliği
+  // ve adların hizası şampiyonu bilinen satırlarla birebir aynı kalır.
+  const mcChampHtml = (champ) => champ
+    ? `<span class="mc-champ">${ddIconHtml(champIconSrc(champ), champPh(champ), "champ", champ)}</span>`
+    : `<span class="mc-champ mc-none" aria-hidden="true"></span>`;
+
+  // Kart satırındaki ROL sütunu (GÖREV 15): resmi oyun içi pozisyon simgesi.
+  // Rol bilinmiyorsa (position null) "—" kalır: simgesi yoktur.
+  const mcRoleHtml = (pos) => posIconHtml(pos, roleLabel(pos), "pos-tag");
+
+  // Takım sütunu: rol simgesi · portre · ad (+ YENİ) · K/D/A · puan değişimi.
+  function mcTeamHtml(m, team) {
+    const pending = m.id == null;
+    const members = (m.participants || []).filter(p => p.team === team)
+      .sort((a, b) => roleOrder(a.position) - roleOrder(b.position));
+    return `<ul class="team ${team === 100 ? "blue" : "red"}${m.winner_team === team ? " won" : ""}">` +
+      members.map(p => {
+        // GÖREV 18: delta = EFEKTİF score farkı (mrScoreDelta). Bekleyen maçta
+        // rating değişimi YOKTUR (§4.3): sütun hiç basılmaz; void maç / rating
+        // satırı yok → soluk "—".
+        const d = pending ? null : mrScoreDelta(p.rating_change);
+        const deltaHtml = pending ? ""
+          : d != null
+            ? `<span class="delta ${d >= 0 ? "up" : "down"}">${fmtDelta(d)}</span>`
+            : `<span class="delta none">—</span>`;
+        // GÖREV 19: ham K/D/A adla delta ARASINDA ayrı (soluk) bir sütundur;
+        // null'da span hiç basılmaz.
+        const kda = kdaText(p.stats);
+        const kdaHtml = kda ? `<span class="mc-kda">${kda}</span>` : "";
+        const me = isMe(p.player_id);
+        return `<li${me ? ` class="ac-me"` : ""}>${mcRoleHtml(p.position)}` +
+          mcChampHtml(p.champion) +
+          `<span class="p-who">${esc(p.display_name)}${me ? acMeSr() : ""}` +
+          `${p.is_new_player ? " " + mdNewTagHtml() : ""}</span>${kdaHtml}${deltaHtml}</li>`;
+      }).join("") + "</ul>";
+  }
+
+  // Başlık rozetleri (eski kartla aynı): GÖREV 23 rulet, GÖREV 41 bekleyen,
+  // void maçta kazanan yazılmaz.
+  function mcHeadBadgeHtml(m) {
+    const winTag = `<span class="win-tag ${m.winner_team === 100 ? "blue" : "red"}">` +
+      `${esc(t(m.winner_team === 100 ? "matches.win_blue" : "matches.win_red"))}</span>`;
+    if (m.id == null) return `<span class="mh-badges">${pendBadgeHtml(m.status)}${winTag}</span>`;
+    if (m.status === "void") return `<span class="void-badge">${esc(t("matches.void_badge"))}</span>`;
+    if (m.status === "roulette") {
+      return `<span class="mh-badges"><span class="rlt-badge">${esc(t("roulette.badge"))}</span>${winTag}</span>`;
+    }
+    return winTag;
+  }
+
+  function mhCardHtml(m) {
+    const key = mrKeyOf(m);
+    const o = mh.open.get(key);
+    const pid = ("mh-d-" + key).replace(/[^\w-]/g, "_");
+    const cls = "match-card" + (m.status === "void" ? " voided" : "") +
+      (m.id == null ? " pending" : "") + (o ? " open" : "");
+    return `<article class="${cls}" data-key="${esc(key)}">` +
+      `<button type="button" class="match-head" aria-expanded="${!!o}" aria-controls="${pid}"` +
+      ` title="${esc(t("mr.toggle"))}">` +
+      `<span class="mh-when">${esc(fmtDate(m.played_at))} · ${esc(fmtDuration(m.duration_s))}</span>` +
+      `${mcHeadBadgeHtml(m)}</button>` +
+      `<div class="match-teams">${mcTeamHtml(m, 100)}${mcTeamHtml(m, 200)}</div>` +
+      `<div class="mc-detail" id="${pid}"${o ? "" : " hidden"}>${o ? mhDetailHtml(m, o) : ""}</div>` +
+      `</article>`;
+  }
 
   async function loadMatches() {
     await fetchRoster();
@@ -3774,15 +3841,6 @@
     mhRender();
   }
 
-  function mhRowHtml(m) {
-    const r = mrFromGroupMatch(m, state.myPlayerIds);
-    const o = mh.open.get(r.key);
-    return matchRowHtml(r, {
-      open: !!o, panelId: "mh-d-" + r.key, detailHtml: o ? mhDetailHtml(m, o) : "",
-      isMe, names: "player",
-    });
-  }
-
   function mhDetailHtml(m, o) {
     if (o.err) return `<p class="ps-empty">${esc(o.err)}</p>`;
     const d = m.id == null ? o.m : m;
@@ -3799,25 +3857,25 @@
     const box = $("#match-list");
     closeBuildTip();
     box.innerHTML = mh.list.length
-      ? `<ul class="mr-list">${mh.list.map(mhRowHtml).join("")}</ul>`
+      ? mh.list.map(mhCardHtml).join("")
       : `<p class='empty'>${t("matches.empty")}</p>`;
     mhAfterRender(box);
   }
 
-  // Tek satırın yeniden çizimi: liste baştan kurulmaz, klavye odağı satıra iade edilir.
+  // Tek kartın yeniden çizimi: liste baştan kurulmaz, klavye odağı karta iade edilir.
   function mhRerender(key, focusSel) {
-    const li = document.querySelector(`#match-list .mr-row[data-key="${CSS.escape(key)}"]`);
+    const card = document.querySelector(`#match-list .match-card[data-key="${CSS.escape(key)}"]`);
     const m = mh.list.find(x => mrKeyOf(x) === key);
-    if (!li || !m) return;
+    if (!card || !m) return;
     closeBuildTip();
-    const hadFocus = li.contains(document.activeElement);
-    const tmp = document.createElement("ul");
-    tmp.innerHTML = mhRowHtml(m);
+    const hadFocus = card.contains(document.activeElement);
+    const tmp = document.createElement("div");
+    tmp.innerHTML = mhCardHtml(m);
     const fresh = tmp.firstElementChild;
-    li.replaceWith(fresh);
+    card.replaceWith(fresh);
     mhAfterRender(fresh);
     if (hadFocus) {
-      const target = (focusSel && fresh.querySelector(focusSel)) || fresh.querySelector(".mr-toggle");
+      const target = (focusSel && fresh.querySelector(focusSel)) || fresh.querySelector(".match-head");
       target.focus({ preventScroll: true });
     }
   }
@@ -3853,11 +3911,21 @@
     if (currentView === "matches") mhRerender(key);
   }
 
+  // Kart tıklaması → aç/kapa anahtarı. Açık detayın içi ve başlık dışındaki
+  // denetimler kartı AÇIP KAPATMAZ; başlık düğmesi ve kartın geri kalanı açar.
+  function mhToggleKey(e) {
+    if (e.target.closest(".mc-detail")) return null;
+    const ctl = e.target.closest("button, a, select, input, label");
+    if (ctl && !ctl.matches(".match-head")) return null;
+    const card = e.target.closest(".match-card");
+    return card ? card.dataset.key : null;
+  }
+
   // Olay delegasyonu: #match-list kalıcıdır → dinleyici TEK KEZ bağlanır.
   $("#match-list").addEventListener("click", (e) => {
-    const statBtn = e.target.closest(".mr-detail .md-statbtn");
+    const statBtn = e.target.closest(".mc-detail .md-statbtn");
     if (statBtn) {
-      const key = statBtn.closest(".mr-row").dataset.key;
+      const key = statBtn.closest(".match-card").dataset.key;
       const o = mh.open.get(key);
       if (o) {
         o.stat = statBtn.dataset.stat;
@@ -3865,13 +3933,13 @@
       }
       return;
     }
-    // Ad → grup oyuncu profili (satırdaki ad ya da açık detaydaki ad düğmesi).
-    const nameBtn = e.target.closest('[data-mr="player"], .mr-detail .md-name-btn');
+    // Açık detaydaki ad → grup oyuncu profili (kart satırındaki ad düz metindir).
+    const nameBtn = e.target.closest(".mc-detail .md-name-btn");
     if (nameBtn) {
       if (nameBtn.dataset.player) openProfile(Number(nameBtn.dataset.player), "matches");
       return;
     }
-    const key = mrToggleKey(e);
+    const key = mhToggleKey(e);
     if (key) mhToggle(key);
   });
 
