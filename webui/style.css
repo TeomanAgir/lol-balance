@@ -22,6 +22,13 @@
      yalnız profil sayfasında kalsın, siteye global uygulanmasın). */
   --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
   --sb-w: 200px; /* sol gezinme paneli genişliği (GÖREV 17) */
+  /* SAYFA SÜTUNU (UI CHANGES v2 madde 1, Teoman 2026-12-04): sitenin TEK içerik
+     genişliği. Her görünüm (profil dahil) aynı sol/sağ kenara oturur; görünüm
+     değişince sütun genişliği DEĞİŞMEZ. --page-pad sütunun yatay (ve üst)
+     dolgusudur; ≥768px'te büyür (aşağıdaki "Geniş ekran" bloğu). Süper
+     yönetici paneli (superadmin.css) aynı değişkeni okur. */
+  --page-w: 1080px;
+  --page-pad: 16px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -216,7 +223,7 @@ a.sb-item { text-decoration: none; }
 }
 
 /* ── Ana yerleşim ── */
-main { max-width: 720px; margin: 0 auto; padding: 16px 16px 40px; }
+main { max-width: var(--page-w); margin: 0 auto; padding: var(--page-pad) var(--page-pad) 40px; }
 /* GÖREV 31: main bir SORGU KAPSAYICISIDIR — iki sütunlu düzenler
    (.rlt-teams, .cp-row, .k2-duo) kırılım kararını viewport'a değil içeriğin
    GERÇEK kullanılabilir genişliğine göre verir (panel akıştayken viewport
@@ -244,6 +251,17 @@ main { container: main / inline-size; }
   .sb-app::after { content: ""; flex: 0 0 var(--sb-w); }
 }
 .view-hint { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+/* OKUNABİLİR SATIR UZUNLUĞU (UI CHANGES v2 madde 1): sütun 1080px'e çıkınca
+   serbest metin paragrafları ~72 karakterde kırılır; kutunun kendisi (kart,
+   bölüm) sütunu doldurmaya devam eder, yalnız metin satırı kısalır. Ortalanmış
+   notlar (.rift-note, .md-hint) margin-inline: auto ile ortada kalır. */
+.view-hint, .fq-card-sum, .mt-note, .cp-sec-note, .sug-note, .nem-weekly,
+.ch-empty-note, .ch-err-detail, .ch-err-hint, .mt-err-detail, .mt-err-hint,
+.ac-desc, .dl-note, .sp-ed-hint, .rlt-mission { max-width: 72ch; }
+.rift-note, .md-hint, .fq-err-detail { max-width: 72ch; margin-inline: auto; }
+/* SSS yanıtı: metin blokları 72ch; tablo ve kod bloğu kutunun tam genişliğini
+   kullanır, başlıkların alt çizgisi de kutu boyunca uzanır (başlık zaten kısa). */
+.fq-doc > :is(p, ul, ol, blockquote) { max-width: 72ch; }
 
 /* ── Oyuncu kartları (dengeleme) ── */
 .roster-grid {
@@ -379,9 +397,13 @@ main { container: main / inline-size; }
   padding: 2px 10px;
   border-radius: 6px;
 }
+/* Takım sütunları en fazla 360px (UI CHANGES v2 madde 1): 1080px'lik sütunda
+   ad ile puan satırın iki ucuna savrulmaz; kalan boşluk kartın iki yanına
+   EŞİT dağılır (justify-content: center), denge yüzdesi tam ortada kalır. */
 .sug-teams {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 360px) auto minmax(0, 360px);
+  justify-content: center;
   gap: 12px;
   align-items: center;
 }
@@ -507,6 +529,16 @@ main { container: main / inline-size; }
    Dar ekranda AD kırpılır, gösterge ASLA kırpılmaz: ad hücresi esner
    (max-width:0 + width:100% = tablo ellipsis kalıbı), gösterge flex:none. */
 .board td.player { max-width: 0; width: 100%; }
+/* Geniş sütunda (UI CHANGES v2 madde 1) sayı sütunları ölçülü bir genişlik
+   alır: puan ve maç sayısı sağ kenara yapışık iki dar şerit olarak kalmaz,
+   boşluk ad sütunuyla sayı sütunları arasında dengeli dağılır. Genişlik DOLGU
+   ile verilir, hücre width'iyle değil: ad hücresi width:100% taşıdığı için
+   otomatik tablo düzeninde sayı sütunu min-content'e iner, dolgu ise
+   min-content'in parçasıdır (kesin). Dar main'de (mobil) kural uygulanmaz →
+   ad sütunu eskisi gibi kalan her yeri alır. */
+@container main (min-width: 760px) {
+  .board th.num, .board td.num { padding-left: 64px; }
+}
 .board .pname { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .board .pname .name-link {
   min-width: 0;
@@ -600,11 +632,17 @@ main { container: main / inline-size; }
   --k2-silver: #cfd8e4;
   --ink: #14100a;
 }
-/* GENİŞLİK: konseptte .hero TAM GENİŞLİK (full-bleed), .hero-in ve .body
-   1240px'e kadar. Profil görünümünde main'in 720px kısıtı kalkar; showView
-   .pa-full'u YALNIZ bu görünümde basar, diğer görünümler etkilenmez. */
+/* GENİŞLİK: kaidenin ZEMİNİ tam genişliktir (full-bleed) — showView .pa-full'u
+   YALNIZ bu görünümde basar ve main'in kısıtı/dolgusu kalkar. İÇERİK ise
+   (.k2-hero-in, .k2-body, geri düğmesi) diğer bütün görünümlerle AYNI sayfa
+   sütunundadır: en fazla --page-w, yatay dolgu --page-pad (UI CHANGES v2
+   madde 1; eskiden 1240px / 20px'ti ve sütun sayfadan sayfaya değişiyordu).
+   Geri düğmesinin sol kenarı: sütun ortalandığında (100% - --page-w)/2 +
+   dolgu, daha dar ekranda yalnız dolgu (% main'in tam genişliğidir). */
 main.pa-full { max-width: none; padding: 0 0 40px; }
-main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
+main.pa-full #view-profile > .back-btn {
+  margin: var(--page-pad) 0 0 max(var(--page-pad), calc((100% - var(--page-w)) / 2 + var(--page-pad)));
+}
 
 .k2-lbl {
   font-family: var(--display);
@@ -621,7 +659,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   border-bottom: 1px solid var(--line);
   background: radial-gradient(125% 95% at 50% 0%, #16283a 0%, var(--bg) 70%);
 }
-.k2-hero-in { max-width: 1240px; margin: 0 auto; padding: 26px 20px 0; }
+.k2-hero-in { max-width: var(--page-w); margin: 0 auto; padding: 26px var(--page-pad) 0; }
 .k2-cap { text-align: center; }
 .k2-cap .k2-lbl { display: block; margin-bottom: 6px; }
 .k2-cap-nm {
@@ -747,7 +785,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
    (eski eşik viewport 900px'ti; panel akıştayken 960px viewport'ta 760px
    içerikte geniş sahne madalyonu sağ sütunun üstüne bindiriyordu). */
 @container main (max-width: 880px) {
-  .k2-hero-in { padding: 22px 14px 0; }
+  .k2-hero-in { padding-top: 22px; } /* yatay dolgu sayfa sütunundan (--page-pad) */
   .k2-stage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; padding: 16px 0 18px; }
   .pb-plinth { grid-column: 1 / -1; order: -1; margin-bottom: 16px; }
   .k2-nbs-l { text-align: left; }
@@ -755,7 +793,6 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   .k2-nb-v { font-size: 22px; }
   .k2-nb-v .k2-txt.k2-fi-nm { font-size: 17px; }
   .k2-nb-v .k2-txt { font-size: 24px; }
-  main.pa-full #view-profile > .back-btn { margin: 12px 0 0 14px; }
 }
 /* Konseptte olmayan tek ek eşik: 420px'de rakam bloğunun alt yazısı
    (k/d/a, "14 maç") sayının ALTINA düşer, yoksa satır taşardı. */
@@ -771,7 +808,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 }
 
 /* ══════════ gövde ══════════ */
-.k2-body { max-width: 1240px; margin: 0 auto; padding: 24px 20px 70px; }
+.k2-body { max-width: var(--page-w); margin: 0 auto; padding: 24px var(--page-pad) 70px; }
 .k2-sec { margin-bottom: 26px; }
 .k2-sec-hd {
   display: flex;
@@ -814,7 +851,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   margin-bottom: 12px;
 }
 @media (max-width: 900px) {
-  .k2-body { padding: 20px 14px 60px; }
+  .k2-body { padding-top: 20px; padding-bottom: 60px; } /* yatay: --page-pad */
 }
 /* GÖREV 31: iki sütun kararı main'in gerçek genişliğine göre (panel akıştayken
    viewport 900+ olsa da içerik daha dar olabilir). */
@@ -960,7 +997,10 @@ button.rrp-name:hover, button.rrp-name:focus-visible { color: var(--brass-hi); }
 }
 
 /* ══════════ sinerji ══════════ */
-.k2-syn { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+/* auto-fill (auto-fit DEĞİL): az kart varken (1-2 sinerji) kart sütunu
+   doldurmak için ŞİŞMEZ, boş izler yerinde kalır (UI CHANGES v2 madde 1).
+   min(100%, …): 320px'te izin kendisi taşma yaratmaz. */
+.k2-syn { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 .k2-syn-c {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -1587,6 +1627,18 @@ button.hl-card:hover { border-color: var(--brass-dim); }
    bilinçli olarak kullanılmaz — kart yerleşimini bozuyor. */
 .hl-card.hl-none .hl-name { color: var(--muted); }
 
+/* Enler gövdesi bir ızgaradır (UI CHANGES v2 madde 1): iki büyük kart
+   (haftanın oyuncusu + yükselen yıldız) sütun genişleyince ŞİŞMEZ, yan yana
+   dizilir (main ≥720px; dar sütunda tek sütun). Pencere satırı, rol enleri,
+   Nemesis bölümü ve boş/yükleniyor durumu tam satırı kaplar. (auto-fit
+   kullanılmadı: tam satır öğeleri boş izleri de doldurduğu için izler
+   çökmez, kartlar üçte bire düşerdi.) */
+#highlights-body { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 10px; }
+#highlights-body > :not(.hl-card) { grid-column: 1 / -1; }
+@container main (min-width: 720px) {
+  #highlights-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Dar ekranda 2 sütun, 560px'ten sonra 5 rolün tamamı tek sıra (auto-fit 4+1
    gibi dengesiz kırılımlar üretiyordu). */
 .hl-roles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
@@ -1976,9 +2028,10 @@ button.hl-role:hover { border-color: var(--brass-dim); }
 .mt-count { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Kademe sütununun İÇİ de ızgaradır (GÖREV 17): şampiyonlar tek sıra inmek
    yerine satır başına SIĞAN KADAR dizilir. Satır sayısı sabitlenmez, sütun
-   genişliğinden türer — auto-fill + 58px'lik en küçük hücre. Ana kapsayıcı
-   720px'de kapandığı için bir kademe sütununun içi en fazla ~209px olur ve
-   formül orada tam ÜÇE oturur (masaüstünde 3'lü satır); dar ekranda aynı
+   genişliğinden türer — auto-fill + 58px'lik en küçük hücre. Sayfa sütunu
+   (--page-w, 1080px) tam açıkken bir kademe sütununun içi ~330px olur ve
+   formül orada BEŞE oturur (hücre şişmez, satırdaki portre sayısı artar —
+   UI CHANGES v2 madde 1; 720px'lik eski sütunda üçtü); dar ekranda aynı
    formül kendiliğinden 2'ye, sonra 1'e düşer → hiçbir genişlikte taşma yok.
    En küçük hücre (58px) portreden (≥560px'te 56px) büyük seçildi: hücre
    portreyi her zaman kapsar, ad ise overflow-wrap ile sarar. */
@@ -2197,9 +2250,16 @@ button.hl-role:hover { border-color: var(--brass-dim); }
 .mr-row.mr-open { border-color: var(--brass-dim); border-left-color: var(--mr-tone); }
 .mr-row.mr-pending.mr-open { border-left-color: var(--brass-dim); }
 
+/* SÜTUN ŞABLONU (UI CHANGES v2 madde 1, sayfa sütunu 1080px): eski şablonda
+   (92 56 80 128 1fr 30) bütün artan genişlik oyuncu sütununa yığılıyordu.
+   Bilgi / KDA / istatistik sütunları artık eski piksel ölçülerini TABAN alıp
+   (minmax(taban, n fr)) artan yeri oranla paylaşır: 880px'lik ekranda
+   (main iç 648px) her biri tabanında kalır → eski düzenle aynı; 1080px
+   sütunda bilgi ~135, KDA ~120, istatistik ~195, oyuncular ~450px olur — adlar
+   kırpılmaz, istatistik etiketi ile değeri yan yana (yapışık) kalır. */
 .mr-main {
   display: grid;
-  grid-template-columns: 92px 56px 80px 128px minmax(0, 1fr) 30px;
+  grid-template-columns: minmax(92px, 0.9fr) 56px minmax(80px, 0.8fr) minmax(128px, 1.3fr) minmax(0, 3fr) 30px;
   grid-template-areas:
     "info champ kda   stats players tog"
     "info items items stats players tog";
@@ -2210,12 +2270,19 @@ button.hl-role:hover { border-color: var(--brass-dim); }
   min-width: 0;
   cursor: pointer;
 }
-/* Profil listesi: katılımcı yok → istatistik sütunu kalan yeri alır. */
+/* Profil listesi: katılımcı yok → istatistik sütunu kalan yerin çoğunu alır;
+   bilgi + KDA da oranla büyür (boşluk tek sütuna yığılmasın), istatistik
+   satırları geniş sütunda iki sütuna dizilir (aşağıda). */
 .mr-has-pov.mr-no-teams .mr-main {
-  grid-template-columns: 104px 56px 80px minmax(0, 1fr) 30px;
+  grid-template-columns: minmax(104px, 1fr) 56px minmax(80px, 1fr) minmax(0, 3fr) 30px;
   grid-template-areas:
     "info champ kda   stats tog"
     "info items items stats tog";
+}
+.mr-has-pov.mr-no-teams .mr-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  align-content: center;
 }
 /* Bakış açısı oyuncusu yok (profillerde olmaz; savunma): orta bölüm boş. */
 .mr-no-pov .mr-main {
@@ -2913,7 +2980,9 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
 .ch-refresh:hover { color: var(--brass); border-color: var(--brass-dim); }
 .ch-refresh[disabled] { opacity: 0.55; cursor: default; }
 
-.ch-list { display: grid; gap: 10px; }
+/* UI CHANGES v2 madde 1: geniş sütunda kart ŞİŞMEZ, sütun sayısı artar
+   (anahtar/değer satırları kartın iki ucuna savrulmasın). */
+.ch-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: start; }
 .ch-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -3018,7 +3087,9 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
    Liste: GitHub issue listesi hissinde tıklanabilir kartlar (başlık + özet).
    Kart gövdesi stat-card/ch-card ile aynı dili konuşur: surface zemin, line
    çerçeve, 10px radius; hover'da pirinç vurgu (name-link/sb-kb deseni). */
-.fq-list { display: grid; gap: 10px; }
+/* UI CHANGES v2 madde 1: kartlar geniş sütunda iki (ya da üç) sütuna dizilir,
+   başlık + özet satırı 1080px boyunca uzamaz. */
+.fq-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 .fq-card {
   display: block;
   width: 100%;
@@ -3135,10 +3206,9 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   white-space: nowrap;
 }
 
-/* ── Geniş görünüm istisnası: showView main'e .pa-wide basar → yalnız Yönetim
-   (Kontrol Paneli, fix-3) 1080px kullanır, diğerleri 720px'te kalır. Sınıf adı
-   2026-12-04'te kaldırılan "Seçim" danışmanından (GÖREV 21, "pa-") mirastır. */
-main.pa-wide { max-width: 1080px; }
+/* NOT (UI CHANGES v2 madde 1): Yönetim'e özel geniş görünüm istisnası
+   (main'e basılan 1080px sınıfı) KALDIRILDI — artık her görünüm aynı
+   --page-w sütunundadır. */
 
 /* ── Eşleşme optimizasyonu (GÖREV 21-FIX, "mo-"; tasarım M1 "Sahne") ──
    Kendi ad alanı. Akış: ortada büyük rol
@@ -4003,7 +4073,8 @@ main.pa-wide { max-width: 1080px; }
 
 /* ── Geniş ekran ── */
 @media (min-width: 768px) {
-  main { padding: 24px 24px 48px; }
+  :root { --page-pad: 24px; }
+  main { padding-bottom: 48px; }
   .roster-grid { grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); }
 }
 /* Kontrol Paneli maç satırı: takım özeti tek satıra, eylem sağa yaslanır.
@@ -4256,6 +4327,10 @@ main.pa-wide { max-width: 1080px; }
   text-transform: uppercase;
 }
 .ac-sec > .cp-btn { justify-self: start; }
+/* Hesabım formları (şifre değiştir, hesabı sil) sayfa sütunu 1080px'e çıkınca
+   alan alan uzamaz: form kendi üst sınırında kalır (UI CHANGES v2 madde 1).
+   Giriş/davet/sıfırlama kutusu (.ac-wrap 420px) bundan bağımsızdır. */
+#account-body .ac-form { max-width: 480px; }
 .ac-dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -4390,7 +4465,8 @@ main.pa-wide { max-width: 1080px; }
 .sp-note-total { font-size: 11.5px; color: var(--muted); text-align: center; padding: 4px 0 14px; }
 
 /* Grup kartları — sinerji kartının (k2-syn-c) dili: yüzey + sol pirinç şerit */
-.sp-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+/* auto-fill: tek grup kartı 1080px'e yayılmaz (UI CHANGES v2 madde 1). */
+.sp-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 12px; }
 .sp-gcard {
   display: grid;
   gap: 3px;
