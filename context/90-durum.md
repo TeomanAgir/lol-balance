@@ -1,6 +1,6 @@
 # 90 — Güncel durum (yaşayan dosya — orkestratör her görev sonunda tazeler)
 
-Son güncelleme: 2026-12-04 akşam (orkestratör, "profil kalıbı" PR'ı bekliyor)
+Son güncelleme: 2026-12-04 gece (orkestratör, Build K/D/A + kayıtsız uyarısı PR'ı bekliyor)
 
 ## SIRADAKİ YÖN (Teoman, 2026-12-04) — ARAYÜZ TURU
 Backend sağlamlaştırması bitti; Teoman kökteki `UI CHANGES` listesiyle (7 madde) arayüz turunu
@@ -15,7 +15,23 @@ açtı. Kararlar: `docs/CHANGE_REQUESTS.md` 2026-12-04 kaydı. Dilimler ve durum
    tabanlı). i18n_contract §1/§3 o dalda revize edildi (dil sorulmaz).
 "Tüm sistem geliştirmeye açık dizayn edilmek zorunda." (2026-12-03) geçerliliğini korur.
 
-## 2026-12-04 (akşam): "profil kalıbı" — dört ekran, PR bekliyor (branch `feat/profil-kalibi-dort-ekran`)
+## 2026-12-04 (gece): Build K/D/A sabit konum + kayıtsız oyuncu uyarısı — PR bekliyor (branch `fix/build-kda-sabit-kayitsiz-uyari`)
+- "Profil kalıbı" PR #105 MERGE EDİLDİ ve canlıda (main 8e7aef6); canlıdaki arayüz dosyaları main ile
+  bayt bayt aynı, giriş ekranı hatasız açılıyor. Girişten sonraki ekranlar gerçek veriyle tarayıcıda
+  DENENMEDİ (pencere açma izni yoktu); yeni kodun okuduğu alanlar backend koduyla karşılaştırıldı.
+- **Collector `v0.5.0` YAYINLANDI** (Teoman'ın isteğiyle etiket main 8e7aef6'ya atıldı; release
+  workflow'u geçti, exe + `.sha256` sürümde, `releases/latest` v0.5.0). Yayınlanan exe çalıştırılıp
+  denenmedi. Tek tıkla güncellemenin uçtan uca denemesi 0.5.1 ile yapılabilir.
+- Bu dal (Teoman canlıda iki sorun gösterdi, çözümü tarif etti; CHANGE_REQUESTS 2026-12-04 son kayıt):
+  (1) maç detayı Build sekmesinde K/D/A adın uzunluğuna göre kayıyordu → sabit hücreler, iç kenara
+  yaslı; (2) grup profilinde kayıtsız oyuncunun "Sistem profili" düğmesi uyarıyı adın yanına yazıp adı
+  harf harf kırıyordu → uyarı `toast`. Harita: `30-webui.md`.
+- Doğrulama: webui 360 (taban 355); mock ile başsız Chrome: K/D/A beş satırda aynı konumda (650px
+  kapta mavi sol 560 / kırmızı sağ 847, dar kademede de sabit), kırpılan ad sayısı öncekiyle aynı
+  (10 addan 4'ü, hepsi 14+ harf), yatay taşma yok; kayıtsız profilde başlık bozulmuyor, toast çıkıyor.
+  Gerçek backend'e karşı tarayıcı denemesi YAPILMADI.
+
+## 2026-12-04 (akşam): "profil kalıbı" — dört ekran — MERGE EDİLDİ (#105; branch `feat/profil-kalibi-dort-ekran`)
 - #104 main'de. Gece 20 temalı taslak üretildi, Teoman tamamını reddetti; "mevcut tasarımı baz alarak
   iyileştir" dedi. Grup profili gerçek kod kopyası üstünde yeniden düzenlendi, öncesi/sonrası sunuldu,
   KABUL edildi; aynı kalıp sistem profili, Enler, Sıralama'ya uygulandı, o da kabul edildi.
