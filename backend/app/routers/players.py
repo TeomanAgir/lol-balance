@@ -1,9 +1,6 @@
 """Oyuncu endpoint'leri + leaderboard (api_contract §2, §5)."""
 from __future__ import annotations
 
-import base64
-import binascii
-import json
 import sqlite3
 from typing import Optional
 
@@ -25,6 +22,7 @@ from ..schemas import (
 )
 from ..services import audit
 from ..services.badges import player_badges
+from ..services.match_cursor import decode_match_cursor, encode_match_cursor
 from ..services.membership import profile_ids
 from ..services.player_stats import player_stats
 from ..services.rank_delta import leaderboard_order, rank_deltas
@@ -175,25 +173,6 @@ def player_profile_stats(
     return {**stats, "profile_id": profile_ids(conn, settings).get(player_id)}
 
 
-def _encode_match_cursor(played_at: str, match_id: int) -> str:
-    # Sistem profili geçmişiyle (`profiles._encode_cursor`) aynı kodlama:
-    # base64url(JSON dizi); anahtar burada (played_at, maç id).
-    raw = json.dumps([played_at, match_id], separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
-def _decode_match_cursor(cursor: str) -> tuple[str, int]:
-    try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        played_at, match_id = json.loads(raw)
-        if not (isinstance(played_at, str) and isinstance(match_id, int)
-                and not isinstance(match_id, bool)):
-            raise ValueError
-    except (ValueError, TypeError, binascii.Error, UnicodeDecodeError):
-        raise HTTPException(status_code=422, detail="Geçersiz imleç.") from None
-    return played_at, match_id
-
-
 @router.get("/players/{player_id}/matches")
 def player_matches(
     player_id: int,
@@ -208,7 +187,7 @@ def player_matches(
     `played_at` azalan, eşitlikte `id` azalan. Öğe şekli `GET /matches` ile
     aynı yardımcıdan (`_serialize_match`) gelir. Salt okunur.
     """
-    cursor = _decode_match_cursor(before) if before else None
+    cursor = decode_match_cursor(before) if before else None
     if conn.execute("SELECT 1 FROM players WHERE id = ?", (player_id,)).fetchone() is None:
         raise HTTPException(404, detail=f"Oyuncu bulunamadı: {player_id}.")
     cond, params = "", []
@@ -231,7 +210,7 @@ def player_matches(
         "items": [
             _serialize_match(conn, m, settings.engine_version, profiles) for m in page
         ],
-        "next": (_encode_match_cursor(page[-1]["played_at"], page[-1]["id"])
+        "next": (encode_match_cursor(page[-1]["played_at"], page[-1]["id"])
                  if len(rows) > limit else None),
     }
 

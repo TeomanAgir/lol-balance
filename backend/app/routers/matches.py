@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from rating import ROLES, Engine
@@ -17,6 +18,7 @@ from ..schemas import (
 )
 from ..services import audit, submissions
 from ..services.items import dump_items, load_items, validate_items
+from ..services.match_cursor import decode_match_cursor, encode_match_cursor
 from ..services.membership import profile_ids
 from ..services.rating_history import historical_score, match_perf_prefixes
 from ..services.ratings import is_blend, replay
@@ -146,13 +148,58 @@ def _serialize_match(
     }
 
 
-@router.get("/matches")
+_PAGED_MAX_LIMIT = 50
+
+
+def _list_matches_paged(
+    conn: sqlite3.Connection, settings: Settings, limit: int,
+    before: Optional[str], include_pending: bool,
+) -> dict:
+    """Sayfalı biçim (api_contract §3 "Sayfalı maç listesi"). İmleç yalnız maçlar
+    üzerinden ilerler; bekleyen gönderimler yalnız ilk sayfada, limit'e sayılmadan."""
+    if limit > _PAGED_MAX_LIMIT:
+        raise HTTPException(422, detail=f"Sayfalı biçimde limit en çok {_PAGED_MAX_LIMIT}.")
+    cursor = decode_match_cursor(before) if before else None
+    cond, params = "", []
+    if cursor is not None:
+        cond = "WHERE played_at < ? OR (played_at = ? AND id < ?) "
+        params = [cursor[0], cursor[0], cursor[1]]
+    rows = conn.execute(
+        f"SELECT {_MATCH_COLUMNS} FROM matches {cond}"
+        "ORDER BY played_at DESC, id DESC LIMIT ?",
+        (*params, limit + 1),  # +1: ardında maç var mı (next kesinliği)
+    ).fetchall()
+    page = rows[:limit]
+    profiles = profile_ids(conn, settings)
+    items = [_serialize_match(conn, m, settings.engine_version, profiles) for m in page]
+    if include_pending and cursor is None:
+        keyed = [((m["played_at"], 0, m["id"]), m) for m in items]
+        keyed += [((sub["played_at"], 1, sub["id"]), submissions.render(sub, conn))
+                  for sub in submissions.list_by_state(conn, "pending", _PAGED_MAX_LIMIT)]
+        keyed.sort(key=lambda kv: kv[0], reverse=True)
+        items = [item for _, item in keyed]
+    return {
+        "items": items,
+        "next": (encode_match_cursor(page[-1]["played_at"], page[-1]["id"])
+                 if len(rows) > limit else None),
+    }
+
+
+@router.get("/matches", response_model=None)
 def list_matches(
     limit: int = Query(default=20, ge=1, le=200),
     include_pending: bool = Query(default=False),
+    paged: Optional[str] = Query(default=None, max_length=16),
+    before: Optional[str] = Query(default=None, max_length=512),
     conn: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> list[dict]:
+) -> list[dict] | dict:
+    if paged is not None:
+        if paged.lower() not in ("1", "true"):
+            raise HTTPException(422, detail="paged yalnız 1 veya true olabilir.")
+        return _list_matches_paged(conn, settings, limit, before, include_pending)
+    if before is not None:
+        raise HTTPException(422, detail="before yalnız paged=1 ile kullanılır.")
     matches = conn.execute(
         f"SELECT {_MATCH_COLUMNS} "
         "FROM matches ORDER BY played_at DESC, id DESC LIMIT ?",
