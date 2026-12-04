@@ -606,11 +606,13 @@ main { container: main / inline-size; }
   --k2-silver: #cfd8e4;
   --ink: #14100a;
 }
-/* GENİŞLİK: konseptte .hero TAM GENİŞLİK (full-bleed), .hero-in ve .body
-   1240px'e kadar. Profil görünümünde main'in 720px kısıtı kalkar; showView
-   .pa-full'u YALNIZ bu görünümde basar, diğer görünümler etkilenmez. */
-main.pa-full { max-width: none; padding: 0 0 40px; }
-main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
+/* GENİŞLİK (Teoman 2026-12-04, arayüz v2 geri alımı): grup içi profil DİĞER
+   SAYFALARLA AYNI 720px SÜTUNDADIR — Sıralama'dan profile geçince sütunun
+   genişliği ve kenarları değişmez. Konseptin tam genişlik zemin şeridi ve
+   1240px iç kapsayıcıları (eski tam genişlik sınıfı) KALKTI; kaide, sistem
+   profilinin başlığı gibi sütunun içinde durur. Aşağıdaki .k2- kuralları
+   bu sütuna göre yazılmıştır (iki yanlı sahne, tek sütun gövde); profile
+   özgü ek genişlik kuralı YAZILMAZ. */
 
 .k2-lbl {
   font-family: var(--display);
@@ -627,7 +629,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   border-bottom: 1px solid var(--line);
   background: radial-gradient(125% 95% at 50% 0%, #16283a 0%, var(--bg) 70%);
 }
-.k2-hero-in { max-width: 1240px; margin: 0 auto; padding: 26px 20px 0; }
+.k2-hero-in { padding: 22px 16px 0; }
 .k2-cap { text-align: center; }
 .k2-cap .k2-lbl { display: block; margin-bottom: 6px; }
 .k2-cap-nm {
@@ -674,16 +676,22 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 /* Puanın ALTINDA engine/formül satırı YOKTUR (Teoman düzeltmesi 1):
    konseptteki .cap-eng bilinçli olarak taşınmadı. */
 
-/* Göstergeler: kaidenin İKİ YANINDA, aynaya bakan rakam blokları. */
+/* Göstergeler: kaidenin İKİ YANINDA, aynaya bakan rakam blokları.
+   720px SÜTUN DÜZENİ (2026-12-04): konseptin üç sütunlu sahnesi (yan | vitrin
+   | yan) 688px içerikte sığmaz — üç madalyon (116+142+116 + 2×40 boşluk) ile
+   iki 186px'lik yan sütun yan yana binerdi. Bu yüzden vitrin üstte tam satır,
+   iki yan altında İKİ EŞ SÜTUN olarak AYNAYA BAKAR: sol yan sağa, sağ yan sola
+   yaslanır ve ortada ince bir çizgi iki yanı ayırır (kaidenin iki yanı). */
 .k2-stage {
   display: grid;
-  grid-template-columns: minmax(132px, 186px) minmax(0, 1fr) minmax(132px, 186px);
-  gap: 10px 24px;
-  align-items: center;
-  padding: 18px 0 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  padding: 16px 0 18px;
 }
-.k2-nbs { display: grid; min-width: 0; }
-.k2-nbs-l { text-align: right; }
+.k2-stage > .pb-plinth { grid-column: 1 / -1; order: -1; margin-bottom: 18px; }
+.k2-nbs { display: grid; align-content: start; min-width: 0; }
+.k2-nbs-l { text-align: right; padding-right: 24px; border-right: 1px solid var(--line); }
+.k2-nbs-r { padding-left: 24px; }
 .k2-nb { padding: 10px 0; min-width: 0; }
 .k2-nb + .k2-nb { border-top: 1px solid var(--line); }
 .k2-nb .k2-lbl { display: block; font-size: 10px; letter-spacing: 0.13em; margin-bottom: 1px; }
@@ -692,7 +700,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   align-items: baseline;
   gap: 7px;
   font-family: var(--mono);
-  font-size: 27px;
+  font-size: 24px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
@@ -715,7 +723,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 .k2-nb-v .k2-sep { color: var(--line); font-weight: 400; }
 .k2-nb-v .k2-txt {
   font-family: var(--display);
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -733,7 +741,7 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
 .k2-nb-v .k2-txt.k2-fi-nm {
   flex: 1 1 0;
   min-width: 0;
-  font-size: 19px;
+  font-size: 18px;
   text-transform: none;
   letter-spacing: 0.01em;
   overflow: hidden;
@@ -749,19 +757,15 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
               var(--brass) 50%, var(--brass-dim) 78%, transparent);
 }
 
-/* GÖREV 31: kaide sahnesinin dar düzeni main'in GERÇEK genişliğine bağlı
-   (eski eşik viewport 900px'ti; panel akıştayken 960px viewport'ta 760px
-   içerikte geniş sahne madalyonu sağ sütunun üstüne bindiriyordu). */
-@container main (max-width: 880px) {
+/* Sütun 560px'in altına inince (tablet/telefon; main sorgu kapsayıcısı,
+   GÖREV 31) rakamlar ve yanlar arası boşluk bir kademe küçülür. */
+@container main (max-width: 559px) {
   .k2-hero-in { padding: 22px 14px 0; }
-  .k2-stage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; padding: 16px 0 18px; }
-  .pb-plinth { grid-column: 1 / -1; order: -1; margin-bottom: 16px; }
-  .k2-nbs-l { text-align: left; }
-  .k2-nbs-l .k2-nb-v { justify-content: flex-start; }
+  .k2-nbs-l { padding-right: 16px; }
+  .k2-nbs-r { padding-left: 16px; }
   .k2-nb-v { font-size: 22px; }
   .k2-nb-v .k2-txt.k2-fi-nm { font-size: 17px; }
   .k2-nb-v .k2-txt { font-size: 24px; }
-  main.pa-full #view-profile > .back-btn { margin: 12px 0 0 14px; }
 }
 /* Konseptte olmayan tek ek eşik: 420px'de rakam bloğunun alt yazısı
    (k/d/a, "14 maç") sayının ALTINA düşer, yoksa satır taşardı. */
@@ -770,14 +774,19 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   .k2-nb-v small { flex: 1 0 100%; }
 }
 /* Madde 5.a: ≤480px'te iki yan alt alta iner (tek sütun) — favori eşya adı ve
-   "maç + G/M" çifti dar ikinci sütunda sıkışmaz. */
+   "maç + G/M" çifti dar ikinci sütunda sıkışmaz. Tek sütunda ayna biter: iki
+   yan da sola yaslanır, orta çizgi yerine yanlar arasında yatay çizgi olur. */
 @media (max-width: 480px) {
   .k2-stage { grid-template-columns: minmax(0, 1fr); }
-  .k2-nbs-r { border-top: 1px solid var(--line); }
+  .k2-nbs-l { text-align: left; padding-right: 0; border-right: 0; }
+  .k2-nbs-l .k2-nb-v { justify-content: flex-start; }
+  .k2-nbs-r { padding-left: 0; border-top: 1px solid var(--line); }
 }
 
 /* ══════════ gövde ══════════ */
-.k2-body { max-width: 1240px; margin: 0 auto; padding: 24px 20px 70px; }
+/* Gövde main'in 720px sütununu kullanır (yatay dolgu 0: main'in 16px'i yeter);
+   maç geçmişi satırları sistem profilindekiyle AYNI genişlikte durur. */
+.k2-body { padding: 20px 0 40px; }
 .k2-sec { margin-bottom: 26px; }
 .k2-sec-hd {
   display: flex;
@@ -801,7 +810,9 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   .k2-sec-hd { flex-direction: column; align-items: flex-start; gap: 2px; }
   .k2-note { text-align: left; }
 }
-.k2-duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 320px); gap: 18px; }
+/* 720px sütunda rating grafiği tam genişlikte, rol yayları ALTINDA tek satır
+   (yan yana iki kart grafiği ~350px'e sıkıştırıyordu). */
+.k2-duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .k2-duo-solo { grid-template-columns: minmax(0, 1fr); }
 .k2-card {
   background: var(--surface);
@@ -818,14 +829,6 @@ main.pa-full #view-profile > .back-btn { margin: 16px 0 0 20px; }
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
-}
-@media (max-width: 900px) {
-  .k2-body { padding: 20px 14px 60px; }
-}
-/* GÖREV 31: iki sütun kararı main'in gerçek genişliğine göre (panel akıştayken
-   viewport 900+ olsa da içerik daha dar olabilir). */
-@container main (max-width: 759px) {
-  .k2-duo { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ── Rol yayları: simge ortada, dolgu yayı çevrede ──
@@ -4471,6 +4474,9 @@ main.pa-wide { max-width: 1080px; }
 }
 #view-sysprofile .k2-hero-in { padding: 22px 16px 0; }
 #view-sysprofile .k2-body { padding: 20px 0 40px; }
+/* Sistem profilinin üç rakamı 22px'te kalır (grup profilinin 720 sütun düzeni
+   .k2-nb-v'yi 24px'e aldığında burası değişmesin diye). */
+#view-sysprofile .k2-nb-v { font-size: 22px; }
 .sp-nbs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

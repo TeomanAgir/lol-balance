@@ -532,10 +532,8 @@
     // okunmaz hale geliyordu; diğer görünümler 720px'te kalır. (Sınıf adı
     // GÖREV 21'in kaldırılan "Seçim" ekranından miras: .pa-wide.)
     $("#main").classList.toggle("pa-wide", name === "control");
-    // GÖREV 24: profil K2-2 konseptindeki gibi TAM GENİŞLİK kullanır — kaide
-    // kenardan kenara, içerik 1240px'e kadar. Kısıt YALNIZ bu görünümde kalkar
-    // (global main kuralı ve diğer görünümler etkilenmez).
-    $("#main").classList.toggle("pa-full", name === "profile");
+    // Grup içi profil de 720px sütundadır (Teoman 2026-12-04): eski tam genişlik
+    // istisnası ("pa-full" sınıfı) kalktı — Sıralama'dan profile geçince sütun değişmez.
     syncFaqHash(name);
     const tab = tabOf(name);
     document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
