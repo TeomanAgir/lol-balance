@@ -91,9 +91,8 @@ def test_pick_view_is_gone_everywhere():
     for d in (TR, EN):
         left = [k for k in d if k.startswith("pick.") or k == "common.tab_pick"]
         assert not left, left
-    # pa- stilleri: yalniz profilin tam genislik zemini kaldi (Yonetim'in
-    # .pa-wide istisnasi UI CHANGES v2 madde 1 ile kalkti — tek sayfa sutunu)
-    assert set(re.findall(r"\.pa-[a-z-]+", CSS)) == {".pa-full"}
+    # pa- stilleri: yalniz Yonetim/profil genislik siniflari kaldi
+    assert set(re.findall(r"\.pa-[a-z-]+", CSS)) == {".pa-full", ".pa-wide"}
     # advisor.js: yalniz Eslesme'nin kullandigi saf yardimcilar
     assert "window.PickAdvisor = { tierIndex, counterRecords, reverseCounterRecords };" in ADVISOR
     assert "function analyze(" not in ADVISOR and "function buildGroupIndex(" not in ADVISOR
@@ -113,8 +112,8 @@ def test_meta_and_matchup_stay_in_the_champselect_group():
     assert "fetchCounters()" in mo and "paNames(tiers)" in mo
     for key in ("matchup.champ_placeholder", "matchup.b_wr", "matchup.b_counter"):
         assert f't("{key}"' in APP and key in TR and key in EN, key
-    # Yonetim'e ozel genislik istisnasi kalkti (UI CHANGES v2 madde 1)
-    assert "pa-wide" not in APP_CODE
+    # Genislik istisnasi artik yalniz Yonetim'de
+    assert '$("#main").classList.toggle("pa-wide", name === "control");' in APP
     assert 'window.MOCK_META_FALLBACK || {}' in MOCK
 
 

@@ -718,15 +718,13 @@ def test_concept_measurements_are_copied_verbatim():
     checks = [
         # kaide
         (r"\.k2-hero \{[^}]*radial-gradient\(125% 95% at 50% 0%, #16283a 0%, var\(--bg\) 70%\)", "hero gradient"),
-        # UI CHANGES v2 madde 1: icerik genisligi konseptin 1240px'i degil,
-        # sitenin tek sayfa sutunu (--page-w) + ortak yatay dolgu (--page-pad).
-        (r"\.k2-hero-in \{[^}]*max-width: var\(--page-w\)[^}]*padding: 26px var\(--page-pad\) 0", "hero-in"),
+        (r"\.k2-hero-in \{[^}]*max-width: 1240px[^}]*padding: 26px 20px 0", "hero-in"),
         (r"\.k2-cap-nm \{[^}]*clamp\(30px, 6vw, 52px\)", "ad puntosu"),
         (r"\.k2-cap-sc b \{[^}]*clamp\(34px, 7vw, 50px\)", "puan puntosu"),
         (r"\.k2-stage \{[^}]*minmax\(132px, 186px\) minmax\(0, 1fr\) minmax\(132px, 186px\)", "sahne izgarasi"),
         (r"\.k2-nb-v \{[^}]*font-size: 27px", "rakam puntosu"),
         # govde
-        (r"\.k2-body \{[^}]*max-width: var\(--page-w\)[^}]*padding: 24px var\(--page-pad\) 70px", "govde"),
+        (r"\.k2-body \{[^}]*max-width: 1240px[^}]*padding: 24px 20px 70px", "govde"),
         (r"\.k2-duo \{[^}]*minmax\(0, 1fr\) minmax\(220px, 320px\)", "ikili izgara"),
         # rol yaylari
         (r"\.k2-gauges \{[^}]*minmax\(84px, 1fr\)", "yay izgarasi"),
@@ -761,13 +759,12 @@ def test_medal_is_an_octagon_plate_not_a_rounded_card():
 
 
 def test_profile_view_is_full_width():
-    """Kaidenin ZEMINI full-bleed: main kisiti YALNIZ profilde kalkar; icerik
-    yine sayfa sutunundadir (UI CHANGES v2 madde 1)."""
+    """Konseptte hero full-bleed, icerik 1240px. Kisit YALNIZ profilde kalkar."""
     text, css = app_text(), css_text()
     assert '$("#main").classList.toggle("pa-full", name === "profile");' in text
     assert re.search(r"main\.pa-full \{[^}]*max-width: none", css)
-    # Global main kurali tek sayfa sutununu kullanir.
-    assert re.search(r"^main \{[^}]*max-width: var\(--page-w\)", css, re.M)
+    # Global main kurali bozulmamis olmali.
+    assert re.search(r"^main \{[^}]*max-width: 720px", css, re.M)
 
 
 def test_tier_label_is_calm_text_not_a_pill():

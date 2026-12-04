@@ -3,9 +3,7 @@
    değişkenleri, sb- kabuğu, cp-/ac- bileşenleri, toast, modal. Burada yalnız
    panelin eksik parçaları vardır; sınıflar sa- öneklidir (global ad alanı dersi). */
 
-/* Kabuk: sol panelde bölüm bağlantıları <a> (style.css a.sb-item). İçerik sütunu
-   ana uygulamanın sayfa sütunudur: --page-w style.css :root'ta TEK yerde tanımlı
-   (UI CHANGES v2 madde 1; eskiden burada ayrı 1120px vardı). */
+/* Kabuk: sol panelde bölüm bağlantıları <a> (style.css a.sb-item); içerik masaüstünde geniş. */
 .sa-kicker { padding-top: 0; color: var(--brass); }
 .sa-who {
   padding: 8px 18px 0;
@@ -13,7 +11,7 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.sa-main { max-width: var(--page-w); }
+.sa-main { max-width: 1120px; }
 .sa-head {
   display: flex;
   align-items: center;

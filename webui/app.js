@@ -527,10 +527,14 @@
     // Açık kutular görünüm değişimini/yeniden çizimi atlatmamalı: profil yeniden
     // kurulduğunda pencerenin düğümü zaten silinir, durumu da burada sıfırlanır.
     closeRoleRank(false);
-    // Sayfa sütunu TEK genişliktir (style.css --page-w, UI CHANGES v2 madde 1):
-    // Yönetim'in eski geniş görünüm istisnası kalktı. Tek istisna profildir —
-    // kaidenin ZEMİNİ kenardan kenara uzansın diye main'in kısıtı kalkar, ama
-    // içerik (.k2-hero-in / .k2-body / geri düğmesi) yine --page-w sütunundadır.
+    // Görünüm-bazlı genişlik istisnası (fix-3): Kontrol Paneli 1080px kullanır —
+    // maç satırı (#id + tarih + durum + iki takım + eylemler) 720px'te sarılıp
+    // okunmaz hale geliyordu; diğer görünümler 720px'te kalır. (Sınıf adı
+    // GÖREV 21'in kaldırılan "Seçim" ekranından miras: .pa-wide.)
+    $("#main").classList.toggle("pa-wide", name === "control");
+    // GÖREV 24: profil K2-2 konseptindeki gibi TAM GENİŞLİK kullanır — kaide
+    // kenardan kenara, içerik 1240px'e kadar. Kısıt YALNIZ bu görünümde kalkar
+    // (global main kuralı ve diğer görünümler etkilenmez).
     $("#main").classList.toggle("pa-full", name === "profile");
     syncFaqHash(name);
     const tab = tabOf(name);
