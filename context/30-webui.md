@@ -100,10 +100,10 @@ Yazma izni: yalnız `webui/`. React/bundler/build zinciri ÖNERME (CLAUDE.md kar
   (`aria-label` = `account.sysprofile_btn`).
 
 ## Arayüz v2 (2026-12-04 — `UI CHANGES v2` + Geçmiş revizyonu; CHANGE_REQUESTS aynı tarih Ek 3-5)
-- **Tek sayfa genişliği:** `:root { --page-w: 1080px; --page-pad: ... }`; `main` ve profilin iç
-  kapsayıcıları (`.k2-hero-in`, `.k2-body`) yalnız bunu kullanır. `pa-wide` KALKTI; `pa-full`
-  yalnız profil banner zemininin tam genişlikte olması içindir. Yeni görünüm = ek genişlik
-  kuralı YAZMA. Uzun metin 72ch ile sınırlı; kart ızgaraları `auto-fill` (kart şişmez, sütun artar).
+- **Sayfa genişliği:** `main` 720px (Yönetim `pa-wide` 1080px). 1080 standardı denendi ve Teoman
+  tarafından GERİ ALINDI (CHANGE_REQUESTS 2026-12-04 Ek 6): yeni görünüm 720 sütuna göre
+  tasarlanır, sayfayı genişletme önerme. Grup içi profil de 720 sütundadır. `html` üzerinde
+  `scrollbar-gutter: stable` sayfalar arası kaymayı önler — kaldırma.
 - **Geçmiş kartı ESKİ tasarımdır** (`.match-card`, `mhCardHtml`, iki takım sütunu; kişisel sonuç
   rengi YOK). `mr-` satırı yalnız profillerde. Kart başlığı `<button aria-expanded>`; detay kart
   içinde açılır (`.mc-detail`). Yukarıdaki "Ortak maç satırı ... Geçmiş" ifadesi bu maddeyle
