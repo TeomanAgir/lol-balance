@@ -4124,6 +4124,14 @@
   // Onay bekleyen maçta grupta YENİ açılacak oyuncu (player_id null,
   // is_new_player): profil bağlantısı yok, küçük "yeni" işareti var.
   const mdNewTagHtml = () => `<span class="md-new-tag">${esc(t("matches.new_player_tag"))}</span>`;
+  // BUILD portresinin pirinç çerçevesi: mdNameHtml'in "kendi satırım" kuralının
+  // AYNISI (mdCtx varsa profile_id, yoksa isMe; mdPlain'de ve id yoksa vurgu yok).
+  function mdMine(id) {
+    if (id == null || mdPlain) return false;
+    if (!mdCtx) return isMe(id);
+    const pid = mdCtx.profiles.get(id);
+    return pid != null && pid === mdCtx.me;
+  }
   function mdNameHtml(side, id, inner) {
     if (id == null || mdPlain) return `<span class="md-name ${side}">${inner}</span>`;
     // GÖREV 39: kendi satırım (beş sekmede de aynı şablon → tek yerde işaretlenir).
@@ -4252,33 +4260,41 @@
     return `<span class="mb-items">${slots.join("")}</span>`;
   }
 
-  function mbSideHtml(p, side) {
-    if (!p) return `<div class="mb-side ${side}"></div>`;
-    return `<div class="mb-side ${side}">${mbChampHtml(p.champion)}${mbItemsHtml(p.items)}</div>`;
+  // BUILD K/D/A (UI CHANGES v2 madde 2, "B — İki satır, büyük portre"): başlık
+  // yazı tipinde büyük sayı; eğik çizgiler soluk/ince, ÖLÜM sayısı AYRI öğedir
+  // (kırmızı metin tonu). k/d/a'dan biri null → hiç basılmaz (kdaText kuralı).
+  function mbKdaHtml(stats) {
+    if (!kdaText(stats)) return "";
+    const sl = `<span class="mb-sl">/</span>`;
+    return `<span class="mb-kda"><span class="mb-k">${Number(stats.kills)}</span>${sl}` +
+      `<span class="mb-d">${Number(stats.deaths)}</span>${sl}` +
+      `<span class="mb-a">${Number(stats.assists)}</span></span>`;
   }
 
-  // Satır başlığı diğer sekmelerle aynı (ad · rol · ad) — şampiyon adı portrede
-  // zaten var, bu yüzden burada tekrarlanmaz.
+  // Oyuncu hücresi İKİ satırdır: dış kenarda büyük portre (mbChampHtml — ipucu
+  // davranışı aynı), yanında üst satır AD · K/D/A · puan değişimi, alt satır
+  // EŞYALAR (mbItemsHtml — yuva boyutu/boş yuva/"Eşya bilgisi yok" aynen).
+  // Kırmızı taraf CSS ile aynalanır (row-reverse): DOM sırası iki tarafta aynı.
+  // Ad hücresi beş sekmenin ortak şablonudur (mdNameHtml: profil düğmesi,
+  // mdCtx/mdPlain bağlamı, ac-me + acMeSr); YENİ etiketi adın içinde kalır.
+  // Eşleşmeyen taraf (p null) yalnız "—" taşır.
+  function mbPlayerHtml(p, side, pend) {
+    if (!p) return `<div class="mb-pl ${side} mb-pl-none"><span class="md-name ${side}">—</span></div>`;
+    const name = esc(p.display_name) + (p.is_new_player ? " " + mdNewTagHtml() : "");
+    return `<div class="mb-pl ${side}${mdMine(p.player_id) ? " mb-me" : ""}">` +
+      mbChampHtml(p.champion) +
+      `<div class="mb-pl-body">` +
+        `<div class="mb-pl-top">${mdNameHtml(side, p.player_id, name)}` +
+          `${mbKdaHtml(p.stats)}${mdDeltaHtml(mdDeltaOf(p, pend))}</div>` +
+        mbItemsHtml(p.items) +
+      `</div></div>`;
+  }
+
+  // Koridor satırı: sol (mavi) oyuncu · ortada rol simgesi · sağ (kırmızı) oyuncu.
+  // Diğer dört sekmenin satırı (mdRowHtml) bundan BAĞIMSIZDIR, değişmedi.
   function mbRowHtml(roleHtml, blue, red, pend) {
-    // Ad hücresi diğer dört sekmeyle AYNI şablondur (mdNameHtml) → profile tık
-    // beş sekmede de aynı davranır. KDA da aynı kalıcı parçadır (GÖREV 19):
-    // BUILD sekmesinde de görünür, mdRowHtml ile aynı ayna düzende (puan
-    // değişimi dahil).
-    const cell = (p, side) =>
-      mdNameHtml(side, p ? p.player_id : null,
-        side === "blue"
-          ? esc(p ? p.display_name : "—") + (p && p.is_new_player ? " " + mdNewTagHtml() : "")
-            + mdKdaHtml(p ? kdaText(p.stats) : null, "blue", mdDeltaOf(p, pend))
-          : mdKdaHtml(p ? kdaText(p.stats) : null, "red", mdDeltaOf(p, pend)) + esc(p ? p.display_name : "—")
-            + (p && p.is_new_player ? " " + mdNewTagHtml() : ""));
-    return `<div class="md-row mb-row">
-        <div class="md-row-names">
-          ${cell(blue, "blue")}
-          ${roleHtml}
-          ${cell(red, "red")}
-        </div>
-        <div class="mb-sides">${mbSideHtml(blue, "blue")}${mbSideHtml(red, "red")}</div>
-      </div>`;
+    return `<div class="md-row mb-row">${mbPlayerHtml(blue, "blue", pend)}` +
+      `${roleHtml}${mbPlayerHtml(red, "red", pend)}</div>`;
   }
 
   // Tooltip: rozet vitrinindeki (pb-tip) desenin aynısı — hover VE odakta açılır,
@@ -6406,7 +6422,7 @@
   // Görsel dil TÜRETİLMİŞTİR, kopya render yoktur:
   //   kaide → grup profilinin k2-hero/k2-cap/k2-nb blokları,
   //   rozetler → badgeCard (pb- madalyon kartı) + openBadgeTip,
-  //   ince maç kartı → Geçmiş'in portre/rol/KDA/delta parçaları + mbSideHtml (build),
+  //   ince maç kartı → Geçmiş'in portre/rol/KDA/delta parçaları + mbItemsHtml (build),
   //   açılan detay → matchDetailHtml + bindBuildTips (maç detay ekranının kendisi).
   const SP_PAGE = 20;
   const SP_SHOWCASE_MAX = 6;

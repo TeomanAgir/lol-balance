@@ -81,7 +81,8 @@ def test_old_history_card_and_thin_card_are_gone():
 
 
 def test_items_reuse_the_build_slots():
-    side = fn_body("function mbSideHtml(p, side)")
+    # UI CHANGES v2 madde 2: BUILD hucresi mbPlayerHtml (eski mbSideHtml)
+    side = fn_body("function mbPlayerHtml(p, side, pend)")
     assert "mbItemsHtml(p.items)" in side
     assert "mbItemsHtml(p.items)" in APP[APP.index("const mrItemsHtml"):APP.index("const mrItemsHtml") + 120]
     items = fn_body("function mbItemsHtml(items)")

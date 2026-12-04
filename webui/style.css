@@ -2849,24 +2849,84 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
 .dd-ico.champ, .dd-ico.champ .dd-ph, .dd-ico.champ .dd-img { border-radius: 50%; }
 
 /* ── Maç detayı BUILD sekmesi (GÖREV 14) — "mb-" öneki ──
-   Rol-eşleşmeli satır: solda mavi (portre + eşyalar), sağda kırmızı AYNALI
-   (row-reverse → portre dış kenarda, eşyalar içeri doğru dizilir).
+   UI CHANGES v2 madde 2 (Teoman'ın seçtiği "B — İki satır, büyük portre"):
+   koridor satırı = mavi oyuncu · rol simgesi · kırmızı oyuncu (AYNA). Oyuncu
+   hücresi İKİ satırdır: dış kenarda büyük portre, yanında üstte AD · K/D/A ·
+   puan değişimi, altta EŞYALAR. Kırmızı taraf row-reverse ile aynalanır
+   (portre dış kenarda, eşyalar içeri doğru dizilir).
    Eşya sırası HAM sıradır; tek istisna ziynet eşyasıdır (Trinket etiketi):
    o her zaman 7. slota alınır, boş kutular ondan ÖNCE toplanır (bkz. app.js
-   mbOrderItems). Kırmızı taraf aynası row-reverse ile korunur.
-   Slotlar sarar ve --mb-slot ile küçülür → 320px'de yatay taşma yok. */
-.mb-graph { --mb-slot: 26px; --mb-champ: 32px; }
-.mb-sides { display: flex; align-items: flex-start; gap: 10px; }
-.mb-side {
-  flex: 1 1 0;
+   mbOrderItems). Eşya yuvası (--mb-slot) bu turda DEĞİŞMEDİ (build aynı
+   görünürlükte kalır); büyüyen yalnız portre ve ad/K/D/A'dır.
+   Uyum KAPSAYICIYA göredir (aynı detay Geçmiş kartında, profil satırında ve
+   ayrı görünümde farklı genişlikte çizilir): .mb-graph sorgu kabıdır, üç
+   kademe aşağıdaki @container mbgraph bloklarında.
+   Kontrast: ölüm sayısı ve düşüş deltası düz --red ile yüzeyde ~4.3:1 kalıyordu
+   → beyaza açılmış --mb-red-txt (mr- satırındaki --mr-red-txt'in aynı karışımı). */
+.mb-graph {
+  --mb-slot: 26px;
+  --mb-champ: 60px;
+  --mb-big: 18px;
+  --mb-red-txt: color-mix(in srgb, var(--red) 70%, white);
+  container: mbgraph / inline-size;
+}
+.mb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  padding: 12px 0;
+}
+.mb-pl {
+  --mb-ring: color-mix(in srgb, var(--blue) 55%, var(--bg));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.mb-pl.red { --mb-ring: color-mix(in srgb, var(--red) 50%, var(--bg)); flex-direction: row-reverse; }
+/* Hesap sahibi: pirinç çerçeve (adı da .md-name-btn.ac-me ile pirinç) */
+.mb-pl.mb-me { --mb-ring: var(--brass); }
+.mb-pl-body {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 7px;
 }
-.mb-side.red { flex-direction: row-reverse; }
+.mb-pl.red .mb-pl-body { align-items: flex-end; }
+.mb-pl-top {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.mb-pl.red .mb-pl-top { flex-direction: row-reverse; }
+/* Ad: kırpılır (ellipsis, .md-name-btn > .md-name-txt); K/D/A ve delta KIRPILMAZ. */
+.mb-pl-top > .md-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--mb-big);
+  font-weight: 700;
+}
+.mb-kda {
+  flex: none;
+  font-family: var(--display);
+  font-size: var(--mb-big);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text);
+}
+.mb-sl { color: var(--muted); font-weight: 400; margin: 0 0.25em; }
+.mb-d { color: var(--mb-red-txt); }
+.mb-pl-top > .md-delta { flex: none; font-size: 12px; }
+.mb-graph .delta.down { color: var(--mb-red-txt); }
 .mb-items { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 3px; }
-.mb-side.red .mb-items { flex-direction: row-reverse; }
+.mb-pl .mb-items { flex: 0 1 auto; max-width: 100%; }
+.mb-pl.red .mb-items { flex-direction: row-reverse; }
 /* Slot HER KOŞULDA --mb-slot kenarlı bir karedir; kutu ölçüsü burada kilitlenir:
    padding/border sıfırlanır ve box-sizing: border-box ile kenarlık ölçünün İÇİNE
    alınır (boş slotun 1px kesik çizgisi kareyi büyütmez), align-self: flex-start
@@ -2884,7 +2944,15 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   width: var(--mb-slot);
   height: var(--mb-slot);
 }
-.mb-champ { width: var(--mb-champ); height: var(--mb-champ); }
+/* Büyük portre: takım renginde 2px çerçeve (hesap sahibinde pirinç). Kenarlık
+   border-box ile ölçünün İÇİNDEDİR — portre --mb-champ'tan büyümez. */
+.mb-pl > .mb-champ {
+  width: var(--mb-champ);
+  height: var(--mb-champ);
+  align-self: center;
+  border: 2px solid var(--mb-ring);
+  border-radius: 50%;
+}
 /* Boş slot: envanterde o yer boş (items = [] ya da 7'den az eşya).
    Sınıf ".mb-empty"dir, ".empty" DEĞİL: global `.empty` (ortalı boş-durum
    paragrafı) `padding: 40px 0` ile slotu 26x26 yerine 26x82 çiziyor, eksik
@@ -2938,7 +3006,7 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   .md-val { font-size: 11px; }
   .md-name { font-size: 12px; }
   .md-team-val { font-size: 19px; }
-  .mb-graph { --mb-slot: 23px; --mb-champ: 28px; }
+  .mb-graph { --mb-slot: 23px; }
 }
 /* 320px: TOPLAM sayıları ve etiketleri küçülür → yatay taşma olmaz */
 @media (max-width: 380px) {
@@ -2948,10 +3016,35 @@ button.mr-pl-nm:hover { color: var(--brass); text-decoration: underline; }
   .md-team-vals { gap: 8px; }
   .md-team-val { font-size: 16px; }
   .md-team-val small { font-size: 8.5px; letter-spacing: 0.08em; }
-  .mb-graph { --mb-slot: 20px; --mb-champ: 26px; }
-  .mb-sides { gap: 6px; }
-  .mb-side { gap: 4px; }
+  .mb-graph { --mb-slot: 20px; }
   .mb-tip { max-width: 160px; }
+}
+/* BUILD satırı — KAPSAYICI kademeleri (.mb-graph içerik genişliği; eşya yuvası
+   yukarıdaki viewport kurallarıyla bugünküyle aynı kalır):
+   ≥760px  geniş: portre 60px, ad/K/D/A 18px, rol sütunu 64px (maket ölçüleri)
+   520–759 orta : portre 48px, ad/K/D/A 16px, rol sütunu 40px
+   <520px  dar  : portre 40px, ad/K/D/A 15px, ad ile K/D/A SARAR (alt alta),
+                  eşyalar sarar, rol sütunu 28px
+   <300px  (320px viewport): portre hücrenin ÜSTÜNE çıkar → K/D/A gövdeye sığar.
+   Her kademede iki yan sütun minmax(0, 1fr): yatay taşma yok. */
+@container mbgraph (max-width: 759px) {
+  .mb-row { --mb-champ: 48px; --mb-big: 16px; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); }
+  .mb-pl { gap: 10px; }
+  .mb-pl-top { gap: 8px; }
+  .mb-pl-body { gap: 6px; }
+}
+@container mbgraph (max-width: 519px) {
+  .mb-row { --mb-champ: 40px; --mb-big: 15px; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); column-gap: 4px; }
+  .mb-pl { gap: 6px; }
+  .mb-pl-top { flex-wrap: wrap; row-gap: 2px; column-gap: 6px; }
+  .mb-pl-top > .md-name { max-width: 100%; }
+  .mb-pl-body { gap: 5px; }
+}
+@container mbgraph (max-width: 299px) {
+  .mb-pl, .mb-pl.red { flex-direction: column; align-items: flex-start; }
+  .mb-pl.red { align-items: flex-end; }
+  .mb-pl > .mb-champ { align-self: auto; }
+  .mb-pl-body { width: 100%; }
 }
 
 /* ── Collector sağlığı (GÖREV 13; GÖREV 20 ile kendi sekmesine taşındı) —
