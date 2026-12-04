@@ -1,11 +1,14 @@
 """Pencerenin görünümleri (UI CHANGES madde 7, "Client" maketi) — widget kurulumu + çizim.
 
 Üst çubuk · ANA SAYFA (durum başlığı, son maçlar, tarama düğmeleri) · MAÇLAR (uzun liste) ·
-GÜNLÜK (gömülü log) · sağ panel (GRUPLAR, BAĞLANTI, Çıkış yap) · kurulum/Ayarlar sayfası.
+GÜNLÜK (gömülü log) · sağ panel (GRUPLAR, BAĞLANTI, Çıkış yap) · 3 adımlı kurulum/Ayarlar sayfası.
 
 Burada KARAR yoktur: ne gösterileceği `gui_model`'den, olaylar `gui.CollectorApp`'ten gelir.
 tkinter yalnız fonksiyon/metot gövdelerinde import edilir (modül düzeyinde değil). Dil
 değişince pencere bu sınıflarla YENİDEN kurulur (metinler kurulumda yazılır).
+
+Piksel ölçüleri (dolgu, aralık, çerçeve, sabit genişlik) TASARIM pikselidir ve `px()` ile
+ekran dpi'sına ölçeklenir; yazı tipleri puntodur (Tk ölçekler).
 """
 
 from __future__ import annotations
@@ -15,10 +18,14 @@ from typing import TYPE_CHECKING, Any
 from . import gui_model as model
 from . import gui_theme as theme
 from .gui_model import display_upper
+from .gui_theme import px
 from .i18n import get_language, msg
 
 if TYPE_CHECKING:  # pragma: no cover
     from .gui import CollectorApp
+
+#: Kurulum sayfasındaki açıklama/hata metinlerinin satır genişliği (tasarım pikseli).
+SETUP_WRAP = 640
 
 
 def _label(parent: Any, text: str = "", *, font: Any, fg: str = theme.TEXT,
@@ -36,8 +43,8 @@ def _section_title(parent: Any, text: str, fonts: theme.Fonts, *, bg: str,
     row = tk.Frame(parent, bg=bg)
     _label(row, display_upper(text), font=fonts.section, fg=theme.MUTED, bg=bg).pack(side="left")
     if rule:
-        tk.Frame(row, bg=theme.LINE, height=1).pack(side="left", fill="x", expand=True,
-                                                     padx=(10, 0), pady=(2, 0))
+        tk.Frame(row, bg=theme.LINE, height=px(1)).pack(side="left", fill="x", expand=True,
+                                                         padx=(px(10), 0), pady=(px(2), 0))
     return row
 
 
@@ -52,50 +59,51 @@ class TopBar:
 
         self.app = app
         fonts = app.fonts
-        self.frame = tk.Frame(parent, bg=theme.SURFACE, height=theme.TOPBAR_H)
+        self.frame = tk.Frame(parent, bg=theme.SURFACE, height=px(theme.TOPBAR_H))
         self.frame.pack_propagate(False)
         self.frame.pack(side="top", fill="x")
-        tk.Frame(parent, bg=theme.BRASS_DARK, height=1).pack(side="top", fill="x")
+        tk.Frame(parent, bg=theme.BRASS_DARK, height=px(1)).pack(side="top", fill="x")
 
         self.live = theme.LiveButton(self.frame, fonts, app.on_live)
         self.live.canvas.pack(side="left")
 
         self.tabs: dict[str, tuple[Any, Any]] = {}
         nav = tk.Frame(self.frame, bg=theme.SURFACE)
-        nav.pack(side="left", fill="y", padx=(24, 0))
+        nav.pack(side="left", fill="y", padx=(px(24), 0))
         for page in model.TABS:
             holder = tk.Frame(nav, bg=theme.SURFACE)
-            holder.pack(side="left", fill="y", padx=(0, 4))
+            holder.pack(side="left", fill="y", padx=(0, px(4)))
             label = _label(holder, display_upper(msg(f"gui.tab.{page}")), font=fonts.tab,
-                           fg=theme.MUTED, bg=theme.SURFACE, padx=14, cursor="hand2")
+                           fg=theme.MUTED, bg=theme.SURFACE, padx=px(14), cursor="hand2")
             label.pack(side="top", fill="both", expand=True)
-            underline = tk.Frame(holder, bg=theme.SURFACE, height=3)
+            underline = tk.Frame(holder, bg=theme.SURFACE, height=px(3))
             underline.pack(side="bottom", fill="x")
             label.bind("<Button-1>", lambda _e, p=page: app.on_tab(p))
             self.tabs[page] = (label, underline)
 
         right = tk.Frame(self.frame, bg=theme.SURFACE)
-        right.pack(side="right", padx=(0, 20))
+        right.pack(side="right", padx=(0, px(20)))
         self.lang = theme.IconButton(right, fonts, app.on_toggle_language, width=64, kind="lang")
-        self.lang.canvas.pack(side="left", padx=(0, 10))
+        self.lang.canvas.pack(side="left", padx=(0, px(10)))
         self.settings = theme.IconButton(right, fonts, app.on_settings, width=44, kind="settings")
-        self.settings.canvas.pack(side="left", padx=(0, 12))
+        self.settings.canvas.pack(side="left", padx=(0, px(12)))
 
         account = tk.Frame(right, bg=theme.SURFACE, highlightthickness=0)
         account.pack(side="left", fill="y")
-        tk.Frame(account, bg=theme.LINE, width=1).pack(side="left", fill="y", pady=16)
+        tk.Frame(account, bg=theme.LINE, width=px(1)).pack(side="left", fill="y", pady=px(16))
         self.avatar = _label(account, "?", font=fonts.avatar, fg=theme.BRASS, bg=theme.SURFACE_2,
-                             width=2, highlightthickness=1, highlightbackground=theme.BRASS)
-        self.avatar.pack(side="left", padx=(12, 10), ipady=4)
+                             width=2, highlightthickness=px(1),
+                             highlightbackground=theme.BRASS)
+        self.avatar.pack(side="left", padx=(px(12), px(10)), ipady=px(4))
         names = tk.Frame(account, bg=theme.SURFACE)
-        names.pack(side="left", fill="y", pady=(18, 0))
+        names.pack(side="left", fill="y", pady=(px(18), 0))
         self.account_name = _label(names, "", font=fonts.body_bold, bg=theme.SURFACE, anchor="w")
         self.account_name.pack(anchor="w")
         status = tk.Frame(names, bg=theme.SURFACE)
         status.pack(anchor="w")
-        self.client_dot = tk.Canvas(status, width=8, height=8, bg=theme.SURFACE,
+        self.client_dot = tk.Canvas(status, width=px(8), height=px(8), bg=theme.SURFACE,
                                     highlightthickness=0)
-        self.client_dot.pack(side="left", padx=(0, 6))
+        self.client_dot.pack(side="left", padx=(0, px(6)))
         self.client_text = _label(status, "", font=fonts.small, bg=theme.SURFACE)
         self.client_text.pack(side="left")
 
@@ -122,7 +130,7 @@ class TopBar:
         open_ = model.client_running(app.base_config.lol_dir if app.base_config else None)
         color = theme.GREEN if open_ else theme.MUTED
         self.client_dot.delete("all")
-        self.client_dot.create_oval(0, 0, 7, 7, fill=color, outline="")
+        self.client_dot.create_oval(0, 0, px(7), px(7), fill=color, outline="")
         self.client_text.configure(
             text=msg("gui.header.client_open" if open_ else "gui.header.client_closed"), fg=color)
 
@@ -156,12 +164,12 @@ class CardList:
         self.canvases = []
         self.empty.pack_forget()
         if not views:
-            self.empty.pack(anchor="w", pady=(4, 0))
+            self.empty.pack(anchor="w", pady=(px(4), 0))
             return
         for _ in views:
-            canvas = tk.Canvas(self.frame, height=theme.CARD_H, bg=self.bg,
+            canvas = tk.Canvas(self.frame, height=px(theme.CARD_H), bg=self.bg,
                                highlightthickness=0, bd=0)
-            canvas.pack(fill="x", pady=(0, 10))
+            canvas.pack(fill="x", pady=(0, px(10)))
             self.canvases.append(canvas)
         self._redraw()
 
@@ -182,7 +190,7 @@ class HomePage:
 
         self.app = app
         fonts = app.fonts
-        self.frame = tk.Frame(parent, bg=theme.BG, padx=24, pady=20)
+        self.frame = tk.Frame(parent, bg=theme.BG, padx=px(24), pady=px(20))
 
         head = tk.Frame(self.frame, bg=theme.BG)
         head.pack(fill="x")
@@ -197,7 +205,7 @@ class HomePage:
         head.bind("<Configure>", lambda e: self._wrap(e.width))
 
         _section_title(self.frame, msg("gui.home.recent"), fonts, bg=theme.BG, rule=True
-                       ).pack(fill="x", pady=(14, 10))
+                       ).pack(fill="x", pady=(px(14), px(10)))
         self.cards = CardList(app, self.frame, bg=theme.BG, empty_key="gui.home.no_matches")
         self.cards.frame.pack(fill="x")
 
@@ -206,15 +214,15 @@ class HomePage:
         self.backfill = theme.flat_button(
             actions, "↻  " + display_upper(msg("gui.btn.backfill")), app.on_backfill, fonts,
             bg=theme.BG)
-        self.backfill.pack(side="left", padx=(0, 10))
+        self.backfill.pack(side="left", padx=(0, px(10)))
         self.first_setup = theme.flat_button(
             actions, "✓  " + display_upper(msg("gui.btn.first_setup")), app.on_first_setup,
             fonts, bg=theme.BG)
         self.first_setup.pack(side="left")
 
     def _wrap(self, width: int) -> None:
-        self.title.configure(wraplength=max(200, width))
-        self.desc.configure(wraplength=max(200, width))
+        self.title.configure(wraplength=max(px(200), width))
+        self.desc.configure(wraplength=max(px(200), width))
 
     def render(self) -> None:
         app = self.app
@@ -227,7 +235,7 @@ class HomePage:
             self.head_action.configure(text=display_upper(msg(label)))
             theme.set_enabled(self.head_action, app.status_action_enabled())
             if not self.head_action.winfo_manager():
-                self.head_action.pack(anchor="w", pady=(10, 0))
+                self.head_action.pack(anchor="w", pady=(px(10), 0))
         else:
             self.head_action.pack_forget()
         self.cards.show(app.card_views(limit=model.RECENT_COUNT))
@@ -240,15 +248,15 @@ class MatchesPage:
         import tkinter as tk
 
         self.app = app
-        self.frame = tk.Frame(parent, bg=theme.BG, padx=24, pady=20)
+        self.frame = tk.Frame(parent, bg=theme.BG, padx=px(24), pady=px(20))
         _section_title(self.frame, msg("gui.matches.title"), app.fonts, bg=theme.BG, rule=True
-                       ).pack(fill="x", pady=(0, 6))
+                       ).pack(fill="x", pady=(0, px(6)))
         _label(self.frame, msg("gui.matches.note"), font=app.fonts.small, fg=theme.MUTED,
-               anchor="w").pack(fill="x", pady=(0, 10))
+               anchor="w").pack(fill="x", pady=(0, px(10)))
         self.scroll = theme.Scrollable(self.frame, bg=theme.BG)
         self.scroll.outer.pack(fill="both", expand=True)
         self.cards = CardList(app, self.scroll.inner, bg=theme.BG, empty_key="gui.home.no_matches")
-        self.cards.frame.pack(fill="x", padx=(0, 10))
+        self.cards.frame.pack(fill="x", padx=(0, px(10)))
 
     def render(self) -> None:
         self.cards.show(self.app.card_views(limit=None))
@@ -258,17 +266,17 @@ class LogPage:
     def __init__(self, app: "CollectorApp", parent: Any):
         import tkinter as tk
 
-        self.frame = tk.Frame(parent, bg=theme.BG, padx=24, pady=20)
+        self.frame = tk.Frame(parent, bg=theme.BG, padx=px(24), pady=px(20))
         _section_title(self.frame, msg("gui.log.title"), app.fonts, bg=theme.BG, rule=True
-                       ).pack(fill="x", pady=(0, 10))
+                       ).pack(fill="x", pady=(0, px(10)))
         box = tk.Frame(self.frame, bg=theme.LINE)
         box.pack(fill="both", expand=True)
         inner = tk.Frame(box, bg="#070b11")
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        inner.pack(fill="both", expand=True, padx=px(1), pady=px(1))
         self.text = tk.Text(
             inner, wrap="word", state="disabled", bg="#070b11", fg=theme.TEXT,
             insertbackground=theme.TEXT, font=app.fonts.mono, relief="flat", borderwidth=0,
-            highlightthickness=0, padx=10, pady=8, selectbackground=theme.BRASS_DARK,
+            highlightthickness=0, padx=px(10), pady=px(8), selectbackground=theme.BRASS_DARK,
         )
         scrollbar = theme.dark_scrollbar(inner, self.text.yview)
         self.text.configure(yscrollcommand=scrollbar.set)
@@ -288,16 +296,16 @@ class Sidebar:
         self.app = app
         fonts = app.fonts
         # dış çerçeve = 1 px sol çizgi, iç çerçeve = panel
-        self.frame = tk.Frame(parent, bg=theme.LINE, width=theme.ASIDE_W)
+        self.frame = tk.Frame(parent, bg=theme.LINE, width=px(theme.ASIDE_W))
         self.frame.pack_propagate(False)
-        inner = tk.Frame(self.frame, bg=theme.ASIDE, padx=18, pady=20)
-        inner.pack(fill="both", expand=True, padx=(1, 0))
+        inner = tk.Frame(self.frame, bg=theme.ASIDE, padx=px(18), pady=px(20))
+        inner.pack(fill="both", expand=True, padx=(px(1), 0))
         _section_title(inner, msg("gui.groups.title"), fonts, bg=theme.ASIDE
-                       ).pack(fill="x", pady=(0, 10))
+                       ).pack(fill="x", pady=(0, px(10)))
         self.groups = tk.Frame(inner, bg=theme.ASIDE)
         self.groups.pack(fill="x")
         _section_title(inner, msg("gui.conn.title"), fonts, bg=theme.ASIDE
-                       ).pack(fill="x", pady=(20, 10))
+                       ).pack(fill="x", pady=(px(20), px(10)))
         self.conn = tk.Frame(inner, bg=theme.ASIDE)
         self.conn.pack(fill="x")
         self.logout = theme.flat_button(inner, "↩  " + msg("gui.account.logout"),
@@ -329,24 +337,27 @@ class Sidebar:
             child.destroy()
         if not items:
             _label(self.groups, msg("gui.account.groups_none"), font=fonts.small, fg=theme.MUTED,
-                   bg=theme.ASIDE, anchor="w", justify="left", wraplength=theme.ASIDE_W - 40
-                   ).pack(fill="x")
+                   bg=theme.ASIDE, anchor="w", justify="left",
+                   wraplength=px(theme.ASIDE_W - 40)).pack(fill="x")
             return
         for item in items:
             border = theme.BRASS if item.selected else theme.LINE
             bg = theme.SURFACE_2 if item.selected else theme.ASIDE
-            box = tk.Frame(self.groups, bg=bg, highlightthickness=1, highlightbackground=border,
-                           padx=12, pady=8, cursor="hand2" if enabled else "arrow")
-            box.pack(fill="x", pady=(0, 6))
-            mark = tk.Canvas(box, width=12, height=12, bg=bg, highlightthickness=0)
-            mark.pack(side="left", padx=(0, 10))
+            box = tk.Frame(self.groups, bg=bg, highlightthickness=px(1),
+                           highlightbackground=border, padx=px(12), pady=px(8),
+                           cursor="hand2" if enabled else "arrow")
+            box.pack(fill="x", pady=(0, px(6)))
+            mark = tk.Canvas(box, width=px(12), height=px(12), bg=bg, highlightthickness=0)
+            mark.pack(side="left", padx=(0, px(10)))
             if item.selected:
-                mark.create_polygon(6, 0, 12, 6, 6, 12, 0, 6, fill=theme.BRASS, outline="")
+                mark.create_polygon(px(6), 0, px(12), px(6), px(6), px(12), 0, px(6),
+                                    fill=theme.BRASS, outline="")
             else:
-                mark.create_polygon(6, 2, 10, 6, 6, 10, 2, 6, fill="", outline=theme.MUTED)
+                mark.create_polygon(px(6), px(2), px(10), px(6), px(6), px(10), px(2), px(6),
+                                    fill="", outline=theme.MUTED)
             texts = tk.Frame(box, bg=bg)
             texts.pack(side="left", fill="x", expand=True)
-            room = theme.ASIDE_W - 36 - 24 - 22
+            room = px(theme.ASIDE_W - 36 - 24 - 22)
             title = _label(texts, theme.elide(item.label, fonts.body_bold, room),
                            font=fonts.body_bold, fg=theme.TEXT if enabled else theme.MUTED,
                            bg=bg, anchor="w")
@@ -366,7 +377,7 @@ class Sidebar:
             child.destroy()
         for row in rows:
             line = tk.Frame(self.conn, bg=theme.ASIDE)
-            line.pack(fill="x", pady=(0, 8))
+            line.pack(fill="x", pady=(0, px(8)))
             _label(line, row.label, font=fonts.small, bg=theme.ASIDE).pack(side="left")
             value = _label(line, row.value, font=fonts.small, fg=theme.TONE_FG[row.tone],
                            bg=theme.ASIDE, cursor="hand2" if row.link else "")
@@ -378,124 +389,150 @@ class Sidebar:
 
 
 # --------------------------------------------------------------------------- #
-# Kurulum / Ayarlar sayfası
+# Kurulum / Ayarlar sayfası — 3 ADIM (LoL klasörü · Cihaz · Hesap) + ilerleme çubuğu
 # --------------------------------------------------------------------------- #
 
 
+def _show(widget: Any, visible: bool, **pack: Any) -> None:
+    """`pack`/`pack_forget` — yalnız durum değişince (titreme yok)."""
+    if visible:
+        if not widget.winfo_manager():
+            widget.pack(**pack)
+    elif widget.winfo_manager():
+        widget.pack_forget()
+
+
 class SetupPage:
-    """Tek sayfa, dikey form. Doğrulama hataları alanın ALTINDA yazar (popup yok)."""
+    """Pencere içi adımlı kurulum. Üç adımın alanları HEP vardır (yalnız etkin adımın çerçevesi
+    görünür): adımlar arasında girilenler kaybolmaz. Hatalar alanın ALTINDA yazar (popup yok);
+    kaydırma yoktur — her adım varsayılan pencerede sığar."""
 
     def __init__(self, app: "CollectorApp", parent: Any):
         import tkinter as tk
 
         self.app = app
         fonts = app.fonts
+        wrap = px(SETUP_WRAP)
         self.frame = tk.Frame(parent, bg=theme.BG)
-        self.scroll = theme.Scrollable(self.frame, bg=theme.BG)
-        self.scroll.outer.pack(fill="both", expand=True)
-        body = tk.Frame(self.scroll.inner, bg=theme.BG, padx=40, pady=22)
-        body.pack(fill="x")
+        body = tk.Frame(self.frame, bg=theme.BG, padx=px(40), pady=px(14))
+        body.pack(fill="both", expand=True)
         self.body = body
+
+        # --- üst: kip başlığı + "Adım 2 / 3" ---
+        head = tk.Frame(body, bg=theme.BG)
+        head.pack(fill="x")
+        self.eyebrow = _label(head, "", font=fonts.eyebrow, fg=theme.BRASS, anchor="w")
+        self.eyebrow.pack(side="left")
+        self.counter = _label(head, "", font=fonts.eyebrow, fg=theme.MUTED, anchor="e")
+        self.counter.pack(side="right")
+        # --- ilerleme çubuğu ---
+        self.stepbar = theme.StepBar(body, fonts, app.on_setup_step, bg=theme.BG)
+        self.stepbar.canvas.pack(fill="x", pady=(px(6), px(12)))
+        # --- adım başlığı + açıklama ---
         self.heading = _label(body, "", font=fonts.h1, anchor="w")
         self.heading.pack(anchor="w")
         self.intro = _label(body, "", font=fonts.body, fg=theme.MUTED, anchor="w",
-                            justify="left", wraplength=600)
-        self.intro.pack(anchor="w", pady=(2, 8))
+                            justify="left", wraplength=wrap)
+        self.intro.pack(anchor="w", fill="x", pady=(px(2), px(10)))
+
+        # --- düğmeler (altta): Geri | ... Vazgeç  İLERİ / bitir ---
+        buttons = tk.Frame(body, bg=theme.BG)
+        buttons.pack(side="bottom", fill="x", pady=(px(10), 0))
+        buttons.columnconfigure(1, weight=1)
+        self.back = theme.flat_button(buttons, "←  " + display_upper(msg("gui.setup.back")),
+                                      app.on_setup_back, fonts, variant=theme.VARIANT_GHOST,
+                                      bg=theme.BG, padx=18, pady=10)
+        self.back.grid(row=0, column=0, sticky="w")
+        self.cancel = theme.flat_button(buttons, display_upper(msg("gui.setup.cancel")),
+                                        app.on_setup_cancel, fonts, variant=theme.VARIANT_GHOST,
+                                        bg=theme.BG, padx=18, pady=10)
+        self.cancel.grid(row=0, column=2, sticky="e", padx=(0, px(10)))
+        self.primary = theme.flat_button(buttons, "", app.on_setup_primary, fonts,
+                                         variant=theme.VARIANT_PRIMARY, bg=theme.BG, padx=22,
+                                         pady=10)
+        self.primary.grid(row=0, column=3, sticky="e")
+        self.form_error = _label(body, "", font=fonts.small, fg=theme.RED_TEXT, anchor="w",
+                                 justify="left", wraplength=wrap)
+        self.form_error.pack(side="bottom", fill="x")
 
         self.entries: dict[str, Any] = {}
         self.errors: dict[str, Any] = {}
         self.field_rows: dict[str, Any] = {}
+        content = tk.Frame(body, bg=theme.BG)
+        content.pack(fill="both", expand=True)
+        self.steps: dict[int, Any] = {step: tk.Frame(content, bg=theme.BG)
+                                      for step in model.STEPS}
 
-        # --- LoL klasörü + Gözat ---
-        row = self._field(body, model.FIELD_LOL_DIR, msg("gui.setup.lol_dir"))
-        self.browse = theme.flat_button(row.entry_line, msg("gui.setup.browse"), app.on_browse,
+        # --- 1. adım: LoL klasörü + Gözat ---
+        step = self.steps[model.STEP_LOL_DIR]
+        row = self._field(step, model.FIELD_LOL_DIR, msg("gui.setup.lol_dir"))
+        self.browse = theme.flat_button(row, msg("gui.setup.browse"), app.on_browse,
                                         fonts, bg=theme.BG, pady=5)
-        self.browse.pack(side="left", padx=(8, 0))
-        # --- cihaz adı ---
-        self._field(body, model.FIELD_CLIENT_ID, msg("gui.setup.client_id"),
-                    hint=msg("gui.setup.client_id_hint"))
+        self.browse.pack(side="left", padx=(px(8), 0))
 
-        # --- hesap ---
-        _section_title(body, msg("gui.setup.account"), fonts, bg=theme.BG, rule=True
-                       ).pack(fill="x", pady=(14, 8))
-        self.account_box = tk.Frame(body, bg=theme.BG)
-        self.account_box.pack(fill="x")
-        self.signed_in_row = tk.Frame(self.account_box, bg=theme.BG)
+        # --- 2. adım: cihaz adı + Gelişmiş (sunucu adresi; Ayarlar kipinde anahtarla kurulum) ---
+        step = self.steps[model.STEP_DEVICE]
+        self._field(step, model.FIELD_CLIENT_ID, msg("gui.setup.client_id"),
+                    hint=msg("gui.setup.client_id_hint"))
+        _section_title(step, msg("gui.setup.advanced"), fonts, bg=theme.BG, rule=True
+                       ).pack(fill="x", pady=(px(8), px(6)))
+        self._field(step, model.FIELD_BACKEND, msg("gui.setup.backend"))
+        self.key_row = tk.Frame(step, bg=theme.BG)
+        self.key_setup = theme.flat_button(self.key_row, msg("gui.btn.key_setup"),
+                                           app.on_key_setup_from_settings, fonts, bg=theme.BG,
+                                           pady=6)
+        self.key_setup.pack(side="left")
+        _label(self.key_row, msg("gui.setup.key_setup_hint"), font=fonts.small, fg=theme.MUTED,
+               anchor="w", justify="left", wraplength=px(SETUP_WRAP)
+               ).pack(side="left", fill="x", padx=(px(12), 0))
+
+        # --- 3. adım: hesap ---
+        step = self.steps[model.STEP_ACCOUNT]
+        self.login_note = _label(step, "", font=fonts.small, fg=theme.BRASS, anchor="w",
+                                 justify="left", wraplength=wrap)
+        self.signed_in_row = tk.Frame(step, bg=theme.BG)
         self.signed_in_label = _label(self.signed_in_row, "", font=fonts.body, anchor="w")
         self.signed_in_label.pack(side="left")
         self.logout = theme.flat_button(self.signed_in_row, msg("gui.account.logout"),
                                         app.on_logout, fonts, variant=theme.VARIANT_GHOST,
                                         bg=theme.BG, pady=5)
-        self.logout.pack(side="left", padx=(14, 0))
-        self.login_fields = tk.Frame(self.account_box, bg=theme.BG)
-        self.login_note = _label(self.login_fields, "", font=fonts.small, fg=theme.MUTED,
-                                 anchor="w", justify="left", wraplength=600)
-        self.login_note.pack(fill="x", pady=(0, 6))
+        self.logout.pack(side="left", padx=(px(14), 0))
+        self.login_fields = tk.Frame(step, bg=theme.BG)
         self._field(self.login_fields, model.FIELD_EMAIL, msg("gui.login.email"))
         self._field(self.login_fields, model.FIELD_PASSWORD, msg("gui.login.password"),
                     secret=True, hint=msg("gui.setup.password_hint"))
-        self.entries[model.FIELD_PASSWORD].bind("<Return>", lambda _e: app.on_setup_save())
-
-        # --- düğmeler ---
-        buttons = tk.Frame(body, bg=theme.BG)
-        buttons.pack(fill="x", pady=(14, 4))
-        self.save = theme.flat_button(buttons, "", app.on_setup_save, fonts,
-                                      variant=theme.VARIANT_PRIMARY, bg=theme.BG, padx=20, pady=10)
-        self.save.pack(side="left")
-        self.cancel = theme.flat_button(buttons, display_upper(msg("gui.setup.cancel")),
-                                        app.on_setup_cancel, fonts, variant=theme.VARIANT_GHOST,
-                                        bg=theme.BG, padx=18, pady=10)
-        self.form_error = _label(body, "", font=fonts.small, fg=theme.RED_TEXT, anchor="w",
-                                 justify="left", wraplength=600)
-        self.form_error.pack(fill="x")
-
-        # --- Gelişmiş ---
-        _section_title(body, msg("gui.setup.advanced"), fonts, bg=theme.BG, rule=True
-                       ).pack(fill="x", pady=(22, 8))
-        self._field(body, model.FIELD_BACKEND, msg("gui.setup.backend"))
-        key_row = tk.Frame(body, bg=theme.BG)
-        key_row.pack(fill="x", pady=(6, 0))
-        self.key_setup = theme.flat_button(key_row, msg("gui.btn.key_setup"),
-                                           app.on_key_setup_from_settings, fonts, bg=theme.BG,
-                                           pady=6)
-        self.key_setup.pack(side="left")
-        _label(body, msg("gui.setup.key_setup_hint"), font=fonts.small, fg=theme.MUTED,
-               anchor="w", justify="left", wraplength=600).pack(fill="x", pady=(6, 0))
-
-    class _Row:
-        entry_line: Any
-        frame: Any
+        self._shown_step: Any = None
 
     def _field(self, parent: Any, name: str, label: str, *, secret: bool = False,
-               hint: str = "") -> "SetupPage._Row":
+               hint: str = "") -> Any:
+        """Etiket + giriş kutusu (+ ipucu) + alanın altında hata/uyarı satırı. Döner: giriş
+        satırı (yanına düğme eklenebilir)."""
         import tkinter as tk
 
         fonts = self.app.fonts
         frame = tk.Frame(parent, bg=theme.BG)
-        frame.pack(fill="x", pady=(0, 6))
+        frame.pack(fill="x", pady=(0, px(6)))
         _label(frame, label, font=fonts.body_bold, anchor="w").pack(anchor="w")
         line = tk.Frame(frame, bg=theme.BG)
-        line.pack(fill="x", pady=(3, 0))
+        line.pack(fill="x", pady=(px(3), 0))
         entry = tk.Entry(
             line, font=fonts.body, bg=theme.SURFACE, fg=theme.TEXT, insertbackground=theme.TEXT,
             disabledbackground=theme.SURFACE, disabledforeground=theme.MUTED,
-            relief="flat", highlightthickness=1, highlightbackground=theme.LINE,
+            relief="flat", highlightthickness=px(1), highlightbackground=theme.LINE,
             highlightcolor=theme.BRASS, width=52, show="•" if secret else "",
         )
         # LoL klasörü uzun yol taşır: satır boyunca uzar (Gözat sağında kalır)
         stretch = name == model.FIELD_LOL_DIR
-        entry.pack(side="left", ipady=5, fill="x" if stretch else None, expand=stretch)
+        entry.pack(side="left", ipady=px(5), fill="x" if stretch else None, expand=stretch)
         self.entries[name] = entry
         if hint:
             _label(frame, hint, font=fonts.small, fg=theme.MUTED, anchor="w").pack(anchor="w")
+        # hata/uyarı satırı yalnız metin varken yer kaplar (adımlar kaydırmasız sığsın)
         error = _label(frame, "", font=fonts.small, fg=theme.RED_TEXT, anchor="w",
-                       justify="left", wraplength=600)
-        error.pack(anchor="w")
+                       justify="left", wraplength=px(SETUP_WRAP))
         self.errors[name] = error
-        row = SetupPage._Row()
-        row.entry_line, row.frame = line, frame
         self.field_rows[name] = frame
-        return row
+        return line
 
     # --- değerler ---
 
@@ -513,31 +550,67 @@ class SetupPage:
     def clear_password(self) -> None:
         self.set_value(model.FIELD_PASSWORD, "")
 
+    def focus_step(self) -> None:
+        """Etkin adımın ilk düzenlenebilir alanına odak (Enter = İleri hemen çalışsın)."""
+        app = self.app
+        for name in model.STEP_FIELDS[app.flow.step]:
+            entry = self.entries[name]
+            if str(entry["state"]) == "normal" and entry.winfo_ismapped():
+                try:
+                    entry.focus_set()
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+
     def render(self) -> None:
         app = self.app
-        mode = app.setup_mode
+        flow = app.flow
+        mode = flow.mode
         need_login = app.needs_login()
-        first = mode == model.SETUP_FIRST
+        busy = app.login_busy
         relogin = mode == model.SETUP_RELOGIN
-        self.heading.configure(text=display_upper(msg(
-            "gui.setup.title_first" if first else
+        self.eyebrow.configure(text=display_upper(msg(
+            "gui.setup.title_first" if mode == model.SETUP_FIRST else
             ("gui.setup.title_relogin" if relogin else "gui.btn.settings"))))
-        self.intro.configure(text=msg(
-            "gui.setup.intro_first" if first else
-            ("gui.setup.intro_relogin" if relogin else "gui.setup.intro")))
-        editable = set(model.FORM_FIELDS) if not relogin else set(model.relogin_only_fields())
-        for name, entry in self.entries.items():
-            entry.configure(state="normal" if name in editable and not app.login_busy
-                            else "disabled")
-        theme.set_enabled(self.browse, not relogin and not app.login_busy)
-        # hesap bölümü
-        if need_login:
-            self.signed_in_row.pack_forget()
-            self.login_fields.pack(fill="x")
-            self.login_note.configure(text=app.login_note or msg("gui.login.heading"))
+        self.counter.configure(text=display_upper(model.step_counter(flow.step)))
+        self.stepbar.draw(flow.states())
+        self.heading.configure(text=display_upper(model.step_title(flow.step)))
+        if flow.step == model.STEP_LOL_DIR:
+            intro = msg("gui.setup.intro.lol_dir")
+        elif flow.step == model.STEP_DEVICE:
+            intro = msg("gui.setup.intro.device")
+        elif relogin:
+            intro = msg("gui.setup.intro_relogin")
+        elif need_login:
+            intro = msg("gui.login.heading")
         else:
-            self.login_fields.pack_forget()
-            self.signed_in_row.pack(fill="x", pady=(0, 6))
+            intro = msg("gui.setup.intro.signed_in")
+        self.intro.configure(text=intro)
+        # yalnız etkin adımın çerçevesi görünür
+        if self._shown_step != flow.step:
+            for step, frame in self.steps.items():
+                if step != flow.step:
+                    frame.pack_forget()
+            self.steps[flow.step].pack(fill="both", expand=True)
+            self._shown_step = flow.step
+        editable = set(flow.editable_fields())
+        for name, entry in self.entries.items():
+            entry.configure(state="normal" if name in editable and not busy else "disabled")
+        theme.set_enabled(self.browse, not relogin and not busy)
+        # 2. adım: anahtarla grup kurulumu YALNIZ Ayarlar kipinde
+        _show(self.key_row, mode == model.SETUP_SETTINGS, fill="x", pady=(px(8), 0))
+        theme.set_enabled(self.key_setup, app.key_setup_enabled())
+        # 3. adım: hesap
+        _show(self.login_note, bool(app.login_note), fill="x", pady=(0, px(8)),
+              before=self.signed_in_row if self.signed_in_row.winfo_manager()
+              else (self.login_fields if self.login_fields.winfo_manager() else None))
+        self.login_note.configure(text=app.login_note)
+        if need_login:
+            _show(self.signed_in_row, False)
+            _show(self.login_fields, True, fill="x")
+        else:
+            _show(self.login_fields, False)
+            _show(self.signed_in_row, True, fill="x", pady=(0, px(6)))
             self.signed_in_label.configure(text=msg(
                 "gui.setup.signed_in", name=model.account_name(app.session) or "?",
                 email=app.session.email if app.session else ""))
@@ -547,23 +620,28 @@ class SetupPage:
             text = app.form_errors.get(name) or app.form_warnings.get(name, "")
             color = theme.RED_TEXT if name in app.form_errors else theme.BRASS
             label.configure(text=text, fg=color)
+            _show(label, bool(text), anchor="w")
         self.form_error.configure(text=app.form_message)
-        if relogin:
-            save_key = "gui.setup.login"
-        elif need_login:
-            save_key = "gui.setup.save_login"
+        # düğmeler
+        buttons = flow.buttons(need_login=need_login)
+        if buttons.back:
+            self.back.grid()
         else:
-            save_key = "gui.setup.save"
-        self.save.configure(text=display_upper(msg(
-            "gui.login.working" if app.login_busy else save_key)))
-        theme.set_enabled(self.save, not app.login_busy)
-        if first:
-            self.cancel.pack_forget()
+            self.back.grid_remove()
+        theme.set_enabled(self.back, not busy)
+        if buttons.cancel:
+            self.cancel.grid()
         else:
-            if not self.cancel.winfo_manager():
-                self.cancel.pack(side="left", padx=(10, 0))
-            theme.set_enabled(self.cancel, not app.login_busy)
-        theme.set_enabled(self.key_setup, app.key_setup_enabled())
+            self.cancel.grid_remove()
+        theme.set_enabled(self.cancel, not busy)
+        if busy:
+            primary = display_upper(msg("gui.login.working"))
+        elif buttons.finish_key:
+            primary = display_upper(msg(buttons.finish_key))
+        else:
+            primary = display_upper(msg("gui.setup.next")) + "  →"
+        self.primary.configure(text=primary)
+        theme.set_enabled(self.primary, not busy)
 
 
 def build(app: "CollectorApp", container: Any) -> dict[str, Any]:

@@ -114,8 +114,11 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
   buradan). tkinter yalnız `gui*.py`'de ve hiçbirinde modül düzeyinde import edilmez (AST testi).
 - **Sayfalar:** üst çubuk (eğik CANLI BAŞLAT/DURDUR, sekmeler Ana Sayfa · Maçlar · Günlük, TR/EN,
   Ayarlar, hesap kutusu) + sağ panel (gruplar tıklanarak seçilir; bağlantı satırları; sürüm).
-  İlk açılış ve Ayarlar AYNI pencere-içi formdur (LoL klasörü, cihaz adı, e-posta, şifre;
-  Gelişmiş: sunucu adresi + anahtarla grup kurulumu). Diyalog zinciri (`DialogConsole`) YOK.
+  İlk açılış ve Ayarlar AYNI pencere-içi 3 ADIMLI akıştır [Teoman, 2026-12-04 — tek sayfa form
+  beğenilmedi]: 1) LoL klasörü, 2) Cihaz (+ Gelişmiş: sunucu adresi; Ayarlar kipinde anahtarla
+  grup kurulumu), 3) Hesap. Üstte `StepBar` ilerleme çubuğu; İleri yalnız o adımı doğrular.
+  Akış mantığı saf: `gui_model.SetupFlow`/`start_step`/`validate_step`. Diyalog zinciri
+  (`DialogConsole`) YOK.
   Doğrulama/kaydetme tek yerde: `wizard.py` (`normalize_backend_url`, `check_lol_dir`,
   `client_id_or_default`, `save_settings`) — form ve CLI aynısını çağırır.
 - **Dil:** sorulmaz; ayarda yoksa `tr` (`i18n.resolve_language`), pencerede TR/EN düğmesi
@@ -132,3 +135,7 @@ YUKARIDAKİ "eski anahtar modu çalışmaya devam eder" maddesi GEÇERSİZDİR:
   testi) — değerler `widget.configure` ile yazılır; yazı tipleri `delete_font = False`;
   `shutdown()`, dil değişimindeki yeniden kurulum ve seçici kapanışı Tk tutan alanları bırakıp
   ana iş parçacığında `gc.collect()` çağırır (`TK_ATTRS`). Yeni Tk tutan alan = `TK_ATTRS`'e ekle.
+- **DPI (bulanıklık dersi, 2026-12-04):** `dpi.enable_dpi_awareness()` Tk kökünden ÖNCE çağrılır
+  (`gui.run_gui`; sırası testle kilitli). Piksel cinsinden HER ölçü `gui_theme.px()`/`pxf()` ile
+  yazılır (ölçek `install_scale(root)` ile bir kez okunur); çıplak piksel sabiti ekleme. Yazı
+  tipleri punto. Yeni modül eklenince `packaging/collector.spec` hiddenimports'a da yazılır.

@@ -32,6 +32,7 @@ a = Analysis(
         "collector.i18n",
         # Arayüz gecikmeli import edilir (gui.py fonksiyon gövdelerinde):
         # PyInstaller statik analizde göremez, elle bildirilir.
+        "collector.dpi",
         "collector.gui",
         "collector.gui_model",
         "collector.gui_theme",
